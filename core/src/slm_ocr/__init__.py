@@ -1,6 +1,5 @@
 """The pipeline: the portable core that turns a document into elements."""
 
-import os
 from importlib.metadata import version
 
 __all__ = ["package_version"]
