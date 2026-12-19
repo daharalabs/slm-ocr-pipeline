@@ -54,19 +54,19 @@ The owner merges, by squash.
 
 ## Running the checks locally
 
-Install two tools: [uv](https://docs.astral.sh/uv/), which manages Python, the virtual environment and the dependencies, and [just](https://just.systems/), which runs the project's commands. uv fetches Python 3.12 itself if it is missing, and the type checker brings its own Node.js, so nothing else needs installing.
+Install three tools: [uv](https://docs.astral.sh/uv/), which manages Python, the virtual environment and the dependencies; [rustup](https://rustup.rs/), which manages the Rust toolchain; and [just](https://just.systems/), which runs the project's commands. uv fetches Python 3.12 itself if it is missing, and the type checker brings its own Node.js. Run `rustup install` once from the repository root: it reads `rust-toolchain.toml` and installs the pinned Rust version with `rustfmt` and `clippy`. On Windows, Rust also needs the Visual Studio C++ build tools, which the rustup installer offers to add.
 
-From the repository root, `uv sync` creates `.venv` with the `core/` package (`slm_ocr`, installed editable) and the development tools pinned in `uv.lock`. `just check` is then the local gate: it is what step 3 asks for, and it changes no tracked files (gitignored caches such as `.venv/`, `.coverage` and the tool caches may appear). The recipes work the same from a POSIX shell and from PowerShell.
+From the repository root, `uv sync` creates `.venv` with the `core/` package (`slm_ocr`, installed editable) and the development tools pinned in `uv.lock`. Cargo fetches the Rust dependencies pinned in `Cargo.lock` on first use and builds into `target/`. `just check` is then the local gate: it is what step 3 asks for, and it changes no tracked files (gitignored caches such as `.venv/`, `target/`, `.coverage` and the tool caches may appear). The recipes work the same from a POSIX shell and from PowerShell.
 
 | Recipe | What it does |
 | --- | --- |
-| `just fmt` | Sorts imports and formats the code with ruff. The only recipe that rewrites files. |
-| `just lint` | Runs the ruff linter and checks formatting, without fixing anything. |
-| `just typecheck` | Runs pyright in strict mode over `core/`. |
-| `just test` | Runs pytest and prints a coverage report with the lines and branches not covered. |
+| `just fmt` | Sorts imports and formats Python with ruff, and formats Rust with `cargo fmt`. The only recipe that rewrites files. |
+| `just lint` | Runs the ruff linter and checks formatting in both languages, then runs clippy with every warning treated as an error. Fixes nothing. |
+| `just typecheck` | Runs pyright in strict mode over `core/`. Rust is type-checked as part of `lint` and `test`. |
+| `just test` | Runs pytest with a coverage report of the lines and branches not covered, then `cargo test`. |
 | `just check` | Runs `lint`, `typecheck` and `test`, stopping at the first failure. |
 
-Every recipe runs its tool through `uv run --locked`, so it stops with an error if `uv.lock` no longer matches the `pyproject.toml` files rather than quietly updating it. After changing a dependency or the package version, run `uv lock` and commit the new `uv.lock` with the change.
+Every recipe runs Python tools through `uv run --locked` and Cargo with `--locked`, so it stops with an error if `uv.lock` no longer matches the `pyproject.toml` files, or `Cargo.lock` the `Cargo.toml` files, rather than quietly updating it. After changing a dependency or a package version, run `uv lock` for Python, or any Cargo command without `--locked` (such as `cargo build`) for Rust, and commit the new lock file with the change.
 
 ## What "done" means
 

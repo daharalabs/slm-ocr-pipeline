@@ -1,0 +1,18 @@
+[package]
+name = "slm-ocr-api"
+version = "0.0.0"
+description = "The Kubernetes target's HTTP API."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = "0.8.9"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "net"] }
+
+[dev-dependencies]
+tower = { version = "0.5.3", features = ["util"] }
+
+[lints]
+workspace = true
