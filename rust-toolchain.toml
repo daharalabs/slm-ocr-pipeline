@@ -1,0 +1,7 @@
+# The Rust toolchain every contributor and CI job uses. Bump the version
+# deliberately, in its own pull request, so a new clippy lint cannot fail the
+# build unannounced.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

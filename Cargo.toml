@@ -1,0 +1,20 @@
+# Cargo workspace root. Not a crate itself: it lists the members and carries
+# the settings every member shares.
+
+[workspace]
+members = ["services/api"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# Pedantic lints warn, and `just lint` denies warnings. Individual lints can be
+# allowed here, with a reason, if one proves to be noise.
+pedantic = { level = "warn", priority = -1 }
