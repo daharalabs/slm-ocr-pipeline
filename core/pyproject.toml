@@ -1,0 +1,14 @@
+[project]
+name = "slm-ocr"
+version = "0.0.0"
+description = "The pipeline: the portable core that turns a document into elements."
+license = "Apache-2.0"
+requires-python = "==3.12.*"
+dependencies = []
+classifiers = [
+  "Private :: Do Not Upload",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"

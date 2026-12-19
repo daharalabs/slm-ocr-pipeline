@@ -52,6 +52,22 @@ Every review comment gets an answer. Either change the code and reply with what 
 
 The owner merges, by squash.
 
+## Running the checks locally
+
+Install two tools: [uv](https://docs.astral.sh/uv/), which manages Python, the virtual environment and the dependencies, and [just](https://just.systems/), which runs the project's commands. uv fetches Python 3.12 itself if it is missing, and the type checker brings its own Node.js, so nothing else needs installing.
+
+From the repository root, `uv sync` creates `.venv` with the `core/` package (`slm_ocr`, installed editable) and the development tools pinned in `uv.lock`. `just check` is then the local gate: it is what step 3 asks for, and it changes no tracked files (gitignored caches such as `.venv/`, `.coverage` and the tool caches may appear). The recipes work the same from a POSIX shell and from PowerShell.
+
+| Recipe | What it does |
+| --- | --- |
+| `just fmt` | Sorts imports and formats the code with ruff. The only recipe that rewrites files. |
+| `just lint` | Runs the ruff linter and checks formatting, without fixing anything. |
+| `just typecheck` | Runs pyright in strict mode over `core/`. |
+| `just test` | Runs pytest and prints a coverage report with the lines and branches not covered. |
+| `just check` | Runs `lint`, `typecheck` and `test`, stopping at the first failure. |
+
+Every recipe runs its tool through `uv run --locked`, so it stops with an error if `uv.lock` no longer matches the `pyproject.toml` files rather than quietly updating it. After changing a dependency or the package version, run `uv lock` and commit the new `uv.lock` with the change.
+
 ## What "done" means
 
 A **task** is done when its pull request is squash-merged and its issue is closed. That requires every acceptance criterion to be backed by a test or by captured evidence, the checks to pass, and every review comment to have an answer.
