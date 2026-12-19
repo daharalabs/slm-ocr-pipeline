@@ -1,7 +1,8 @@
 # Recipes run under sh on Linux and macOS and under PowerShell on Windows, so
 # each line is a plain command that both shells accept. Python tools run through
-# `uv run --locked` and Cargo runs with `--locked`, so a stale uv.lock or
-# Cargo.lock fails the recipe instead of being rewritten.
+# `uv run --locked` and every Cargo command that resolves dependencies runs with
+# `--locked` (`cargo fmt` takes no such flag and leaves Cargo.lock alone), so a
+# stale uv.lock or Cargo.lock fails the recipe instead of being rewritten.
 
 set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 
