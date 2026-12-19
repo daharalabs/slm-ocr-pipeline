@@ -66,7 +66,7 @@ From the repository root, `uv sync` creates `.venv` with the `core/` package (`s
 | `just test` | Runs pytest with a coverage report of the lines and branches not covered, then `cargo test`. |
 | `just check` | Runs `lint`, `typecheck` and `test`, stopping at the first failure. |
 
-Every recipe runs Python tools through `uv run --locked`, and every Cargo command that resolves dependencies with `--locked` (`cargo fmt` does not take the flag and does not touch `Cargo.lock`), so a recipe stops with an error if `uv.lock` no longer matches the `pyproject.toml` files, or `Cargo.lock` the `Cargo.toml` files, rather than quietly updating it. After changing a dependency or a package version, run `uv lock` for Python, or any Cargo command without `--locked` (such as `cargo build`) for Rust, and commit the new lock file with the change.
+Every recipe runs Python tools through `uv run --locked` and runs each Cargo command that resolves dependencies with `--locked` (`cargo fmt` does not take the flag and does not touch `Cargo.lock`), so a recipe stops with an error if `uv.lock` no longer matches the `pyproject.toml` files, or `Cargo.lock` the `Cargo.toml` files, rather than quietly updating it. After changing a dependency or a package version, run `uv lock` for Python, or any Cargo command without `--locked` (such as `cargo build`) for Rust, and commit the new lock file with the change.
 
 ## What "done" means
 
