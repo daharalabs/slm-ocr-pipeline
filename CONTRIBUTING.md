@@ -72,7 +72,7 @@ Every recipe runs Python tools through `uv run --locked` and runs each Cargo com
 
 ### Continuous integration
 
-Every pull request and every push to `main` runs the workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml). It runs the same recipes as `just check`: one job runs `just check-python` and another `just check-rust`, both on Ubuntu, with uv and `just` at versions pinned in the workflow and Rust from `rust-toolchain.toml`. A final job, `ci-ok`, passes only if every other job passed, so it is the one check a pull request needs to show green. A newer push to the same branch cancels a run still in progress.
+Every pull request and every push to `main` runs the workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml). It runs the same recipes as `just check`: one job runs `just check-python` and another `just check-rust`, both on Ubuntu, with uv and `just` at versions pinned in the workflow and Rust from `rust-toolchain.toml`. A final job, `ci-ok`, passes only if every other job passed, so it is the one check that stands for this workflow. A newer push to a pull request cancels its run still in progress, while every commit on `main` keeps its run.
 
 ## What "done" means
 
