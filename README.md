@@ -17,7 +17,7 @@ The plans, decisions and working rules are kept in the repository.
 | [Reference analysis](plans/00-reference-analysis.md) | A study of the reference (the course repository credited below): what it does, its defects by ID, and the recognisers, benchmarks and licences around it |
 | [Glossary](GLOSSARY.md) | The project's vocabulary |
 | [Contributing](CONTRIBUTING.md) | How a change reaches `main` |
-| [`CLAUDE.md`](CLAUDE.md) | The same workflow as instructions for AI coding agents |
+| [`CLAUDE.md`](CLAUDE.md) | The same workflow as instructions for AI coding agents. [`AGENTS.md`](AGENTS.md) is a symbolic link to it, for agents that read that name |
 
 ## Credit
 
