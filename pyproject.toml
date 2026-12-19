@@ -47,17 +47,21 @@ select = [
 
 [tool.pyright]
 include = ["core"]
+# Resolve slm_ocr from the project environment even when pyright is started
+# outside `uv run`, for example by an editor.
+venvPath = "."
+venv = ".venv"
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 
 [tool.pytest.ini_options]
-minversion = "8.0"
+minversion = "9.2"
 testpaths = ["core/tests"]
 addopts = [
   "--import-mode=importlib",
   "--strict-markers",
   "--strict-config",
-  "--cov=slm_ocr",
+  "--cov",
   "--cov-report=term-missing",
 ]
 xfail_strict = true

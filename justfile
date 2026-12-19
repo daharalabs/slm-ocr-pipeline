@@ -13,7 +13,7 @@ fmt:
     uv run --locked ruff check --select I --fix
     uv run --locked ruff format
 
-# Check lint and formatting without changing files
+# Check lint and formatting without changing tracked files
 lint:
     uv run --locked ruff check
     uv run --locked ruff format --check
@@ -26,5 +26,5 @@ typecheck:
 test:
     uv run --locked pytest
 
-# Run lint, typecheck and test; changes no files
+# Run lint, typecheck and test; changes no tracked files
 check: lint typecheck test
