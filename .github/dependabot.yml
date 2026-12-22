@@ -3,7 +3,8 @@
 # Commit messages use Conventional Commit prefixes so the pull-request title
 # check passes and the squash commit on main is well formed: `ci(deps)` for
 # workflow actions, `build(deps)` or `build(deps-dev)` for everything else.
-# Security updates are not grouped and arrive as soon as they are published.
+# The schedule and groups are for version updates. Security updates, enabled in
+# the repository settings, are opened when an alert is raised, ungrouped.
 
 version: 2
 

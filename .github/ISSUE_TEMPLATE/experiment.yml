@@ -16,7 +16,7 @@ body:
     id: method
     attributes:
       label: Method
-      description: The configuration under test and the baseline it is compared with. Name the recogniser, engine, benchmark, hardware, concurrency and the command that will be run.
+      description: The configuration under test and what it is compared with (a baseline, where it reproduces someone else's published setup). Name the recogniser, engine, benchmark, hardware, concurrency, warm state and the command that will be run.
     validations:
       required: true
   - type: textarea

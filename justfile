@@ -44,8 +44,8 @@ test-python:
 test-rust:
     cargo test --workspace --locked
 
-# Run every check; changes no tracked files
-check: check-python check-rust hooks
+# Run every check in both languages; changes no tracked files
+check: check-python check-rust
 
 # The Python half of check, run by CI's Python job
 check-python: lint-python typecheck test-python
@@ -53,7 +53,7 @@ check-python: lint-python typecheck test-python
 # The Rust half of check, run by CI's Rust job
 check-rust: lint-rust test-rust
 
-# Run the pre-commit hooks on every file, then scan the git history for secrets
+# Run the hooks (they can rewrite files), then scan HEAD's history for secrets
 hooks:
     uv run --locked pre-commit run --all-files --show-diff-on-failure
     uv run --locked pre-commit run --hook-stage manual gitleaks-history --all-files

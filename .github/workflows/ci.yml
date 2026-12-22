@@ -1,7 +1,7 @@
-# Runs the same recipes as `just check`, one job per language, on every pull
-# request and every push to main. `ci-ok` stands for every job in this
-# workflow, so it is the one check from this workflow that branch protection
-# needs.
+# On every pull request and every push to main, runs the two halves of
+# `just check`, one job per language, and `just hooks` in a third job. `ci-ok`
+# stands for every job in this workflow, so it is the one check from this
+# workflow that branch protection needs.
 #
 # Third-party actions are pinned to a commit SHA, with the release tag in a
 # comment. Bump the SHA and the comment together.
@@ -88,7 +88,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The secret scan reads every commit, so fetch the whole history.
+          # The secret scan reads the history of the checked-out commit, so
+          # fetch all of it.
           fetch-depth: 0
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2

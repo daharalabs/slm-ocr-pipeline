@@ -25,12 +25,13 @@ repos:
     hooks:
       # On commit: scans only the staged changes.
       - id: gitleaks
-      # In CI (`just hooks`): scans every commit in the history. The hook above
-      # finds nothing to scan there, because nothing is staged.
+      # Run by `just hooks`: scans the history of the checked-out commit, not
+      # other branches or stashes. The hook above finds nothing to scan in CI,
+      # because nothing is staged.
       - id: gitleaks
         alias: gitleaks-history
         name: Detect hardcoded secrets in the git history
-        entry: gitleaks git --redact --verbose
+        entry: gitleaks git --redact --verbose --log-opts="--full-history HEAD"
         stages: [manual]
 
   - repo: https://github.com/rhysd/actionlint
