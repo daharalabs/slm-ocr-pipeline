@@ -120,7 +120,7 @@ Added on 2026-11-16 after the review of pull request #7. Merged before 1.7, whic
 
 **Do**
 - `docs/deviations.md`: one register with a row for each deliberate deviation from the reference, saying what the reference does, what this project does instead and why, and citing the decision ID, the defect IDs it fixes and the decision record where one exists. Seed it with the deviations already settled in `plans/01-decisions.md`.
-- D34 in `plans/01-decisions.md`, with its version bumped: a deviation is recorded in the register in the same pull request that introduces it.
+- D34 in `plans/01-decisions.md`, with its version bumped: a deviation is recorded in the register in the same pull request that introduces it, or that settles it as a decision.
 - Name the register in `CONTRIBUTING.md` and `CLAUDE.md`, and link it from the README.
 
 **Accept when**

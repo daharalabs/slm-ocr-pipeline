@@ -38,6 +38,6 @@ Answer every review comment: change the code and reply with what changed, or rep
 - `plans/milestone-NN-*.md`: the current milestone's tasks and acceptance criteria.
 - `plans/01-decisions.md`: every settled design decision. Read before making any design choice.
 - `plans/00-reference-analysis.md`: what the reference does, its defects by ID (R, A, P, S, Q), and competitor, benchmark and licence facts. Read when a task cites a defect ID, reproduces reference behaviour, or needs one of those facts.
-- `docs/deviations.md`: every deliberate deviation from the reference. Add a row in the pull request that introduces one (D34).
+- `docs/deviations.md`: every deliberate deviation from the reference. A deviation gets its row in the same pull request that introduces it, or that settles it as a decision (D34).
 - `docs/adr/`: why the surprising decisions were made.
 - `CLAUDE.local.md`: notes specific to this machine, when present.
