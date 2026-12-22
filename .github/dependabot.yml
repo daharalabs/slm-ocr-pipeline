@@ -1,0 +1,53 @@
+# Weekly dependency updates, one grouped pull request per ecosystem.
+#
+# Commit messages use Conventional Commit prefixes so the pull-request title
+# check passes and the squash commit on main is well formed: `ci(deps)` for
+# workflow actions, `build(deps)` or `build(deps-dev)` for everything else.
+# Security updates are not grouped and arrive as soon as they are published.
+
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns: ["*"]
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        patterns: ["*"]
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      pre-commit:
+        patterns: ["*"]
+    commit-message:
+      prefix: build
+      include: scope

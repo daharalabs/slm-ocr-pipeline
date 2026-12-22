@@ -8,7 +8,7 @@ Some of the checks and repository settings named here are still being put in pla
 
 ### 1. Start from an issue
 
-Work is tracked as GitHub issues grouped into milestones. One issue is one task: a single pull request, sized for one working session, with its acceptance criteria listed under "Accept when".
+Work is tracked as GitHub issues grouped into milestones. One issue is one task: a single pull request, sized for one working session, with its acceptance criteria listed under "Accept when". New issues start from one of three forms: a task, a bug, or an experiment, which records its question, method and expected GPU cost before it runs.
 
 The [milestone plan](plans/02-milestones.md) gives the order of the milestones. The current milestone's tasks are in its breakdown in [`plans/`](plans/). You are ready to start a task when you can restate its acceptance criteria.
 
@@ -25,9 +25,9 @@ Write the test first wherever the change can be tested. The change is ready for 
 
 ### 4. Open a pull request
 
-The title is a [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/): `<type>(<optional scope>): <summary>`, for example `feat(api): serve GET /healthz`. Common types are `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci` and `chore`. Pull requests are squash-merged, so the title becomes the one commit that lands on `main`. Commit messages on the branch are read only by the reviewer.
+The title is a [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/): `<type>(<optional scope>): <summary>`, for example `feat(api): serve GET /healthz`. The accepted types are `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style` and `test`; a scope, if present, is lowercase letters, digits and hyphens. The `PR title` check rejects any other title when the pull request is opened or its title edited, including GitHub's default `Revert "…"`, which needs rewriting as `revert: …`. Pull requests are squash-merged, so the title becomes the one commit that lands on `main`. Commit messages on the branch are read only by the reviewer.
 
-The description says:
+The description, laid out by the pull-request template, says:
 
 - what changed;
 - why;
@@ -36,7 +36,7 @@ The description says:
 
 Commit messages and pull-request descriptions carry only engineering content. Leave out lines that credit a tool, such as `Co-Authored-By` trailers for an assistant or "Generated with" footers.
 
-CI must pass before the pull request can merge.
+CI and the title check must pass before the pull request can merge.
 
 ### 5. Review
 
@@ -58,13 +58,16 @@ Install three tools: [uv](https://docs.astral.sh/uv/), which manages Python, the
 
 From the repository root, `uv sync` creates `.venv` with the `core/` package (`slm_ocr`, installed editable) and the development tools pinned in `uv.lock`. Cargo fetches the Rust dependencies pinned in `Cargo.lock` on first use and builds into `target/`. `just check` is then the local gate: it is what step 3 asks for, and it changes no tracked files (gitignored caches such as `.venv/`, `target/`, `.coverage` and the tool caches may appear). The recipes work the same from a POSIX shell and from PowerShell.
 
+The development tools include [pre-commit](https://pre-commit.com/). Run `uv run pre-commit install` once to run its hooks on every `git commit`: they fix whitespace and line endings, check YAML and TOML, lint workflows with actionlint, run ruff and `cargo fmt`, and scan the staged changes for secrets with gitleaks. Hooks that need Go fetch it themselves on first use.
+
 | Recipe | What it does |
 | --- | --- |
 | `just fmt` | Sorts imports and formats Python with ruff, and formats Rust with `cargo fmt`. The only recipe that rewrites files. |
 | `just lint` | Runs the ruff linter and checks formatting in both languages, then runs clippy with every warning treated as an error. Fixes nothing. |
 | `just typecheck` | Runs pyright in strict mode over `core/`. Rust is type-checked as part of `lint` and `test`. |
 | `just test` | Runs pytest with a coverage report of the lines and branches not covered, then `cargo test`. |
-| `just check` | Runs every check, Python first (`check-python`: lint, type-check, tests), then Rust (`check-rust`: format check, clippy, tests), stopping at the first failure. |
+| `just check` | Runs every check, Python first (`check-python`: lint, type-check, tests), then Rust (`check-rust`: format check, clippy, tests), then `hooks`, stopping at the first failure. |
+| `just hooks` | Runs every pre-commit hook on every file, then scans the whole git history for secrets. |
 
 `lint`, `test` and `check` each split into a `-python` and a `-rust` recipe, such as `just check-rust`, to run one language on its own.
 
@@ -72,7 +75,11 @@ Every recipe runs Python tools through `uv run --locked` and runs each Cargo com
 
 ### Continuous integration
 
-Every pull request and every push to `main` runs the workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml). It runs the same recipes as `just check`: one job runs `just check-python` and another `just check-rust`, both on Ubuntu, with uv and `just` at versions pinned in the workflow and Rust from `rust-toolchain.toml`. A final job, `ci-ok`, passes only if every other job passed, so it is the one check that stands for this workflow. A newer push to a pull request cancels its run still in progress, while every commit on `main` keeps its run.
+Every pull request and every push to `main` runs the workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml). It runs the same recipes as `just check`: one job each for `just check-python`, `just check-rust` and `just hooks`, all on Ubuntu, with uv and `just` at versions pinned in the workflow and Rust from `rust-toolchain.toml`. A final job, `ci-ok`, passes only if every other job passed, so it is the one check that stands for this workflow. A newer push to a pull request cancels its run still in progress, while every commit on `main` keeps its run.
+
+A second workflow, [`.github/workflows/pr-title.yml`](.github/workflows/pr-title.yml), runs the `PR title` check described in step 4. It is separate so that editing a title re-runs only that check.
+
+Dependabot ([`.github/dependabot.yml`](.github/dependabot.yml)) opens one grouped pull request a week for each of workflow actions, Cargo, Python and pre-commit hooks, titled as Conventional Commits. They go through the same review and checks as any other change.
 
 ## What "done" means
 
