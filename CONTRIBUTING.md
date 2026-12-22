@@ -2,7 +2,7 @@
 
 This page describes how a change reaches `main`. The same path applies to every change, whoever writes it. Decisions D25–D29 in [`plans/01-decisions.md`](plans/01-decisions.md) are the settled core of this workflow, and that file wins wherever this page disagrees with it. The step-level detail (branch names, what a description holds, how a review is answered) mirrors [`CLAUDE.md`](CLAUDE.md). A change to the workflow updates both files in the same pull request.
 
-A ruleset on `main` enforces the path: a pull request is required, the checks `ci-ok` and `pr-title` must pass, every review conversation must be resolved, history stays linear, and force pushes and deletion are refused. Squash is the only merge method; the commit title and body are taken from the pull request's title and description, and the branch is deleted on merge.
+A ruleset on `main` enforces the path: a pull request is required, the checks `ci-ok` and `pr-title` must pass on a branch that is up to date with `main` (`gh pr update-branch` brings a branch that has fallen behind up to date), every review conversation must be resolved, history stays linear, and force pushes and deletion are refused. Squash is the only merge method; the commit title and body are taken from the pull request's title and description, and the branch is deleted on merge.
 
 ## The path of a change
 
