@@ -20,7 +20,7 @@ Read the diff cold, against the task's acceptance criteria and `plans/01-decisio
 
 ### Fix
 
-Answer every review comment: change the code and reply with what changed, or reply with why not. Finished when every comment has an answer and CI is green. Conversations are resolved once their answers are accepted; `main` refuses a merge while any is open.
+Answer every review comment: change the code and reply with what changed, or reply with why not. Finished when every comment has an answer and CI is green. The owner resolves each conversation once its answer is accepted, before merging; `main` refuses a merge while any is open.
 
 ## Rules
 
@@ -30,7 +30,7 @@ Answer every review comment: change the code and reply with what changed, or rep
 - **Reference.** Learn from the reference, then write our own code. Anything adapted from it or from another project is recorded in `NOTICE`.
 - **Numbers.** Publish only figures we measured, with the hardware, versions and command that produced them. Label any other figure with its source.
 - **Money.** Real-GPU work runs on Modal, inside a task that calls for it, after the owner agrees in that session. Every GPU function scales to zero.
-- **Outward actions.** Creating repositories, deploying, posting to other projects and publishing comparisons each wait for the owner to approve the exact draft.
+- **Outward actions.** Creating repositories, deploying, tagging a release, posting to other projects and publishing comparisons each wait for the owner to approve the exact draft.
 
 ## Where things are
 
