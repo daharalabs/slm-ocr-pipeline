@@ -12,12 +12,12 @@ Tasks run in order, except 1.8, which was added later and is merged before 1.7. 
 | Task | Issue | Status |
 |---|---|---|
 | 1.1 Create the repository | — | Done 2026-11-16 (commit `ce59428`) |
-| 1.2 Founding documents | #1 | Open |
-| 1.3 Python workspace | #2 | Open |
-| 1.4 Rust workspace | #3 | Open |
-| 1.5 Continuous integration | #4 | Open |
-| 1.6 Hygiene and automation | #5 | Open |
-| 1.8 Deviations register | #8 | Open |
+| 1.2 Founding documents | #1 | Done (#7, `150cfcb`) |
+| 1.3 Python workspace | #2 | Done (#11, `81b171f`) |
+| 1.4 Rust workspace | #3 | Done (#12, `2707634`) |
+| 1.5 Continuous integration | #4 | Done (#13, `e160b8b`) |
+| 1.6 Hygiene and automation | #5 | Done (#14, `e156d66`) |
+| 1.8 Deviations register | #8 | Done (#15, `bc71c5c`) |
 | 1.7 Protection, tracking and the first release | #6 | Open |
 
 GitHub issues are the live record of status; this table is a convenience and may lag.
