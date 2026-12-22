@@ -11,7 +11,8 @@ The plans, decisions and working rules are kept in the repository.
 | Document | What it holds |
 |---|---|
 | [Milestone plan](plans/02-milestones.md) | The thirteen milestones: their order, scope and the evidence that ends each one |
-| [Milestone 1 task breakdown](plans/milestone-01-foundation.md) | The current milestone's tasks and their acceptance criteria |
+| [Milestone 2 task breakdown](plans/milestone-02-contracts.md) | The current milestone's tasks and their acceptance criteria |
+| [Milestone 1 task breakdown](plans/milestone-01-foundation.md) | The completed foundation milestone, released as `v0.1.0` |
 | [Settled decisions](plans/01-decisions.md) | Every design decision agreed so far, by ID |
 | [Decision records](docs/adr/) | Why the surprising decisions were made |
 | [Deviations from the reference](docs/deviations.md) | Every place this project deliberately differs from the reference, and why |
