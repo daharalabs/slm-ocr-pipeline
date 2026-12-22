@@ -1,0 +1,40 @@
+name: Experiment
+description: A measurement planned before it is run, so its result can be trusted either way.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        An experiment records its question and method before it runs, and reports its result whether or not it helped. Every published figure states its hardware, versions and the command that produced it.
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What this experiment answers, and the outcome you expect.
+    validations:
+      required: true
+  - type: textarea
+    id: method
+    attributes:
+      label: Method
+      description: The configuration under test and what it is compared with (a baseline, where it reproduces someone else's published setup). Name the recogniser, engine, benchmark, hardware, concurrency, warm state and the command that will be run.
+    validations:
+      required: true
+  - type: textarea
+    id: measure
+    attributes:
+      label: What is measured
+      description: The metrics (for example a benchmark score, pages per second, latency percentiles, cost per 1,000 pages), and what result would count as an improvement.
+    validations:
+      required: true
+  - type: textarea
+    id: cost
+    attributes:
+      label: Expected GPU cost
+      description: The estimated spend on Modal, or "none". Real-GPU work runs only after the owner agrees.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Result
+      description: Filled in afterwards. The measured effect and a link to the committed result file.

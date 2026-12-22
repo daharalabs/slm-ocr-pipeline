@@ -1,0 +1,35 @@
+name: Task
+description: One unit of development work, sized for a single pull request.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A task is one issue and one pull request. Copy its entry from the current milestone breakdown in `plans/` where one exists.
+  - type: input
+    id: milestone
+    attributes:
+      label: Milestone and task
+      description: Where this task sits, for example "milestone 2, task 2.3".
+    validations:
+      required: true
+  - type: textarea
+    id: do
+    attributes:
+      label: Do
+      description: What the change consists of.
+    validations:
+      required: true
+  - type: textarea
+    id: accept
+    attributes:
+      label: Accept when
+      description: Checkable criteria. Each must be backed by a test or by captured evidence in the pull request.
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Decision IDs, defect IDs from the reference analysis, links, or anything else the implementer needs.
