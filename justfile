@@ -57,3 +57,7 @@ check-rust: lint-rust test-rust
 hooks:
     uv run --locked pre-commit run --all-files --show-diff-on-failure
     uv run --locked pre-commit run --hook-stage manual gitleaks-history --all-files
+
+# Preview the release notes for the commits since the last tag
+release-notes:
+    uv run --locked git-cliff --unreleased --strip all

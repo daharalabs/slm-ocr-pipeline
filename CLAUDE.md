@@ -20,7 +20,7 @@ Read the diff cold, against the task's acceptance criteria and `plans/01-decisio
 
 ### Fix
 
-Answer every review comment: change the code and reply with what changed, or reply with why not. Finished when every comment has an answer and CI is green.
+Answer every review comment: change the code and reply with what changed, or reply with why not. Finished when every comment has an answer and CI is green. Conversations are resolved once their answers are accepted; `main` refuses a merge while any is open.
 
 ## Rules
 

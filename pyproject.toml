@@ -6,6 +6,7 @@ members = ["core"]
 
 [dependency-groups]
 dev = [
+  "git-cliff>=2.14.2",
   "pre-commit>=4.7.0",
   "pyright[nodejs]>=1.1.414",
   "pytest>=9.2.0",

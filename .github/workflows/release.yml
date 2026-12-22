@@ -1,0 +1,69 @@
+# Publishes a GitHub release when a version tag (vX.Y.Z) is pushed. The notes
+# are built by git-cliff from the Conventional Commit titles since the previous
+# tag (cliff.toml). Preview them before tagging with `just release-notes`.
+#
+# The tag must point at a commit on main, and the package versions must
+# already equal it; a pull request bumps them before the tag is pushed.
+#
+# Third-party actions are pinned to a commit SHA, with the release tag in a
+# comment. Bump the SHA and the comment together.
+
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # git-cliff reads the history back to the previous tag
+          persist-credentials: false
+
+      - name: Check the tag is on main and matches the package versions
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$TAG does not point at a commit on main."; exit 1; }
+          python3 - "${TAG#v}" <<'PY'
+          import sys, tomllib
+          want = sys.argv[1]
+          found = {
+              path: tomllib.load(open(path, "rb"))[table]["version"]
+              for path, table in [("core/pyproject.toml", "project"),
+                                  ("services/api/Cargo.toml", "package")]
+          }
+          wrong = {p: v for p, v in found.items() if v != want}
+          for path, version in wrong.items():
+              print(f"::error file={path}::version is {version}, but the tag is v{want}.")
+          sys.exit(1 if wrong else 0)
+          PY
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          enable-cache: true
+          save-cache: false
+
+      - name: Build the release notes
+        run: uv run --locked git-cliff --latest --strip all --output "$RUNNER_TEMP/notes.md"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"

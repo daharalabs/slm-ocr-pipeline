@@ -2,13 +2,13 @@
 
 This page describes how a change reaches `main`. The same path applies to every change, whoever writes it. Decisions D25–D29 in [`plans/01-decisions.md`](plans/01-decisions.md) are the settled core of this workflow, and that file wins wherever this page disagrees with it. The step-level detail (branch names, what a description holds, how a review is answered) mirrors [`CLAUDE.md`](CLAUDE.md). A change to the workflow updates both files in the same pull request.
 
-Some of the checks and repository settings named here are still being put in place during milestone 1 (see the [task breakdown](plans/milestone-01-foundation.md)). Until a check exists, the pull request says how the change was verified by hand. Until the repository allows only squash merges and takes the commit message from the pull request, the owner chooses "Squash and merge" and sets the commit title and body by hand.
+A ruleset on `main` enforces the path: a pull request is required, the checks `ci-ok` and `pr-title` must pass, every review conversation must be resolved, history stays linear, and force pushes and deletion are refused. Squash is the only merge method; the commit title and body are taken from the pull request's title and description, and the branch is deleted on merge.
 
 ## The path of a change
 
 ### 1. Start from an issue
 
-Work is tracked as GitHub issues grouped into milestones. One issue is one task: a single pull request, sized for one working session, with its acceptance criteria listed under "Accept when". New issues start from one of three forms: a task, a bug, or an experiment, which records its question, method and expected GPU cost before it runs.
+Work is tracked as GitHub issues grouped into milestones. One issue is one task: a single pull request, sized for one working session, with its acceptance criteria listed under "Accept when". New issues start from one of three forms: a task, a bug, or an experiment, which records its question, method and expected GPU cost before it runs. Labels give each issue a type (`type: feat`, `type: docs`, …) and an area (`area: pipeline`, `area: rust`, …).
 
 The [milestone plan](plans/02-milestones.md) gives the order of the milestones. The current milestone's tasks are in its breakdown in [`plans/`](plans/). You are ready to start a task when you can restate its acceptance criteria.
 
@@ -36,7 +36,7 @@ The description, laid out by the pull-request template, says:
 
 Commit messages and pull-request descriptions carry only engineering content. Leave out lines that credit a tool, such as `Co-Authored-By` trailers for an assistant or "Generated with" footers.
 
-CI and the title check must pass before the pull request can merge.
+CI (`ci-ok`) and the title check (`pr-title`) are required: the pull request cannot merge until both pass.
 
 ### 5. Review
 
@@ -46,11 +46,11 @@ The reviewer reads the diff cold, against the task's acceptance criteria and the
 
 ### 6. Answer the review
 
-Every review comment gets an answer. Either change the code and reply with what changed, or reply with why not. This step is finished when every comment has an answer and CI is green.
+Every review comment gets an answer. Either change the code and reply with what changed, or reply with why not. This step is finished when every comment has an answer and CI is green. A conversation is resolved once its answer is accepted; the pull request cannot merge while any is open.
 
 ### 7. Merge
 
-The owner merges, by squash.
+The owner merges, by squash, once the checks pass and every conversation is resolved.
 
 ## Running the checks locally
 
@@ -70,6 +70,7 @@ actionlint also checks the shell in workflow `run:` steps with shellcheck, but o
 | `just test` | Runs pytest with a coverage report of the lines and branches not covered, then `cargo test`. |
 | `just check` | Runs every check, Python first (`check-python`: lint, type-check, tests), then Rust (`check-rust`: format check, clippy, tests), stopping at the first failure. Does not run the pre-commit hooks. |
 | `just hooks` | Runs every pre-commit hook on every file, then scans the history of the checked-out commit for secrets. Like `fmt`, it can rewrite files: a hook that fixes a file changes it and fails the recipe. |
+| `just release-notes` | Prints the release notes that the commits since the last tag would produce. |
 
 `lint`, `test` and `check` each split into a `-python` and a `-rust` recipe, such as `just check-rust`, to run one language on its own.
 
@@ -77,11 +78,21 @@ Every recipe runs Python tools through `uv run --locked` and runs each Cargo com
 
 ### Continuous integration
 
-Every pull request and every push to `main` runs the workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml). It runs the recipes you run locally: one job each for `just check-python` and `just check-rust`, the two halves of `just check`, and one for `just hooks`, all on Ubuntu, with uv and `just` at versions pinned in the workflow and Rust from `rust-toolchain.toml`. A final job, `ci-ok`, passes only if every other job passed, so it is the one check that stands for this workflow. A newer push to a pull request cancels its run still in progress, while every commit on `main` keeps its run.
+Every pull request and every push to `main` runs the workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml). It runs the recipes you run locally: one job each for `just check-python` and `just check-rust`, the two halves of `just check`, and one for `just hooks`, all on Ubuntu, with uv and `just` at versions pinned in the workflow and Rust from `rust-toolchain.toml`. A final job, `ci-ok`, passes only if every other job passed, so it is the one check that stands for this workflow and the one the ruleset requires. A newer push to a pull request cancels its run still in progress, while every commit on `main` keeps its run.
 
 A second workflow, [`.github/workflows/pr-title.yml`](.github/workflows/pr-title.yml), runs the `PR title` check described in step 4. It is separate so that editing a title re-runs only that check.
 
 Dependabot ([`.github/dependabot.yml`](.github/dependabot.yml)) opens one grouped pull request a week for each of workflow actions, Cargo, Python and pre-commit hooks, titled as Conventional Commits. They go through the same review and checks as any other change.
+
+### Releases
+
+A release is a version tag, `vX.Y.Z`, on a commit on `main`. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, a `feat` raises the minor version and anything else the patch version.
+
+1. Open a pull request that sets the new version in `core/pyproject.toml` and `services/api/Cargo.toml` and updates both lock files, and merge it as usual.
+2. Preview the notes with `just release-notes`.
+3. Tag the merged commit and push the tag: `git tag -a v0.2.0 -m v0.2.0` and `git push origin v0.2.0`.
+
+The tag starts [`.github/workflows/release.yml`](.github/workflows/release.yml). It checks that the tag is on `main` and equals both package versions, builds the notes with [git-cliff](https://git-cliff.org/) from the Conventional Commit titles since the previous tag ([`cliff.toml`](cliff.toml)), and publishes the GitHub release. A failed check publishes nothing; delete the tag, fix the cause and tag again.
 
 ## What "done" means
 
