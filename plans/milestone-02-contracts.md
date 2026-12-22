@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Version | v1 draft — 2026-12-22 |
+| Version | v1 — 2026-12-22 (agreed by the owner) |
 | Goal | The interfaces everything else is built against, fixed and tested before any implementation exists |
 | Exit evidence | The contract test suite runs in CI against a minimal in-memory implementation; the engine client is tested against the simulator, including error and timeout paths; `v0.2.0` tagged |
 | Real GPU | None |
@@ -12,13 +12,13 @@ Tasks run in the order of the table. 2.3 and 2.4 do not depend on 2.1 and 2.2 an
 | Task | Issue | Status |
 |---|---|---|
 | 2.0 Write the milestone 2 task breakdown | #17 | In review |
-| 2.1 Output schema for elements | — | Open |
-| 2.2 HTTP contract | — | Open |
-| 2.3 Simulator in the tests | — | Open |
-| 2.4 Engine client | — | Open |
-| 2.5 Contract suite and in-memory implementation: submitting a document | — | Open |
-| 2.6 Contract suite and in-memory implementation: reading a job | — | Open |
-| 2.7 Close the milestone | — | Open |
+| 2.1 Output schema for elements | #21 | Open |
+| 2.2 HTTP contract | #22 | Open |
+| 2.3 Simulator in the tests | #23 | Open |
+| 2.4 Engine client | #24 | Open |
+| 2.5 Contract suite and in-memory implementation: submitting a document | #25 | Open |
+| 2.6 Contract suite and in-memory implementation: reading a job | #26 | Open |
+| 2.7 Close the milestone | #27 | Open |
 
 GitHub issues are the live record of status; this table is a convenience and may lag.
 
@@ -26,19 +26,19 @@ GitHub issues are the live record of status; this table is a convenience and may
 
 - `contracts/`: language-neutral files that both **targets** are held to: the OpenAPI document, the output JSON Schema, and example documents and results. Nothing here is generated.
 - `core/` (`slm_ocr`): the Python types for the output and the **engine** client, because the **pipeline** produces the one and uses the other (D11).
-- `contract/` (`slm_ocr_contract`), a new uv workspace member: the contract test suite and the in-memory implementation. The suite is black-box: it takes a base URL and optional headers, so the same suite later runs against the Modal target (milestone 6), the Rust API (milestone 7) and the Kubernetes target (milestone 9). Authentication is the perimeter's job (D22) and stays outside the **contract**; the suite passes whatever headers a target's perimeter needs.
+- `contract-suite/` (`slm_ocr_contract`), a new uv workspace member: the contract test suite and the in-memory implementation. The suite is black-box: it takes a base URL and optional headers, so the same suite later runs against the Modal target (milestone 6), the Rust API (milestone 7) and the Kubernetes target (milestone 9). Authentication is the perimeter's job (D22) and stays outside the **contract**; the suite passes whatever headers a target's perimeter needs.
 - No Rust changes in this milestone. The Rust API implements the contract in milestone 7 and is tested by this suite.
 
 ## Choices this breakdown assumes
 
-Each needs the owner's agreement before the task that relies on it starts. None changes a settled decision.
+The owner agreed C1–C8 on 2026-12-22, with no other document types than those in C5. None changes a settled decision.
 
 | ID | Choice | Used by |
 |---|---|---|
 | C1 | Contracts are spec-first: the OpenAPI document and the JSON Schema are written by hand and are the source of truth; implementations are tested against them, not generated from them. Recorded as an ADR in 2.2. | 2.1, 2.2 |
 | C2 | Resource paths under a version prefix, `POST /v1/jobs`, `GET /v1/jobs/{job_id}`, `GET /v1/jobs/{job_id}/result`, instead of the reference's `POST /process` and `GET /status/{task_id}`. Status and result are read separately so that polling stays small. | 2.2 |
 | C3 | Job states `queued`, `running`, `succeeded`, `partial`, `failed`. `partial` means the result exists but at least one element failed, so a client that reads only the status cannot mistake it for success (R8). | 2.1, 2.2 |
-| C4 | Bounding boxes are `[x0, y0, x1, y1]` as fractions of the page, origin top left, with each page's width and height given once in the result. The reference uses integers normalised to 0–1000. | 2.1 |
+| C4 | Bounding boxes are `[x0, y0, x1, y1]` as fractions of the page, origin top left, with each page's width and height given once in the result. An element from a **single-stage** recogniser that gives no box carries the whole page, `[0, 0, 1, 1]`. The reference uses integers normalised to 0–1000. | 2.1 |
 | C5 | Accepted documents: PDF, PNG and JPEG, detected by file signature; the document may be at most 10 MiB (10,485,760 bytes), which is D8's cap read as binary megabytes. | 2.2 |
 | C6 | Errors are Problem Details (RFC 9457, `application/problem+json`) with a stable `code` from a closed list. | 2.2 |
 | C7 | The engine client is our own, on httpx, rather than the `openai` SDK. | 2.4 |
@@ -143,7 +143,7 @@ A simulator at zero replicas reports nothing, exactly like vLLM. That is defect 
 ## 2.5 Contract suite and in-memory implementation: submitting a document
 
 **Do**
-- The `contract/` workspace member. The suite is pytest with `--base-url` and repeatable `--header` options, run by `just contract <base-url>`, and checks every response body against the OpenAPI document's schemas with `jsonschema`.
+- The `contract-suite/` workspace member. The suite is pytest with `--base-url` and repeatable `--header` options, run by `just contract <base-url>`, and checks every response body against the OpenAPI document's schemas with `jsonschema`.
 - Small fixture documents under `contracts/examples/documents/`: a one-page PDF, a PNG, a JPEG, a PNG named `.pdf`, a text file named `.pdf`, and a PDF signature on bytes that cannot be opened. All made by this project, so their licence is ours.
 - The in-memory implementation: a Starlette application, served by uvicorn, that implements `POST /v1/jobs` with the validation and errors of 2.2 and keeps jobs in memory. `just serve-memory` starts it.
 - Suite tests for submission: each accepted type returns 202 with a valid body and `Location`; a type judged by content, not name (R7); 413 at 10 MiB plus one byte and acceptance at exactly 10 MiB; 415; 422; a missing `document` field.
