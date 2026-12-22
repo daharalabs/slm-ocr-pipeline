@@ -18,7 +18,7 @@ Tasks run in order, except 1.8, which was added later and is merged before 1.7. 
 | 1.5 Continuous integration | #4 | Done (#13, `e160b8b`) |
 | 1.6 Hygiene and automation | #5 | Done (#14, `e156d66`) |
 | 1.8 Deviations register | #8 | Done (#15, `bc71c5c`) |
-| 1.7 Protection, tracking and the first release | #6 | Open |
+| 1.7 Protection, tracking and the first release | #6 | Done (#18, `5418f9f`) |
 
 GitHub issues are the live record of status; this table is a convenience and may lag.
 
