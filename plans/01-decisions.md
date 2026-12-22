@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Version | v1.1 — 2026-11-16 (adds D33) |
+| Version | v1.2 — 2026-12-22 (adds D34) |
 | Source | Three rounds of design review with the project owner, 2026-11-15 to 2026-11-16 |
 | Status | Every row is agreed. Changing one is the owner's call: raise it, then update this file and bump the version. |
 
@@ -75,6 +75,7 @@ Terms in **bold** are defined in `GLOSSARY.md`. Defect IDs (R1, A2, …) refer t
 | D31 | Every README visual is generated from source kept in the repository. A GitHub Pages site (MkDocs Material) hosts a benchmark page generated from result files. |
 | D32 | Verified defects are reported to the reference repository with reproductions. Each report is drafted for the owner's approval before posting. |
 | D33 | `CLAUDE.md` is committed to the public repository alongside the plans, glossary and decision records. Machine-specific notes stay in the untracked `CLAUDE.local.md`. |
+| D34 | Every deliberate deviation from the **reference** is recorded in one register, `docs/deviations.md`, in the same pull request that introduces it, or that settles it as a decision. Decision records in `docs/adr/` stay for the choices that are hard to reverse, surprising and a real trade-off. |
 
 ## Deliberately left open
 

@@ -7,7 +7,7 @@
 | Exit evidence | CI green on `main`; a pull request with a failing check cannot merge; `just check` passes locally; `v0.1.0` tagged |
 | Real GPU | None |
 
-Tasks run in order. Each is one GitHub issue and one pull request, except 1.1, which creates the repository. Decision IDs (D25, …) refer to `plans/01-decisions.md`.
+Tasks run in order, except 1.8, which was added later and is merged before 1.7. Each is one GitHub issue and one pull request, except 1.1, which creates the repository. Decision IDs (D25, …) refer to `plans/01-decisions.md`.
 
 | Task | Issue | Status |
 |---|---|---|
@@ -17,6 +17,7 @@ Tasks run in order. Each is one GitHub issue and one pull request, except 1.1, w
 | 1.4 Rust workspace | #3 | Open |
 | 1.5 Continuous integration | #4 | Open |
 | 1.6 Hygiene and automation | #5 | Open |
+| 1.8 Deviations register | #8 | Open |
 | 1.7 Protection, tracking and the first release | #6 | Open |
 
 GitHub issues are the live record of status; this table is a convenience and may lag.
@@ -112,6 +113,21 @@ The only change ever pushed straight to `main`.
 - `pre-commit run --all-files` is clean.
 - A pull request with a non-conforming title fails the title check (link the run).
 - A test secret committed on a throwaway branch is caught by the secret scan (do not push a real one).
+
+## 1.8 Deviations register
+
+Added on 2026-11-16 after the review of pull request #7. Merged before 1.7, which requires the milestone to have no open issues.
+
+**Do**
+- `docs/deviations.md`: one register with a row for each deliberate deviation from the reference, saying what the reference does, what this project does instead and why, and citing the decision ID, the defect IDs it fixes and the decision record where one exists. Seed it with the deviations already settled in `plans/01-decisions.md`.
+- D34 in `plans/01-decisions.md`, with its version bumped: a deviation is recorded in the register in the same pull request that introduces it, or that settles it as a decision.
+- Name the register in `CONTRIBUTING.md` and `CLAUDE.md`, and link it from the README.
+
+**Accept when**
+- Every deviation settled in `plans/01-decisions.md` has a row, and every row cites a decision ID. The pull request lists which decisions it treated as deviations and which it did not.
+- `plans/01-decisions.md` contains D34 and its version is bumped.
+- `CONTRIBUTING.md`, `CLAUDE.md` and the README name or link the register.
+- Every relative link in the changed documents resolves.
 
 ## 1.7 Protection, tracking and the first release
 

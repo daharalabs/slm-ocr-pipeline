@@ -91,7 +91,7 @@ A **milestone** is done when all of the following are true:
 
 - its tests are green;
 - the documentation is updated;
-- every deviation from the reference is recorded;
+- every deviation from the reference is recorded in the [deviations register](docs/deviations.md);
 - its exit evidence, listed in the [milestone plan](plans/02-milestones.md), is captured; and
 - a release is tagged.
 
@@ -99,6 +99,7 @@ A **milestone** is done when all of the following are true:
 
 - **GitHub issues and milestones** are the live record of what is open and what is done.
 - **[`plans/`](plans/)** holds the reference analysis, the settled decisions, the milestone plan and the current milestone's task breakdown.
+- **[`docs/deviations.md`](docs/deviations.md)** lists every deliberate deviation from the reference: what the reference does, what this project does instead, and why. A deviation gets its row in the same pull request that introduces it, or that settles it as a decision.
 - **[`docs/adr/`](docs/adr/)** holds the decision records. A new choice that is hard to reverse, surprising and a real trade-off gets a record in the same pull request. Changing a settled decision is the owner's call, so raise it before building around it.
 - **[`GLOSSARY.md`](GLOSSARY.md)** defines the project's vocabulary. Use its terms in code, documentation and pull requests. In particular, a *job* is the runtime unit and a *task* is a unit of development work.
-- **[`CLAUDE.md`](CLAUDE.md)** gives this same workflow as instructions for AI coding agents. [`AGENTS.md`](AGENTS.md) is a symbolic link to it, for agents that read that name; on Windows, turn on Developer Mode (or use an elevated shell) and clone with `git clone -c core.symlinks=true <url>`, or in an existing clone run `git config core.symlinks true` and `git checkout -- AGENTS.md`, so that it is a link and not a one-line file. Its Rules section also holds project rules that apply to every contributor: material adapted from another project is recorded in [`NOTICE`](NOTICE), only measured figures are published, and GPU spend and outward actions wait for the owner; [`docs/adr/0005-licence-and-terms-constraints.md`](docs/adr/0005-licence-and-terms-constraints.md) adds a licence check for each new dependency.
+- **[`CLAUDE.md`](CLAUDE.md)** gives this same workflow as instructions for AI coding agents. Its Rules section also holds project rules that apply to every contributor: material adapted from another project is recorded in [`NOTICE`](NOTICE), only measured figures are published, and GPU spend and outward actions wait for the owner; [`docs/adr/0005-licence-and-terms-constraints.md`](docs/adr/0005-licence-and-terms-constraints.md) adds a licence check for each new dependency. [`AGENTS.md`](AGENTS.md) is a symbolic link to `CLAUDE.md`, for agents that read that name; on Windows, turn on Developer Mode (or use an elevated shell) and clone with `git clone -c core.symlinks=true <url>`, or in an existing clone run `git config core.symlinks true` and `git checkout -- AGENTS.md`, so that it is a link and not a one-line file.

@@ -14,6 +14,7 @@ The plans, decisions and working rules are kept in the repository.
 | [Milestone 1 task breakdown](plans/milestone-01-foundation.md) | The current milestone's tasks and their acceptance criteria |
 | [Settled decisions](plans/01-decisions.md) | Every design decision agreed so far, by ID |
 | [Decision records](docs/adr/) | Why the surprising decisions were made |
+| [Deviations from the reference](docs/deviations.md) | Every place this project deliberately differs from the reference, and why |
 | [Reference analysis](plans/00-reference-analysis.md) | A study of the reference (the course repository credited below): what it does, its defects by ID, and the recognisers, benchmarks and licences around it |
 | [Glossary](GLOSSARY.md) | The project's vocabulary |
 | [Contributing](CONTRIBUTING.md) | How a change reaches `main` |
