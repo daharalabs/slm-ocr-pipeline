@@ -10,7 +10,7 @@ Say which role you are in before you start. The three never share a session.
 
 1. **Take one task.** The owner names an issue; otherwise take the lowest-numbered open issue in the current milestone. Read its entry in `plans/milestone-NN-*.md`. Ready when you can restate its acceptance criteria.
 2. **Branch** from an up-to-date `main` as `<type>/<issue>-<slug>`.
-3. **Build it test-first.** Finished when every acceptance criterion is backed by a test or by evidence you captured, and `just check` passes.
+3. **Build it test-first.** Finished when every acceptance criterion is backed by a test or by evidence you captured, and `just check` and `just hooks` pass.
 4. **Open the pull request.** The title is a Conventional Commit; it becomes the squash commit. The body says what changed, why, how each acceptance criterion was verified, and `Closes #N`. Finished when CI is green.
 5. **Stop.** The owner merges after review.
 

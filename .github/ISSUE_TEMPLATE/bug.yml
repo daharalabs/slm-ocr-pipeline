@@ -1,0 +1,37 @@
+name: Bug
+description: Something does not behave as documented.
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The observed behaviour, with the exact error or output.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What was expected
+      description: The behaviour you expected, and where it is documented if it is.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The smallest set of steps, commands or documents that shows the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Commit or release, operating system, target (Kubernetes or Modal), and the recogniser and engine involved, if any.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant log lines, with the job ID where there is one.
+      render: text

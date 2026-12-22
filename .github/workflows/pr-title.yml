@@ -1,0 +1,36 @@
+# Squash merging turns a pull request's title into the commit on main, so the
+# title must be a Conventional Commit: `<type>(<optional scope>)!: <summary>`.
+#
+# A separate workflow from CI, because it must also run when only the title is
+# edited, and re-running every CI job on each edit would waste runner time.
+
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-title:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check the title is a Conventional Commit
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          types='build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test'
+          pattern="^(${types})(\([a-z0-9][a-z0-9-]*\))?!?: [^[:space:]]"
+          printf 'title: %s\n' "$TITLE"
+          if [[ "$TITLE" =~ $pattern ]]; then
+            echo "The title is a Conventional Commit."
+          else
+            echo "::error::The title must look like '<type>(<optional scope>): <summary>', with a type from: ${types//|/, }."
+            exit 1
+          fi
