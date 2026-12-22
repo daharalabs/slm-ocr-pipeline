@@ -8,7 +8,7 @@ A ruleset on `main` enforces the path: a pull request is required, the checks `c
 
 ### 1. Start from an issue
 
-Work is tracked as GitHub issues grouped into milestones. One issue is one task: a single pull request, sized for one working session, with its acceptance criteria listed under "Accept when". New issues start from one of three forms: a task, a bug, or an experiment, which records its question, method and expected GPU cost before it runs. Labels give each issue a type (`type: feat`, `type: docs`, …) and an area (`area: pipeline`, `area: rust`, …).
+Work is tracked as GitHub issues grouped into milestones. One issue is one task: a single pull request, sized for one working session, with its acceptance criteria listed under "Accept when". New issues start from one of three forms: a task, a bug, or an experiment, which records its question, method and expected GPU cost before it runs. Labels give each issue a type (`type: feat`, `type: docs`, …) and, where one fits, an area (`area: pipeline`, `area: rust`, …).
 
 The [milestone plan](plans/02-milestones.md) gives the order of the milestones. The current milestone's tasks are in its breakdown in [`plans/`](plans/). You are ready to start a task when you can restate its acceptance criteria.
 
@@ -46,7 +46,7 @@ The reviewer reads the diff cold, against the task's acceptance criteria and the
 
 ### 6. Answer the review
 
-Every review comment gets an answer. Either change the code and reply with what changed, or reply with why not. This step is finished when every comment has an answer and CI is green. A conversation is resolved once its answer is accepted; the pull request cannot merge while any is open.
+Every review comment gets an answer. Either change the code and reply with what changed, or reply with why not. This step is finished when every comment has an answer and CI is green. The owner resolves each conversation once its answer is accepted, before merging; `main` refuses a merge while any is open.
 
 ### 7. Merge
 
@@ -86,11 +86,11 @@ Dependabot ([`.github/dependabot.yml`](.github/dependabot.yml)) opens one groupe
 
 ### Releases
 
-A release is a version tag, `vX.Y.Z`, on a commit on `main`. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, a `feat` raises the minor version and anything else the patch version.
+A release is a version tag, `vX.Y.Z`, on a commit on `main`. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, a `feat` or a breaking change raises the minor version, and anything else the patch version.
 
 1. Open a pull request that sets the new version in `core/pyproject.toml` and `services/api/Cargo.toml` and updates both lock files, and merge it as usual.
 2. Preview the notes with `just release-notes`.
-3. Tag the merged commit and push the tag: `git tag -a v0.2.0 -m v0.2.0` and `git push origin v0.2.0`.
+3. Tag the merged commit and push the tag: `git switch main && git pull`, then `git tag -a v0.2.0 -m v0.2.0` and `git push origin v0.2.0`. Pushing the tag publishes a release, which is an outward action, so this is the owner's step: the owner tags, or approves the exact tag.
 
 The tag starts [`.github/workflows/release.yml`](.github/workflows/release.yml). It checks that the tag is on `main` and equals both package versions, builds the notes with [git-cliff](https://git-cliff.org/) from the Conventional Commit titles since the previous tag ([`cliff.toml`](cliff.toml)), and publishes the GitHub release. A failed check publishes nothing; delete the tag, fix the cause and tag again.
 

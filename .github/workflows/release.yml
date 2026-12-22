@@ -60,7 +60,7 @@ jobs:
           save-cache: false
 
       - name: Build the release notes
-        run: uv run --locked git-cliff --latest --strip all --output "$RUNNER_TEMP/notes.md"
+        run: uv run --locked git-cliff --latest --use-branch-tags --strip all --output "$RUNNER_TEMP/notes.md"
 
       - name: Publish the release
         env:
