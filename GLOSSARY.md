@@ -103,3 +103,5 @@ _Avoid_: warm-up, spin-up time
 **Cost per 1,000 pages**:
 The price of the compute consumed to parse 1,000 pages at a stated hardware, concurrency and warm state.
 _Avoid_: price per page, unit cost
+
+A throwaway line for a blocked-state probe.
