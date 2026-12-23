@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="500" viewBox="0 0 1200 500" role="img" aria-labelledby="title desc">
+<title id="title">The pipeline</title>
+<desc id="desc">Six steps from left to right: document, page triage, layout detection, recognition, assembly, output. Single-stage recognisers skip layout detection and read the whole page. A failed region becomes a failed element; the pipeline writes no file and contacts no host but the engine; one limit holds the recognition requests in flight.</desc>
+<style>.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.ink{fill:#ECE8E1}.muted{fill:#A0A8B3}.accent{fill:#FB8A4C}.kicker{font:700 14px -apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif;letter-spacing:2.4px;fill:#FB8A4C}@keyframes k1{0%,0%{opacity:0}2%{opacity:1}13%,100%{opacity:0}}.lit0{opacity:0;animation:k1 8s linear infinite}@keyframes k2{0%,17%{opacity:0}19%{opacity:1}30%,100%{opacity:0}}.lit1{opacity:0;animation:k2 8s linear infinite}@keyframes k3{0%,34%{opacity:0}36%{opacity:1}47%,100%{opacity:0}}.lit2{opacity:0;animation:k3 8s linear infinite}@keyframes k4{0%,51%{opacity:0}53%{opacity:1}64%,100%{opacity:0}}.lit3{opacity:0;animation:k4 8s linear infinite}@keyframes k5{0%,68%{opacity:0}70%{opacity:1}81%,100%{opacity:0}}.lit4{opacity:0;animation:k5 8s linear infinite}@keyframes k6{0%,85%{opacity:0}87%{opacity:1}98%,100%{opacity:0}}.lit5{opacity:0;animation:k6 8s linear infinite}@keyframes k7{0%,0%{opacity:0;transform:translateX(0px)}1%{opacity:1;transform:translateX(0px)}34%{opacity:1;transform:translateX(364px)}36%,100%{opacity:0;transform:translateX(364px)}}.leg0{animation:k7 8s linear infinite}@keyframes k8{0%,33%{opacity:0;transform:translateX(364px)}35%{opacity:1;transform:translateX(364px)}68%{opacity:1;transform:translateX(728px)}70%,100%{opacity:0;transform:translateX(728px)}}.leg34{animation:k8 8s linear infinite}@keyframes k9{0%,67%{opacity:0;transform:translateX(728px)}69%{opacity:1;transform:translateX(728px)}85%{opacity:1;transform:translateX(910px)}87%,100%{opacity:0;transform:translateX(910px)}}.leg68{animation:k9 8s linear infinite}@media (prefers-reduced-motion:reduce){*{animation:none!important}.motion{display:none}}</style>
+<rect x="0.5" y="0.5" width="1199" height="499" rx="18" fill="#11161D" stroke="#2B333E"/>
+<rect x="40" y="43" width="26" height="3" fill="#FB8A4C"/>
+<text x="78" y="52" class="kicker">FIG. 1 · THE PIPELINE · BUILT IN MILESTONE 3</text>
+<rect x="60" y="150" width="170" height="132" rx="12" fill="#18202A" stroke="#2B333E" stroke-width="1.5"/>
+<rect x="60" y="150" width="170" height="132" rx="12" fill="#3A2418" stroke="#FB8A4C" stroke-width="2" class="lit0"/>
+<text x="76" y="178" class="mono accent" font-size="14" font-weight="700">01</text>
+<text x="76" y="210" class="serif ink" font-size="23" font-weight="600">Document</text>
+<text x="76" y="236" class="sans muted" font-size="14">PDF, PNG or JPEG</text>
+<text x="76" y="255" class="sans muted" font-size="14">checked by signature</text>
+<line x1="145" y1="282" x2="145" y2="330" stroke="#38414D" stroke-width="1.5" stroke-dasharray="2 4"/>
+<circle cx="145" cy="338" r="5" fill="#11161D" stroke="#A0A8B3" stroke-width="1.5"/>
+<rect x="242" y="150" width="170" height="132" rx="12" fill="#18202A" stroke="#2B333E" stroke-width="1.5"/>
+<rect x="242" y="150" width="170" height="132" rx="12" fill="#3A2418" stroke="#FB8A4C" stroke-width="2" class="lit1"/>
+<text x="258" y="178" class="mono accent" font-size="14" font-weight="700">02</text>
+<text x="258" y="210" class="serif ink" font-size="23" font-weight="600">Page triage</text>
+<text x="258" y="236" class="sans muted" font-size="14">signals per page</text>
+<text x="258" y="255" class="sans muted" font-size="14">every page goes on</text>
+<line x1="327" y1="282" x2="327" y2="330" stroke="#38414D" stroke-width="1.5" stroke-dasharray="2 4"/>
+<circle cx="327" cy="338" r="5" fill="#11161D" stroke="#A0A8B3" stroke-width="1.5"/>
+<rect x="424" y="150" width="170" height="132" rx="12" fill="#18202A" stroke="#2B333E" stroke-width="1.5"/>
+<rect x="424" y="150" width="170" height="132" rx="12" fill="#3A2418" stroke="#FB8A4C" stroke-width="2" class="lit2"/>
+<text x="440" y="178" class="mono accent" font-size="14" font-weight="700">03</text>
+<text x="440" y="210" class="serif ink" font-size="23" font-weight="600">Layout</text>
+<text x="440" y="236" class="sans muted" font-size="14">PP-DocLayoutV3</text>
+<text x="440" y="255" class="sans muted" font-size="14">ONNX Runtime, CPU</text>
+<line x1="509" y1="282" x2="509" y2="330" stroke="#38414D" stroke-width="1.5" stroke-dasharray="2 4"/>
+<circle cx="509" cy="338" r="5" fill="#11161D" stroke="#A0A8B3" stroke-width="1.5"/>
+<rect x="606" y="150" width="170" height="132" rx="12" fill="#18202A" stroke="#2B333E" stroke-width="1.5"/>
+<rect x="606" y="150" width="170" height="132" rx="12" fill="#3A2418" stroke="#FB8A4C" stroke-width="2" class="lit3"/>
+<text x="622" y="178" class="mono accent" font-size="14" font-weight="700">04</text>
+<text x="622" y="210" class="serif ink" font-size="23" font-weight="600">Recognition</text>
+<text x="622" y="236" class="sans muted" font-size="14">a request per region</text>
+<text x="622" y="255" class="sans muted" font-size="14">through the engine</text>
+<line x1="691" y1="282" x2="691" y2="330" stroke="#38414D" stroke-width="1.5" stroke-dasharray="2 4"/>
+<circle cx="691" cy="338" r="5" fill="#11161D" stroke="#A0A8B3" stroke-width="1.5"/>
+<rect x="788" y="150" width="170" height="132" rx="12" fill="#18202A" stroke="#2B333E" stroke-width="1.5"/>
+<rect x="788" y="150" width="170" height="132" rx="12" fill="#3A2418" stroke="#FB8A4C" stroke-width="2" class="lit4"/>
+<text x="804" y="178" class="mono accent" font-size="14" font-weight="700">05</text>
+<text x="804" y="210" class="serif ink" font-size="23" font-weight="600">Assembly</text>
+<text x="804" y="236" class="sans muted" font-size="14">typed elements</text>
+<text x="804" y="255" class="sans muted" font-size="14">in reading order</text>
+<line x1="873" y1="282" x2="873" y2="330" stroke="#38414D" stroke-width="1.5" stroke-dasharray="2 4"/>
+<circle cx="873" cy="338" r="5" fill="#11161D" stroke="#A0A8B3" stroke-width="1.5"/>
+<rect x="970" y="150" width="170" height="132" rx="12" fill="#18202A" stroke="#2B333E" stroke-width="1.5"/>
+<rect x="970" y="150" width="170" height="132" rx="12" fill="#3A2418" stroke="#FB8A4C" stroke-width="2" class="lit5"/>
+<text x="986" y="178" class="mono accent" font-size="14" font-weight="700">06</text>
+<text x="986" y="210" class="serif ink" font-size="23" font-weight="600">Output</text>
+<text x="986" y="236" class="sans muted" font-size="14">Markdown, plus</text>
+<text x="986" y="255" class="sans muted" font-size="14">result.v1 JSON</text>
+<line x1="1055" y1="282" x2="1055" y2="330" stroke="#38414D" stroke-width="1.5" stroke-dasharray="2 4"/>
+<circle cx="1055" cy="338" r="5" fill="#11161D" stroke="#A0A8B3" stroke-width="1.5"/>
+<path d="M327 146C327 96 691 96 691 142" fill="none" stroke="#A0A8B3" stroke-width="1.6" stroke-dasharray="6 5"/>
+<path d="M685 135l6 8 6-8" fill="none" stroke="#A0A8B3" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="509" y="94" class="sans muted" text-anchor="middle" font-size="14.5" font-style="italic">single-stage: the whole page, no layout step</text>
+<line x1="145" y1="338" x2="1055" y2="338" stroke="#2B333E" stroke-width="3" stroke-linecap="round"/>
+<g transform="translate(145 338)"><g class="leg0 motion"><rect x="-9" y="-12" width="18" height="24" rx="3" fill="#FB8A4C"/><path d="M-4-5h8M-4 0h8M-4 5h5" stroke="#11161D" stroke-width="1.6"/></g></g>
+<g transform="translate(145 338)"><g class="leg34 motion"><rect x="-12" y="-4" width="7" height="7" rx="1.5" fill="#FB8A4C"/><rect x="-3" y="-9" width="7" height="7" rx="1.5" fill="#2DD4BF"/><rect x="6" y="-4" width="7" height="7" rx="1.5" fill="#7AA2FF"/></g></g>
+<g transform="translate(145 338)"><g class="leg68 motion"><rect x="-10" y="-12" width="20" height="24" rx="3" fill="#2DD4BF"/><path d="M-5-5h10M-5 0h10M-5 5h6" stroke="#11161D" stroke-width="1.6"/></g></g>
+<rect x="40" y="392" width="4" height="52" rx="2" fill="#FB8A4C"/>
+<text x="58" y="414" class="sans ink" font-size="16.5" font-weight="600">A failed region is a failed element</text>
+<text x="58" y="437" class="sans muted" font-size="14.5">never an empty success · fixes R8</text>
+<rect x="413.33" y="392" width="4" height="52" rx="2" fill="#FB8A4C"/>
+<text x="431.33" y="414" class="sans ink" font-size="16.5" font-weight="600">No file written, no host but the engine</text>
+<text x="431.33" y="437" class="sans muted" font-size="14.5">nothing left behind · fixes R9 and S3</text>
+<rect x="786.67" y="392" width="4" height="52" rx="2" fill="#FB8A4C"/>
+<text x="804.67" y="414" class="sans ink" font-size="16.5" font-weight="600">One limit on requests in flight</text>
+<text x="804.67" y="437" class="sans muted" font-size="14.5">shared by every parse · fixes P1</text>
+<text x="40" y="478" class="sans muted" font-size="13.5">Two-stage shown. The same interface runs single-stage recognisers (milestone 3, task 3.6).</text>
+</svg>

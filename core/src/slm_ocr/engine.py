@@ -7,6 +7,12 @@ empty answer.
 A request is sent again after a connection error or a 429, 502, 503 or 504, as
 ``RetryPolicy`` says, and within ``Timeouts.overall``. Nothing else is retried.
 Every answer and every error says how many times the request was sent.
+
+One redirect is followed: a 303 whose ``Location`` has the scheme, host and port
+that were asked, so that nothing is sent anywhere else. Modal answers a request
+still running after 150 s with one, to fetch the answer by. It is followed with a
+``GET``, which a retry then repeats, so that the request's body, and with it a
+generation, is not sent twice. It does not count as sending the request again.
 """
 
 import asyncio
@@ -31,6 +37,10 @@ _COMPLETIONS = "/v1/chat/completions"
 _HEALTH = "/health"
 
 _RETRIED_STATUSES = frozenset({429, 502, 503, 504})
+
+# The most redirects one call, or one readiness question, follows: with Modal's
+# one every 150 s, about 50 minutes (C61).
+_MAX_REDIRECTS = 20
 
 # The connection could not be made, or broke before the answer had arrived.
 # Another attempt can succeed, and repeating a completion changes nothing.
@@ -97,15 +107,19 @@ class EngineUnavailableError(EngineError):
 
 
 class EngineRejectedError(EngineError):
-    """The engine answered with an error status that is not retried.
+    """The engine answered with an error status that is not retried, or with a
+    redirect that is not followed.
 
     ``body`` is its answer. It is left out of the message, because it can quote
     the request and messages reach logs.
     """
 
-    def __init__(self, status: int, body: str, *, attempts: int) -> None:
+    def __init__(
+        self, status: int, body: str, *, attempts: int, message: str | None = None
+    ) -> None:
         super().__init__(
-            f"the engine rejected the request with status {status}", attempts=attempts
+            message or f"the engine rejected the request with status {status}",
+            attempts=attempts,
         )
         self.status = status
         self.body = body
@@ -157,11 +171,14 @@ class Timeouts:
     connect: float = 10.0
     """To open a connection."""
 
-    read: float = 120.0
-    """For the engine to send more, and to accept more of the request."""
+    read: float = 180.0
+    """For the engine to send more, and to accept more of the request. It is
+    longer than the 150 s after which Modal answers a request still running with
+    a redirect, so that the redirect arrives first."""
 
     overall: float = 300.0
-    """For one call, with all its attempts and the waits between them."""
+    """For one call, with all its attempts, the waits between them and the
+    redirects followed."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -259,6 +276,48 @@ def _http_date(value: str) -> datetime | None:
     except (ValueError, OverflowError):  # The latter for a field out of range.
         return None
     return date if date.tzinfo else date.replace(tzinfo=UTC)
+
+
+def _origin(url: httpx.URL) -> tuple[str, str, int | None]:
+    return url.scheme, url.host, url.port  # `httpx` gives no default port.
+
+
+def _redirect_target(
+    response: httpx.Response, *, followed: int, attempts: int
+) -> httpx.URL | None:
+    """Where to ``GET`` the rest of the answer from, or ``None`` if ``response``
+    is not a 303 with a ``Location``.
+
+    Only the URL's own scheme, host and port are followed to, so that nothing is
+    sent to another, and only ``followed`` times of ``_MAX_REDIRECTS``. A 303
+    that cannot be followed raises.
+    """
+    # `httpx` resolves `Location` against the URL it asked, and sends nothing.
+    target = response.next_request
+    if response.status_code != 303 or target is None:
+        return None
+    asked = response.request.url
+    # The messages do not quote `Location`, which is the engine's answer.
+    if _origin(target.url) != _origin(asked):
+        reason = "the engine redirected with status 303 to another origin"
+    elif followed >= _MAX_REDIRECTS:
+        reason = f"the engine redirected more than {_MAX_REDIRECTS} times, status 303"
+    else:
+        # The user and password of the engine's URL, not any in `Location`.
+        return target.url.copy_with(userinfo=asked.userinfo)
+    raise EngineRejectedError(303, response.text, attempts=attempts, message=reason)
+
+
+def _unreadable_redirect(error: Exception) -> bool:
+    """Whether ``error``, raised in sending a request that was built, is of a
+    ``Location`` that is not a URL.
+
+    ``httpx`` reports most as a broken connection, ``InvalidURL`` its context,
+    and lets ``InvalidURL`` or ``idna``'s ``UnicodeError`` out for the rest.
+    """
+    if isinstance(error, httpx.RemoteProtocolError):
+        return isinstance(error.__context__, httpx.InvalidURL)
+    return isinstance(error, httpx.InvalidURL | UnicodeError)
 
 
 def _not_sent(error: httpx.HTTPError, attempts: int) -> EngineUnavailableError:
@@ -402,9 +461,12 @@ class EngineClient:
 
         For a **cold start**: asks every ``interval`` seconds for up to
         ``timeout`` seconds, through connection errors, timeouts and error
-        statuses. A 4xx other than 408 and 429 is raised at once, since waiting
-        does not mend the request. The timeout error names the last failure, and
-        has its exception as the cause if it raised one.
+        statuses. Waiting does not mend the request, so these are raised at
+        once: a 4xx other than 408 and 429, a 3xx that is not followed (any but
+        a 303 with a ``Location``, one to another origin, the 21st of one
+        question) and a ``Location`` that is not a URL. After a redirected
+        question fails, ``/health`` is asked afresh. The timeout error names the
+        last failure, and has its exception as the cause if it raised one.
         """
         last, cause = "no answer yet", None
         attempts = 0
@@ -414,7 +476,7 @@ class EngineClient:
                 while True:
                     attempts += 1
                     try:
-                        response = await self._http.get(_HEALTH)
+                        response = await self._ask_health(attempts)
                     except (*_CONNECTION_ERRORS, httpx.TimeoutException) as error:
                         last, cause = type(error).__name__, error
                         if message := str(error):
@@ -425,7 +487,10 @@ class EngineClient:
                         if response.is_success:
                             return
                         status = response.status_code
-                        if response.is_client_error and status not in {408, 429}:
+                        # A redirect here is one that is not followed.
+                        if response.is_redirect or (
+                            response.is_client_error and status not in {408, 429}
+                        ):
                             raise EngineRejectedError(
                                 status, response.text, attempts=attempts
                             )
@@ -439,18 +504,60 @@ class EngineClient:
             f"the engine was not ready within {timeout:g} s: {last}", attempts=attempts
         ) from cause
 
+    async def _exchange(
+        self,
+        method: str,
+        url: httpx.URL | str,
+        *,
+        attempts: int,
+        content: Mapping[str, object] | None = None,
+    ) -> httpx.Response:
+        """The engine's response to one request, sent once.
+
+        A ``Location`` that is not a URL is an ``EngineError``, which is not
+        retried: that would send the request again.
+        """
+        # Built outside the `try`: what fails here is the client's own URL or
+        # body, not the engine's answer.
+        request = self._http.build_request(method, url, json=content)
+        try:
+            return await self._http.send(request)
+        except (httpx.RemoteProtocolError, httpx.InvalidURL, UnicodeError) as error:
+            if not _unreadable_redirect(error):
+                raise
+        # Outside the `except`, so that the error, which quotes `Location`, is not
+        # even the context of this one.
+        raise EngineError(
+            "the engine redirected to what is not a URL", attempts=attempts
+        )
+
+    async def _ask_health(self, attempts: int) -> httpx.Response:
+        """The answer to one readiness question, its redirects followed."""
+        response = await self._exchange("GET", _HEALTH, attempts=attempts)
+        followed = 0
+        while target := _redirect_target(
+            response, followed=followed, attempts=attempts
+        ):
+            response = await self._exchange("GET", target, attempts=attempts)
+            followed += 1
+        return response
+
     async def _send(self, body: Mapping[str, object], sent: _Sent) -> httpx.Response:
         """The first successful response to ``body``, retrying as the policy says.
 
         Counts the attempts in ``sent``.
         """
         started = self._clock()
+        method, url, content = "POST", httpx.URL(_COMPLETIONS), body
+        redirects = 0
+        sent.attempts += 1
         while True:
-            sent.attempts += 1
             attempts = sent.attempts
             status, wait, cause = None, None, None
             try:
-                response = await self._http.post(_COMPLETIONS, json=body)
+                response = await self._exchange(
+                    method, url, attempts=attempts, content=content
+                )
             except _CONNECTION_ERRORS as error:
                 failure, cause = type(error).__name__, error
             except httpx.TimeoutException as error:
@@ -465,6 +572,14 @@ class EngineClient:
             except httpx.HTTPError as error:
                 raise _not_sent(error, attempts) from _cause(error)
             else:
+                if target := _redirect_target(
+                    response, followed=redirects, attempts=attempts
+                ):
+                    # The same request carried on, so it is not sent again, and a
+                    # retry from here repeats the `GET`.
+                    method, url, content = "GET", target, None
+                    redirects += 1
+                    continue
                 if response.is_success:
                     return response
                 status = response.status_code
@@ -487,3 +602,4 @@ class EngineClient:
                     status=status,
                 ) from cause
             await self._sleep(wait)
+            sent.attempts += 1

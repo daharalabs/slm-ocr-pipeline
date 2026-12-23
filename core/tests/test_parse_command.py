@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import tracemalloc
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
@@ -22,11 +23,13 @@ import pytest
 from PIL import Image
 
 from engine_server_support import (
+    MODAL_HEADERS_VARIABLE,
     Answer,
     Asked,
     EngineServer,
     closed_port_url,
     engine_server,
+    modal_engine_server,
     reads,
 )
 from pipeline_support import small_pdf
@@ -590,6 +593,10 @@ def arguments_of(flags: Mapping[str, str]) -> list[str]:
         (["--max-tokens", "0", "{file}"], "--max-tokens: Input should be greater"),
         (["--wait-ready", "0", "{file}"], "--wait-ready: not a number of seconds"),
         (["--wait-ready", "inf", "{file}"], "--wait-ready: not a number of seconds"),
+        (["--read-timeout", "0", "{file}"], "--read-timeout: not a number of seconds"),
+        (["--read-timeout=-1", "{file}"], "--read-timeout: not a number of seconds"),
+        (["--overall-timeout", "0", "{file}"], "--overall-timeout: not a number of"),
+        (["--overall-timeout=-1", "{file}"], "--overall-timeout: not a number of"),
         (["--shape", "three-stage", "{file}"], "--shape: Input should be"),
         (["--profile", "none", "{file}"], "--profile: no recogniser profile"),
         (["--engine-url", "engine:8000", "{file}"], "--engine-url: not an http"),
@@ -691,6 +698,8 @@ def test_an_option_without_a_default_has_to_be_given(
         ("SLM_OCR_CONCURRENCY", "0", "SLM_OCR_CONCURRENCY: Input should be greater"),
         ("SLM_OCR_DPI", "high", "SLM_OCR_DPI: not a number"),
         ("SLM_OCR_REPORT", "maybe", "SLM_OCR_REPORT: not 1, true"),
+        ("SLM_OCR_READ_TIMEOUT", "0", "SLM_OCR_READ_TIMEOUT: not a number of"),
+        ("SLM_OCR_OVERALL_TIMEOUT", "-5", "SLM_OCR_OVERALL_TIMEOUT: not a number of"),
         ("SLM_OCR_ENGINE_HEADERS", "secret-token", "SLM_OCR_ENGINE_HEADERS: a header"),
     ],
 )
@@ -929,6 +938,22 @@ CASES = {
         False,
         changed={"--engine-url": "{closed}"},
     ),
+    "SLM_OCR_READ_TIMEOUT": Case(
+        "0.000001",  # No answer comes that fast.
+        lambda seen: seen.ran.code,
+        1,
+        "--read-timeout",
+        "60",
+        0,
+    ),
+    "SLM_OCR_OVERALL_TIMEOUT": Case(
+        "0.000001",
+        lambda seen: seen.ran.code,
+        1,
+        "--overall-timeout",
+        "60",
+        0,
+    ),
     "SLM_OCR_ENGINE_HEADERS": Case(
         "X-From: the variable",
         lambda seen: seen.engine.completions[0].headers["x-from"],
@@ -1020,3 +1045,99 @@ def test_a_document_that_cannot_be_read_is_not_named_in_the_error(
         ran.err == "slm-ocr: the document cannot be read: No such file or directory\n"
     )
     assert "secret-token" not in ran.err
+
+
+def answers_late(number: int, asked: Asked) -> Answer:
+    time.sleep(1)
+    return reads("what was read")
+
+
+@pytest.mark.parametrize(
+    ("flag", "said"),
+    [
+        ("--read-timeout", "ReadTimeout"),
+        ("--overall-timeout", "overall timeout of 0.2 s"),
+    ],
+)
+def test_a_call_that_outlasts_a_timeout_fails_and_under_a_longer_one_succeeds(
+    flag: str,
+    said: str,
+    document: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with engine_server(answers_late) as engine:
+        arguments = [*single_stage(engine.base_url), str(document)]
+        short = run(capsys, [*arguments, flag, "0.2"])
+        long = run(capsys, [*arguments, flag, "30"])
+
+    assert (short.code, short.out) == (1, "")
+    assert said in short.err
+    assert (long.code, long.err) == (0, "")
+
+
+@pytest.mark.parametrize(
+    ("flags", "read_timeout", "overall_timeout"),
+    [([], 180, 300), (["--read-timeout", "7", "--overall-timeout", "9"], 7, 9)],
+    ids=["defaults", "given"],
+)
+def test_the_report_says_which_timeouts_a_parse_had(
+    flags: list[str],
+    read_timeout: float,
+    overall_timeout: float,
+    document: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with engine_server(read) as engine:
+        arguments = [*single_stage(engine.base_url), str(document), "--report"]
+        ran = run(capsys, [*arguments, *flags])
+
+    configured = json.loads(ran.err)["configuration"]["engine"]
+    assert (configured["read_timeout"], configured["overall_timeout"]) == (
+        read_timeout,
+        overall_timeout,
+    )
+
+
+def test_a_parse_goes_through_modals_proxy_and_its_cold_start_redirects(
+    document: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("SLM_OCR_ENGINE_HEADERS", MODAL_HEADERS_VARIABLE)
+
+    with modal_engine_server("what was read") as engine:
+        arguments = [*single_stage(engine.base_url), "--wait-ready", "30"]
+        ran = run(capsys, [*arguments, str(document)])
+
+    assert (ran.code, ran.err) == (0, "")
+    result = Result.model_validate_json(ran.out)
+    assert [element.text for element in result.elements] == ["what was read"]
+    assert [(asked.method, asked.path) for asked in engine.asked] == [
+        ("GET", "/health"),
+        ("GET", "/health?__modal_function_call_id=fc-health"),
+        ("POST", "/v1/chat/completions"),
+        ("GET", "/v1/chat/completions?__modal_function_call_id=fc-0"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("flags", "said"),
+    [
+        (["--wait-ready", "30"], "the engine rejected the request with status 401"),
+        ([], "processing_failed"),
+    ],
+    ids=["waiting", "not waiting"],
+)
+def test_without_the_proxy_headers_modals_proxy_refuses_at_once(
+    flags: list[str],
+    said: str,
+    document: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with modal_engine_server("what was read") as engine:
+        ran = run(capsys, [*single_stage(engine.base_url), *flags, str(document)])
+
+    assert (ran.code, ran.out) == (1, "")
+    assert said in ran.err
+    assert "401" in ran.err
+    assert len(engine.asked) == 1

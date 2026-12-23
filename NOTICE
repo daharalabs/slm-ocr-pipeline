@@ -61,6 +61,23 @@ pictures, charts and seals kept. It is written anew; no source code is copied.
 
 ---
 
+Logos in docs/assets/logos/, used in the README's figures, copied byte for byte
+from Simple Icons 16.41.0, released under CC0 1.0 Universal:
+
+    https://github.com/simple-icons/simple-icons
+
+Each logo is a trademark or a mark of its owner and is used only to name the
+technology it stands for.
+
+The Rust logo (docs/assets/logos/rust.svg) is owned by the Rust Foundation,
+which distributes it under the terms of the Creative Commons Attribution
+licence (CC BY):
+
+    https://rustfoundation.org/policies/logo-policy-and-media-guide/
+
+Simple Icons' data records it as CC BY-SA 4.0. The README's dark-theme figures
+recolour it; its shape is unaltered.
+
 The job store's server, the official `valkey/valkey` image, version 9.2.2, is
 pulled from its publisher for local work and tests and is not redistributed by
 the project:

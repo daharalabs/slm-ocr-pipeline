@@ -12,7 +12,7 @@ The **pipeline** turns a **document** (a PDF, PNG or JPEG) into `result.v1` JSON
 6. **Recognise** each one through the engine, at most `concurrency` requests in flight, and normalise the answer by element type.
 7. **Assemble** the **elements** in reading order, and the Markdown.
 
-Pages go through as a stream: at most two page images are held at once, and no file is written. A parse contacts no host but the engine. No proxy is taken from the environment, and the engine's certificate is checked against `certifi`'s bundle only, so an engine behind a private certificate authority cannot be reached from the command.
+Pages go through as a stream: at most two page images are held at once, and no file is written. A parse contacts no host but the engine, and follows a redirect only to the engine's own scheme, host and port (see [an engine on Modal](#against-an-engine-on-modal)). No proxy is taken from the environment, and the engine's certificate is checked against `certifi`'s bundle only, so an engine behind a private certificate authority cannot be reached from the command.
 
 ## The limits on an image
 
@@ -76,16 +76,40 @@ Flags and `SLM_OCR_*` variables, and nothing else. A flag wins over its variable
 | `--max-tokens` | `SLM_OCR_MAX_TOKENS` | the profile's | The token limit of a response. |
 | `--engine-header` | `SLM_OCR_ENGINE_HEADERS` | none | `Name: value`, sent with every request. |
 | `--wait-ready` | `SLM_OCR_WAIT_READY` | do not wait | Seconds to wait for the engine first. |
+| `--read-timeout` | `SLM_OCR_READ_TIMEOUT` | 180 | Seconds to wait for the engine to send more. |
+| `--overall-timeout` | `SLM_OCR_OVERALL_TIMEOUT` | 300 | Seconds one recognition request may take, its retries and redirects included. |
 | `--report` | `SLM_OCR_REPORT` | off | `1`, `true`, `yes` or `on`, or `0`, `false`, `no` or `off`. |
 
 `--output`, `--markdown` and the document itself have no variable.
 
 - **Headers can be secrets**, such as the credentials of an authenticating proxy, so prefer the variable, which holds one header a line and keeps them off the command line. If any `--engine-header` is given, the variable is not read. A value is never quoted in an error, and the report masks every one. A header with nothing after its colon is a usage error, and a document that cannot be read is reported without its path, because a value left out of the quotes can be read as the document. An argument the command does not recognise can be a header that was mistyped or not quoted, so it is named by its flag alone, or not at all.
 - **A single-stage pipeline** detects no layout and crops nothing, so it refuses `--models-dir`. `SLM_OCR_MODELS_DIR` can stay set: a single-stage parse does not read it.
-- **`--wait-ready`** is for a **cold start**. It asks the engine's `GET /health` each second, through connection errors and server errors, until it answers with success. It gives up once the next question would be later than the given time, so it can return up to a second early, and at once on a 4xx other than 408 and 429.
-- **Retries.** A request is sent again, up to four times in all, after a connection error or a 429, 502, 503 or 504. Timeouts and retries are not configurable from the command.
+- **`--wait-ready`** is for a **cold start**. It asks the engine's `GET /health` each second, through connection errors and server errors, until it answers with success. It gives up once the next question would be later than the given time, so it can return up to a second early, and at once on a 4xx other than 408 and 429, or on any redirect it does not follow: a 3xx other than a 303 with a `Location`, a 303 to another origin, the 21st of one question, or a `Location` that is not a URL.
+- **Retries.** A request is sent again, up to four times in all, after a connection error or a 429, 502, 503 or 504. Retries are not configurable from the command.
+- **Timeouts** are numbers of seconds above 0. `--overall-timeout` bounds each recognition request, not the parse, and not `--wait-ready`, which has its own time. A connection has 10 s to open. A request that stays quiet for longer than `--read-timeout` fails and is not sent again.
 
 The library's `PipelineConfig` has more than the command offers: the layout thresholds and thread count, the label table, the crop margin and the number of page images held. See [`config.py`](../core/src/slm_ocr/pipeline/config.py) and [`layout.py`](../core/src/slm_ocr/pipeline/layout.py).
+
+## Against an engine on Modal
+
+An **engine** served on Modal stands behind Modal's proxy, which answers 401 to a request without the headers `Modal-Key` and `Modal-Secret` of a proxy auth token, and it may have no container running until a request arrives (a **cold start**). `parse` needs three things for that. Give the headers in `SLM_OCR_ENGINE_HEADERS`, so that they stay off the command line:
+
+```sh
+export SLM_OCR_ENGINE_HEADERS="Modal-Key: $MODAL_PROXY_TOKEN_ID
+Modal-Secret: $MODAL_PROXY_TOKEN_SECRET"
+
+uv run slm-ocr parse document.pdf \
+  --engine-url "$ENGINE_URL" --model zai-org/GLM-OCR --profile glm-ocr \
+  --wait-ready 900 --overall-timeout 900
+```
+
+`ENGINE_URL` is the address Modal gives the engine, and the two token variables are your own names for the token's ID and secret. The 900 s are an example, not a measured figure.
+
+- **`--wait-ready`** waits for the engine before the first document is sent to it, for as long as you allow the cold start to take.
+- **`--overall-timeout`** matters for a call that outlasts 300 s, the default.
+- **`--read-timeout`** is best left above 150 s, as the default of 180 s is, for the reason below.
+
+Modal [ends a web request after 150 s](https://modal.com/docs/guide/webhook-timeouts) with a 303 redirect to the same URL, with a query that names the call still running (Modal's figures, not measured here). The client follows it with a `GET`, which waits for that call's answer and is redirected again every 150 s. It does not send the document again, which would start a second generation, and a retry after a redirect repeats the `GET`. It follows only to the scheme, host and port of `--engine-url`, so that no header and no document goes elsewhere, and at most 20 redirects for one request, about 50 minutes. So the default overall timeout of 300 s ends a call at about its second redirect. No other redirect is followed. With a read timeout under 150 s, a call that Modal would have redirected fails instead.
 
 ## Recogniser profiles
 
