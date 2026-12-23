@@ -995,6 +995,50 @@ async def test_a_redirect_to_what_is_not_a_url_does_not_send_the_post_again() ->
     assert "port" not in printed(raised.value)
 
 
+# Locations that `httpx` fails on with an exception of another kind: a host that
+# is not IDNA, and a scheme with no authority.
+UNREADABLE_LOCATIONS = [
+    "http://xn--a/x",
+    "//xn--a/x",
+    "http://xn--/x",
+    "mailto:x",
+    "http:elsewhere",
+]
+
+
+@pytest.mark.parametrize("location", UNREADABLE_LOCATIONS)
+@pytest.mark.parametrize("call", [read_page, EngineClient.wait_until_ready])
+async def test_a_location_that_httpx_cannot_read_is_an_engine_error(
+    call: Callable[[EngineClient], Awaitable[object]], location: str
+) -> None:
+    engine, time = ScriptedEngine(redirect(location), ok()), FakeTime()
+
+    async with client_for(engine, time) as client:
+        with pytest.raises(EngineError, match="not a URL") as raised:
+            await call(client)
+
+    assert raised.value.attempts == 1
+    assert len(engine.requests) == 1
+    assert time.sleeps == []
+    shown = printed(raised.value)
+    assert all(part not in shown for part in ("xn--", "mailto", "elsewhere"))
+
+
+@pytest.mark.parametrize("call", [read_page, EngineClient.wait_until_ready])
+async def test_an_engine_url_that_cannot_be_read_is_not_blamed_on_a_redirect(
+    call: Callable[[EngineClient], Awaitable[object]],
+) -> None:
+    engine = ScriptedEngine(ok())
+
+    async with EngineClient(
+        "http://xn--a", "test/recogniser", transport=httpx.MockTransport(engine)
+    ) as client:
+        with pytest.raises(UnicodeError):
+            await call(client)
+
+    assert engine.requests == []
+
+
 HEALTH_FOLLOW_UP = f"http://engine:8000/health{FOLLOW_UP}"
 
 

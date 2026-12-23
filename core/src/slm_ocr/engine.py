@@ -308,10 +308,16 @@ def _redirect_target(
     raise EngineRejectedError(303, response.text, attempts=attempts, message=reason)
 
 
-def _unreadable_redirect(error: httpx.HTTPError) -> bool:
-    """Whether ``error`` is of a ``Location`` that is not a URL, which ``httpx``
-    reports as a broken connection, its cause aside."""
-    return isinstance(error.__context__, httpx.InvalidURL)
+def _unreadable_redirect(error: Exception) -> bool:
+    """Whether ``error``, raised in sending a request that was built, is of a
+    ``Location`` that is not a URL.
+
+    ``httpx`` reports most as a broken connection, ``InvalidURL`` its context,
+    and lets ``InvalidURL`` or ``idna``'s ``UnicodeError`` out for the rest.
+    """
+    if isinstance(error, httpx.RemoteProtocolError):
+        return isinstance(error.__context__, httpx.InvalidURL)
+    return isinstance(error, httpx.InvalidURL | UnicodeError)
 
 
 def _not_sent(error: httpx.HTTPError, attempts: int) -> EngineUnavailableError:
@@ -472,11 +478,6 @@ class EngineClient:
                     try:
                         response = await self._ask_health(attempts)
                     except (*_CONNECTION_ERRORS, httpx.TimeoutException) as error:
-                        if _unreadable_redirect(error):
-                            raise EngineError(
-                                "the engine redirected to what is not a URL",
-                                attempts=attempts,
-                            ) from None
                         last, cause = type(error).__name__, error
                         if message := str(error):
                             last = f"{last}: {message}"
@@ -503,14 +504,41 @@ class EngineClient:
             f"the engine was not ready within {timeout:g} s: {last}", attempts=attempts
         ) from cause
 
+    async def _exchange(
+        self,
+        method: str,
+        url: httpx.URL | str,
+        *,
+        attempts: int,
+        content: Mapping[str, object] | None = None,
+    ) -> httpx.Response:
+        """The engine's response to one request, sent once.
+
+        A ``Location`` that is not a URL is an ``EngineError``, which is not
+        retried: that would send the request again.
+        """
+        # Built outside the `try`: what fails here is the client's own URL or
+        # body, not the engine's answer.
+        request = self._http.build_request(method, url, json=content)
+        try:
+            return await self._http.send(request)
+        except (httpx.RemoteProtocolError, httpx.InvalidURL, UnicodeError) as error:
+            if not _unreadable_redirect(error):
+                raise
+        # Outside the `except`, so that the error, which quotes `Location`, is not
+        # even the context of this one.
+        raise EngineError(
+            "the engine redirected to what is not a URL", attempts=attempts
+        )
+
     async def _ask_health(self, attempts: int) -> httpx.Response:
         """The answer to one readiness question, its redirects followed."""
-        response = await self._http.get(_HEALTH)
+        response = await self._exchange("GET", _HEALTH, attempts=attempts)
         followed = 0
         while target := _redirect_target(
             response, followed=followed, attempts=attempts
         ):
-            response = await self._http.get(target)
+            response = await self._exchange("GET", target, attempts=attempts)
             followed += 1
         return response
 
@@ -527,14 +555,10 @@ class EngineClient:
             attempts = sent.attempts
             status, wait, cause = None, None, None
             try:
-                response = await self._http.request(method, url, json=content)
+                response = await self._exchange(
+                    method, url, attempts=attempts, content=content
+                )
             except _CONNECTION_ERRORS as error:
-                if _unreadable_redirect(error):
-                    # Not retried: that would send the request again.
-                    raise EngineError(
-                        "the engine redirected to what is not a URL",
-                        attempts=attempts,
-                    ) from None
                 failure, cause = type(error).__name__, error
             except httpx.TimeoutException as error:
                 raise EngineTimeoutError(
