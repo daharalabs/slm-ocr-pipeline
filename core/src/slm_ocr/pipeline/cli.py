@@ -390,7 +390,12 @@ def _headers(arguments: argparse.Namespace) -> dict[str, SecretStr]:
             parser.error(f"{source}: a header is given as 'Name: value'")
         if name.lower() in (other.lower() for other in headers):
             parser.error(f"{source}: the header {name!r} is given twice")
-        headers[name] = value.strip()
+        value = value.strip()
+        # Most likely a value left out of the quotes, which is then read as the
+        # document and would be quoted in an error about that file.
+        if not value:
+            parser.error(f"{source}: the header {name!r} has no value")
+        headers[name] = value
     try:
         check_headers(headers)
     except ValueError as error:
@@ -524,6 +529,12 @@ def _parse(arguments: argparse.Namespace, transport: httpx.BaseTransport | None)
     options = _options(arguments)
     try:
         document = _document(arguments.file)
+    except OSError as error:
+        # The path is not quoted: with a header's quotes forgotten, what was
+        # taken for the document can be the header's secret.
+        _say(f"slm-ocr: the document cannot be read: {error.strerror or 'an error'}")
+        return 1
+    try:
         outcome = asyncio.run(_parsed(_pipeline(), options, document))
         _write(arguments, options, outcome)
     except (_CannotParseError, models.ModelError, OSError) as error:
