@@ -19,7 +19,7 @@ Tasks run in the order of the table. 3.1 comes first, because it fixes what the 
 | 3.5 Assembly into elements and Markdown | #45 | Done (#54) |
 | 3.6 The pipeline: both shapes, concurrency and failure | #46 | Done (#55) |
 | 3.7 The `parse` command, end to end against the simulator | #47 | Done (#57) |
-| 3.8 Close the milestone | #48 | In review |
+| 3.8 Close the milestone | #48 | Done (#59) |
 
 GitHub issues are the live record of status; this table is a convenience and may lag.
 
