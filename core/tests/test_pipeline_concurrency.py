@@ -5,6 +5,8 @@ import asyncio
 import threading
 import weakref
 from collections.abc import Callable, Mapping
+from concurrent.futures import Future, ThreadPoolExecutor
+from functools import partial
 
 import pytest
 from PIL import Image
@@ -150,6 +152,68 @@ async def settle(reading: Callable[[], object], quiet: float = 0.3) -> None:
                 last, since = now, asyncio.get_running_loop().time()
 
 
+def _run[T](done: Future[T], call: Callable[[], T]) -> list[Callable[[], None]]:
+    """Make ``call``, and give what says so to ``done``, in a list to be taken
+    out of."""
+    try:
+        return [partial(done.set_result, call())]
+    except BaseException as error:
+        return [partial(done.set_exception, error)]
+
+
+class Workers(ThreadPoolExecutor):
+    """Worker threads that hold nothing of a call once it can be seen to be
+    done, to take the place of the event loop's default ones.
+
+    A thread of the standard executor says that its call is done and only then
+    lets go of the call's arguments and result. Until it runs again, which on a
+    busy machine can be after the parse has returned, it still refers to a page
+    image or a page's payloads that the pipeline has let go of.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._busy = 0  # Calls not yet seen to be done.
+
+    def submit[**P, T](
+        self, fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
+    ) -> Future[T]:
+        loop = asyncio.get_running_loop()
+        done: Future[T] = Future()
+        given = [(done, partial(fn, *args, **kwargs))]
+
+        def finish(ran: list[Callable[[], None]]) -> None:
+            self._busy -= 1
+            ran.pop()()
+
+        def work() -> None:
+            # The thread names neither the call nor its result, and the event
+            # loop takes what says it is done out of the list.
+            loop.call_soon_threadsafe(finish, _run(*given.pop()))
+
+        self._busy += 1
+        super().submit(work)
+        return done
+
+    async def at_rest(self) -> None:
+        """Return once nothing more happens until the test makes it: no call is
+        in a thread or waits for one, and the event loop has run what the end of
+        each woke. It counts turns of the loop, not time, so it holds for a
+        pipeline that waits on no timer and no socket."""
+        async with asyncio.timeout(30):
+            turns = 0
+            while turns < 100:
+                await asyncio.sleep(0.001 if self._busy else 0)
+                turns = 0 if self._busy else turns + 1
+
+
+@pytest.fixture
+async def workers() -> Workers:
+    workers = Workers()
+    asyncio.get_running_loop().set_default_executor(workers)
+    return workers
+
+
 @pytest.mark.parametrize("limit", [1, 32, 512])
 async def test_the_requests_in_flight_reach_the_limit_and_never_pass_it(
     limit: int,
@@ -221,14 +285,13 @@ def crops(monkeypatch: pytest.MonkeyPatch) -> Alive:
 
 
 async def test_while_recognition_is_blocked_few_pages_are_rasterised(
-    page_images: Alive, crops: Alive
+    page_images: Alive, crops: Alive, workers: Workers
 ) -> None:
     recogniser = GatedRecogniser()
     pipeline = pipeline_of(recogniser, every_page(3), concurrency=8, page_images=2)
 
     parse = asyncio.create_task(pipeline.parse(FIFTY_PAGES))
-    await until(lambda: recogniser.in_flight >= 8 and crops.made >= 9)
-    await settle(lambda: (recogniser.calls, page_images.made, crops.made))
+    await workers.at_rest()
 
     assert recogniser.in_flight == 8
     # Three crops a page: after the third page, nine wait or are being read.
@@ -303,14 +366,13 @@ def whole_page_parses(
 @pytest.mark.parametrize("parses", [1, 4])
 @pytest.mark.parametrize("shape", list(Shape))
 async def test_a_request_that_waits_holds_no_pixels(
-    shape: Shape, parses: int, page_images: Alive, crops: Alive
+    shape: Shape, parses: int, page_images: Alive, crops: Alive, workers: Workers
 ) -> None:
     recogniser = GatedRecogniser()
     pipeline = whole_page_parses(recogniser, shape, concurrency=8)
 
     running = [asyncio.create_task(pipeline.parse(FIFTY_PAGES)) for _ in range(parses)]
-    await until(lambda: recogniser.in_flight >= 8)
-    await settle(lambda: (recogniser.calls, page_images.made, recogniser.payloads.made))
+    await workers.at_rest()
 
     # Requests reach their limit, far past the limit on page images, and what
     # each parse holds for them is the payloads, of which there are at most the

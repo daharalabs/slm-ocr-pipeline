@@ -10,7 +10,6 @@ import os
 import subprocess
 import sys
 import threading
-import time
 import tracemalloc
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
@@ -789,20 +788,28 @@ class Seen:
 
 
 class Counting:
-    """An engine slow enough that requests sent together are in flight
-    together, which counts them."""
+    """An engine that counts the requests in flight, and answers none until
+    those of all four pages are, so that requests that can be in flight together
+    are, however slow the machine. Where a limit keeps some back, it stops
+    waiting once none has come for ``patience`` seconds."""
 
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
+    def __init__(self, patience: float = 5.0) -> None:
+        self._changed = threading.Condition()
+        self._patience = patience
+        self._answering = False
         self._in_flight = 0
         self.most = 0
 
     def __call__(self, number: int, asked: Asked) -> Answer:
-        with self._lock:
+        with self._changed:
             self._in_flight += 1
             self.most = max(self.most, self._in_flight)
-        time.sleep(0.3)
-        with self._lock:
+            self._changed.notify_all()
+            while not self._answering and self._in_flight < 4:
+                if not self._changed.wait(self._patience):
+                    break
+            self._answering = True
+            self._changed.notify_all()
             self._in_flight -= 1
         return reads("what was read")
 
