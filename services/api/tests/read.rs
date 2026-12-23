@@ -354,11 +354,17 @@ async fn the_result_of_a_job_that_is_gone_is_not_found() {
     let expired_result = finished(&valkey, "succeeded", &stored).await;
     expire(&valkey, &format!("slm-ocr:job:{expired_result}:result")).await;
 
-    for job_id in [JobId::random(), expired_job, expired_result] {
+    for job_id in [JobId::random(), expired_job] {
         let answer = get(&store, &format!("/v1/jobs/{job_id}/result")).await;
 
         assert_problem(&answer, RESULT, StatusCode::NOT_FOUND, "job_not_found");
     }
+    // A finished job that has lost its result is also worth a warning.
+    let (answer, line) = get_logged(&store, &format!("/v1/jobs/{expired_result}/result")).await;
+
+    assert_problem(&answer, RESULT, StatusCode::NOT_FOUND, "job_not_found");
+    assert_eq!(line["level"], "WARN", "{line}");
+    assert_eq!(line["job_id"], expired_result.as_str(), "{line}");
 }
 
 #[tokio::test]
@@ -385,23 +391,30 @@ async fn with_the_job_store_stopped_both_reads_are_unavailable() {
     }
 }
 
-/// The log line of `GET path`, which answers 500 `internal_error`.
-async fn internal_error(store: &JobStore, path: &str, template: &str) -> Value {
+/// The answer to `GET path`, and the one line it logged.
+async fn get_logged(store: &JobStore, path: &str) -> (Answer, Value) {
     let captured = Captured::default();
     let logs = captured.capture();
 
     let answer = get(store, path).await;
 
     drop(logs);
+    let mut lines = captured.lines();
+    assert_eq!(lines.len(), 1, "{}", captured.text());
+    (answer, lines.remove(0))
+}
+
+/// The log line of `GET path`, which answers 500 `internal_error`.
+async fn internal_error(store: &JobStore, path: &str, template: &str) -> Value {
+    let (answer, line) = get_logged(store, path).await;
+
     assert_problem(
         &answer,
         template,
         StatusCode::INTERNAL_SERVER_ERROR,
         "internal_error",
     );
-    let mut lines = captured.lines();
-    assert_eq!(lines.len(), 1, "{}", captured.text());
-    lines.remove(0)
+    line
 }
 
 #[tokio::test]
@@ -457,6 +470,42 @@ async fn a_result_that_is_not_a_string_is_an_internal_error() {
 
     assert_eq!(line["level"], "ERROR", "{line}");
     assert_eq!(line["job_id"], job_id.as_str(), "{line}");
+}
+
+/// Polling moves no result either, and only a finished job has one to move.
+#[tokio::test]
+async fn a_status_read_of_a_finished_job_never_reads_its_result() {
+    let Some((valkey, store)) = server().await else {
+        return;
+    };
+    let stored = example_result("two-stage-pdf.json");
+    let mut jobs = Vec::new();
+    for status in ["succeeded", "partial"] {
+        jobs.push((status, finished(&valkey, status, &stored).await));
+    }
+    let mut monitor = Monitor::start(&valkey);
+
+    for (status, job_id) in &jobs {
+        let answer = get(&store, &format!("/v1/jobs/{job_id}")).await;
+        assert_eq!(answer.json()["status"], *status);
+    }
+
+    let () = redis::cmd("ECHO")
+        .arg("polled")
+        .query_async(&mut valkey.connection().await)
+        .await
+        .unwrap();
+    let seen = monitor.lines_until("\"polled\"");
+    for (_, job_id) in &jobs {
+        // The monitor saw the poll, so it would have seen a read of the result.
+        let read = format!("\"HGETALL\" \"slm-ocr:job:{job_id}\"");
+        assert!(seen.iter().any(|line| line.ends_with(&read)), "{seen:#?}");
+        let result = format!("slm-ocr:job:{job_id}:result");
+        assert!(
+            !seen.iter().any(|line| line.contains(&result)),
+            "{result} was named: {seen:#?}"
+        );
+    }
 }
 
 /// The server's `total_net_output_bytes`: all it has sent to every client.
