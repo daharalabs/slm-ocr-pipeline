@@ -1,0 +1,146 @@
+# The Simple Icons in this folder: simple-icons 16.41.0 from npm,
+# https://registry.npmjs.org/simple-icons/-/simple-icons-16.41.0.tgz
+# (SHA-256 1c3449241d3069e6cdb778f64477ac7e4ebc5fff3e315a46b06d5386eceb42c1).
+# Each SVG is the package's icons/<slug>.svg, byte for byte. Title, colour,
+# source and licence are copied from its data/simple-icons.json. Simple Icons
+# is CC0-1.0; an icon with a `license` here is under that licence instead.
+
+[docker]
+sha256 = "e91474e8e2ee0af54cb42104a0616625f678479a91c4a2bcbd2284352d78b57d"
+title = "Docker"
+hex = "6172FF"
+source = "https://www.docker.com/company/newsroom/media-resources/"
+guidelines = "https://www.docker.com/company/newsroom/media-resources/"
+
+[envoyproxy]
+sha256 = "c10a189d95f71f39cf05d46d3d21102296010fbabeb70168aa3fdb517521c370"
+title = "Envoy Proxy"
+hex = "AC6199"
+source = "https://d33wubrfki0l68.cloudfront.net/6f16455dae972425b77c7e31642269b375ec250e/3bd11/img/envoy-logo.svg"
+
+[githubactions]
+sha256 = "e8b23379b4d89e96731ae354ea9cd3d8ceddf67f411bde39853f215138843777"
+title = "GitHub Actions"
+hex = "2088FF"
+source = "https://github.com/features/actions"
+
+[grafana]
+sha256 = "e6da4ab998d25d509e27ce8a1f1afcb2d549907569b6fb1e4065890877cffefa"
+title = "Grafana"
+hex = "F46800"
+source = "https://grafana.com"
+
+[huggingface]
+sha256 = "aa81744034eecf4ac6b3fb7108dd71223965c7af3c534932391314563b150109"
+title = "Hugging Face"
+hex = "FFD21E"
+source = "https://huggingface.co/brand"
+guidelines = "https://huggingface.co/brand"
+
+[just]
+sha256 = "b0310a091407cab98ebbf2141c95ae7ddb83a7be6ecfb2bdd1cf5e7d04adaca1"
+title = "Just"
+hex = "000000"
+source = "https://just.systems"
+
+[kubernetes]
+sha256 = "ceee2f4e87fa1533600672190c156194039f744fa9b5da10e83f002178e84b47"
+title = "Kubernetes"
+hex = "326CE5"
+source = "https://github.com/kubernetes/kubernetes/tree/cac53883f4714452f3084a22e4be20d042a9df33/logo"
+
+[modal]
+sha256 = "7759009735dbb2407c9ccc29a4fac0243a4bd545c65a8c39aaa7e56e357cd670"
+title = "Modal"
+hex = "7FEE64"
+source = "https://modal.com"
+
+[numpy]
+sha256 = "ddbd7d92ab879ceba54f5428f49a703ba8d05d54b93808b7178f5e0afc8373a3"
+title = "NumPy"
+hex = "013243"
+source = "https://numpy.org/press-kit/"
+guidelines = "https://github.com/numpy/numpy/blob/main/branding/logo/logoguidelines.md"
+
+[onnx]
+sha256 = "531d7a9aad43bc520f7a3a4d8f6c68df5e1b28ec8e91c27d53c63e158ef01eef"
+title = "ONNX"
+hex = "005CED"
+source = "https://github.com/onnx/onnx.github.io/blob/382e7036b616ce1555499ac41730245a2478513c/images/ONNX-ICON.svg"
+
+[openapiinitiative]
+sha256 = "ee1f916721869ee5d4df36ce4905fc995462c13179edeae021e3e4b85999a549"
+title = "OpenAPI Initiative"
+hex = "6BA539"
+source = "https://www.openapis.org/faq/style-guide"
+guidelines = "https://www.openapis.org/faq/style-guide"
+
+[precommit]
+sha256 = "4908306e9081a83ecde38969471fc0618f3cc34d6f8702049f62037b92a666b6"
+title = "pre-commit"
+hex = "FAB040"
+source = "https://github.com/pre-commit/pre-commit.com/blob/f263cdbcf46f97e1bd6229f2ab6d27bf8290ca88/logo.svg"
+
+[prometheus]
+sha256 = "6dd2480e57936b879f7626b7c71dcd51163da700d8510843516a66316bf8f379"
+title = "Prometheus"
+hex = "E6522C"
+source = "https://prometheus.io"
+
+[pydantic]
+sha256 = "68cfc07f02413da0c03bb7f768e38dc5cf385b0b0a830909b5cb7507ad6f0c84"
+title = "Pydantic"
+hex = "E92063"
+source = "https://github.com/pydantic/pydantic/blob/94c748001a32992a587694b999fb1f3d2f1fc1fe/docs/logo-white.svg"
+
+[pytest]
+sha256 = "ed36ea71c97a34c714a9b6e0ecbd8ebf8215bd4145d9d68dda171b3f97dc64d7"
+title = "Pytest"
+hex = "0A9EDC"
+source = "https://github.com/pytest-dev/design/blob/081f06cd2d6cd742e68f593560a2e8c1802feb7c/pytest_logo/pytest_logo.svg"
+
+[python]
+sha256 = "a90c00fd441482b4867ad5d7fa68db56aab4891f1b1e6879fe1ea3b355cf378f"
+title = "Python"
+hex = "3776AB"
+source = "https://www.python.org/community/logos/"
+guidelines = "https://www.python.org/community/logos/"
+
+[redis]
+sha256 = "428b86deb14c8bdacdcdf75987fe454f367bcd078a7e4ae3f84de29aa5bdf136"
+title = "Redis"
+hex = "FF4438"
+source = "https://redis.io/brand-guidelines"
+guidelines = "https://redis.io/brand-guidelines"
+
+[ruff]
+sha256 = "133807a4e1117dfca05dc525780ebb0395111021e6dd0419c25ae737a5a6cb7f"
+title = "Ruff"
+hex = "D7FF64"
+source = "https://astral.sh/ruff"
+
+[rust]
+sha256 = "95a291d8887610d103704adcc5c5f2cbfa4c80a96f8e72b00531d5691beb67a8"
+title = "Rust"
+hex = "000000"
+source = "https://www.rust-lang.org"
+guidelines = "https://www.rust-lang.org/policies/media-guide"
+license = "CC-BY-SA-4.0"
+
+[tokio]
+sha256 = "a91b4837d24fd4ed025a283033da977384c5cd2436ee5c14f223cdfe3ba1432a"
+title = "Tokio"
+hex = "000000"
+source = "https://tokio.rs/img/icons/tokio.svg"
+
+[uv]
+sha256 = "5ad031d1a80f9be4e9e1e2aa24bc76117284e5486a306de5b92c8c1777d5f38d"
+title = "uv"
+hex = "DE5FE9"
+source = "https://docs.astral.sh/uv/"
+
+[vllm]
+sha256 = "1b55a37f4deae2956f4a9e3a7b6eea50f73ee1b056e0e4e86060c25f48f546f8"
+title = "vLLM"
+hex = "30A2FF"
+source = "https://github.com/vllm-project/media-kit/blob/79b2ea5db25b723f2d81dae203a87c5b9a076722/vLLM-Logo.svg"

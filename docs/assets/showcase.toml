@@ -1,0 +1,370 @@
+# What the README's generated figures show that the plans do not already hold.
+#
+# `just readme-figures` turns this file, `plans/02-milestones.md`, the defect
+# register in `plans/00-reference-analysis.md` (section 5), `docs/deviations.md`
+# and `contracts/examples/valid/two-stage-pdf.json` into the SVGs beside it.
+# Updating the status is an edit here, then `just readme-figures`.
+#
+# Numbers rule (CLAUDE.md): a figure here is one we measured, with what produced
+# it, or it is not here.
+
+# The date the status below describes.
+as_of = "2026-12-23"
+
+# One entry per milestone in plans/02-milestones.md, which gives the names.
+# status: "done", "in-progress" or "planned".
+[[milestone]]
+number = 1
+status = "done"
+release = "v0.1.0"
+
+[[milestone]]
+number = 2
+status = "done"
+release = "v0.2.0"
+
+[[milestone]]
+number = 3
+status = "in-progress"
+# GitHub issues #40 to #48: 3.0 to 3.6 are closed; 3.7 and 3.8 are open.
+tasks_done = 7
+tasks_total = 9
+
+[[milestone]]
+number = 4
+status = "planned"
+
+[[milestone]]
+number = 5
+status = "planned"
+
+[[milestone]]
+number = 6
+status = "planned"
+
+[[milestone]]
+number = 7
+status = "planned"
+
+[[milestone]]
+number = 8
+status = "planned"
+
+[[milestone]]
+number = 9
+status = "planned"
+
+[[milestone]]
+number = 10
+status = "planned"
+
+[[milestone]]
+number = 11
+status = "planned"
+
+[[milestone]]
+number = 12
+status = "planned"
+
+[[milestone]]
+number = 13
+status = "planned"
+
+# A short title for each defect in plans/00-reference-analysis.md, section 5.
+# The build fails if an ID is missing here or is not in the register.
+[defects]
+R1 = "At-most-once delivery"
+R2 = "One failure fails a batch"
+R3 = "Keys never expire"
+R4 = "Redis without persistence"
+R5 = "Base64 payloads, fat polls"
+R6 = "A connection per request"
+R7 = "Type taken from file name"
+R8 = "Failed regions look empty"
+R9 = "Temporary files left behind"
+R10 = "Sync Redis in async code"
+A1 = "Engine never scraped"
+A2 = "Scale-from-zero deadlock"
+A3 = "More replicas than nodes"
+A4 = "Deployments fight KEDA"
+A5 = "A GPU node per queued job"
+P1 = "Concurrency capped at 128"
+P2 = "Dead configuration"
+P3 = "Unbenchmarked batch size"
+P4 = "Tunings for another model"
+P5 = "Request can exceed context"
+P6 = "Dev image, debug logging"
+S1 = "Unverified model weights"
+S2 = "No auth inside the cluster"
+S3 = "Silent switch to cloud API"
+S4 = "Gateway policy incomplete"
+S5 = "Unauthenticated MCP server"
+S6 = "Unpinned images and charts"
+Q1 = "No tests"
+Q2 = "No CI, lint or formatting"
+Q3 = "Copies that drift"
+Q4 = "Docs contradict manifests"
+Q5 = "No evaluation or cost model"
+
+# Fixes the milestone plan's "Fixes." lines do not list, each with where it is
+# recorded.
+[[extra_fix]]
+defect = "Q3"
+milestone = 1
+source = "docs/deviations.md, row V17: one tree, releases from version tags"
+
+# Measured figures for the "by the numbers" strip. `value` is printed as it is.
+[[figure]]
+value = "2,076"
+label = "tests pass in just check"
+detail = "2,072 Python, 4 Rust; 99% line and branch coverage"
+source = "just check on main at 0aae217 plus the README figure tests of #56, Apple M6, macOS 27.2.1, Python 3.12.16, Rust 1.100.1, 2026-12-23"
+
+[[figure]]
+value = "143 MB"
+label = "layout runtime installed"
+detail = "ONNX Runtime, against 902 MB for PyTorch and transformers"
+source = "ADR 0007: du -sh of the environment, Docker linux/arm64"
+
+[[figure]]
+value = "0.57–1.16 s"
+label = "layout detection per page"
+detail = "on CPU, pre-processing included, 4-vCPU CI runners"
+source = "ADR 0007: ubuntu-24.04, AMD EPYC 9V45 and 9V74, onnxruntime 1.32.0"
+
+# The fourth tile counts the rows of docs/deviations.md; it is not typed here.
+
+# The tech stack figure. `icon` names a file in logos/ (Simple Icons); without
+# one, the card shows a monogram of ours. `status` is "in use" or "planned",
+# and a planned entry names its milestones.
+[[stack]]
+group = "The pipeline"
+name = "Python 3.12"
+icon = "python"
+role = "pipeline, tooling"
+status = "in use"
+
+[[stack]]
+group = "The pipeline"
+name = "ONNX Runtime"
+icon = "onnx"
+role = "layout on CPU"
+status = "in use"
+
+[[stack]]
+group = "The pipeline"
+name = "PDFium"
+monogram = "Pd"
+role = "via pypdfium2"
+status = "in use"
+
+[[stack]]
+group = "The pipeline"
+name = "Pillow"
+monogram = "Pi"
+role = "image decoding"
+status = "in use"
+
+[[stack]]
+group = "The pipeline"
+name = "NumPy"
+icon = "numpy"
+role = "model input"
+status = "in use"
+
+[[stack]]
+group = "The pipeline"
+name = "Pydantic"
+icon = "pydantic"
+role = "result types"
+status = "in use"
+
+[[stack]]
+group = "The pipeline"
+name = "HTTPX"
+monogram = "hx"
+role = "engine client"
+status = "in use"
+
+[[stack]]
+group = "The pipeline"
+name = "Hugging Face"
+icon = "huggingface"
+role = "pinned weights"
+status = "in use"
+
+[[stack]]
+group = "Contracts and tests"
+name = "OpenAPI 3.1"
+icon = "openapiinitiative"
+role = "HTTP contract"
+status = "in use"
+
+[[stack]]
+group = "Contracts and tests"
+name = "JSON Schema"
+monogram = "{}"
+role = "result.v1"
+status = "in use"
+
+[[stack]]
+group = "Contracts and tests"
+name = "pytest"
+icon = "pytest"
+role = "tests, suite"
+status = "in use"
+
+[[stack]]
+group = "Contracts and tests"
+name = "Schemathesis"
+monogram = "St"
+role = "generated requests"
+status = "in use"
+
+[[stack]]
+group = "Contracts and tests"
+name = "Docker"
+icon = "docker"
+role = "runs the simulator"
+status = "in use"
+
+[[stack]]
+group = "Toolchain"
+name = "uv"
+icon = "uv"
+role = "Python, lock file"
+status = "in use"
+
+[[stack]]
+group = "Toolchain"
+name = "Ruff"
+icon = "ruff"
+role = "lint, format"
+status = "in use"
+
+[[stack]]
+group = "Toolchain"
+name = "Pyright"
+monogram = "Pr"
+role = "strict types"
+status = "in use"
+
+[[stack]]
+group = "Toolchain"
+name = "Rust"
+icon = "rust"
+role = "Kubernetes API"
+status = "in use"
+
+[[stack]]
+group = "Toolchain"
+name = "Axum"
+monogram = "Ax"
+role = "HTTP framework"
+status = "in use"
+
+[[stack]]
+group = "Toolchain"
+name = "Tokio"
+icon = "tokio"
+role = "async runtime"
+status = "in use"
+
+[[stack]]
+group = "Toolchain"
+name = "just"
+icon = "just"
+role = "task runner"
+status = "in use"
+
+[[stack]]
+group = "Toolchain"
+name = "pre-commit"
+icon = "precommit"
+role = "hooks, secrets"
+status = "in use"
+
+[[stack]]
+group = "Toolchain"
+name = "GitHub Actions"
+icon = "githubactions"
+role = "CI, releases"
+status = "in use"
+
+[[stack]]
+group = "Serving and targets"
+name = "vLLM"
+icon = "vllm"
+role = "engine"
+status = "planned"
+milestones = [4]
+
+[[stack]]
+group = "Serving and targets"
+name = "SGLang"
+monogram = "SG"
+role = "second engine"
+status = "planned"
+milestones = [4]
+
+[[stack]]
+group = "Serving and targets"
+name = "Modal"
+icon = "modal"
+role = "GPUs, a target"
+status = "planned"
+milestones = [4, 6]
+
+[[stack]]
+group = "Serving and targets"
+name = "Redis"
+icon = "redis"
+role = "job streams"
+status = "planned"
+milestones = [7]
+
+[[stack]]
+group = "Serving and targets"
+name = "Kubernetes"
+icon = "kubernetes"
+role = "a target"
+status = "planned"
+milestones = [9]
+
+[[stack]]
+group = "Serving and targets"
+name = "KEDA"
+monogram = "K"
+role = "scales on lag"
+status = "planned"
+milestones = [9]
+
+[[stack]]
+group = "Serving and targets"
+name = "Prometheus"
+icon = "prometheus"
+role = "metrics"
+status = "planned"
+milestones = [9]
+
+[[stack]]
+group = "Serving and targets"
+name = "Grafana"
+icon = "grafana"
+role = "dashboards"
+status = "planned"
+milestones = [9]
+
+[[stack]]
+group = "Serving and targets"
+name = "Envoy Gateway"
+icon = "envoyproxy"
+role = "keys, rate limits"
+status = "planned"
+milestones = [12]
+
+# Tapes in tapes/ whose GIF is not recorded yet, with the reason. The README
+# shows a placeholder for each until its GIF is committed.
+[[pending_tape]]
+tape = "parse.tape"
+reason = "records `slm-ocr parse`, which task 3.7 (#47) adds"

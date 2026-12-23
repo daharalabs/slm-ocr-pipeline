@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="300" viewBox="0 0 1000 300" role="img" aria-labelledby="title desc">
+<title id="title">slm-ocr parse: recording pending</title>
+<desc id="desc">Placeholder. docs/assets/tapes/parse.tape records `slm-ocr parse`, which task 3.7 (#47) adds; the GIF is recorded from it once that task is merged.</desc>
+<style>.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.ink{fill:#ECE8E1}.muted{fill:#A0A8B3}.accent{fill:#FB8A4C}.kicker{font:700 14px -apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif;letter-spacing:2.4px;fill:#FB8A4C}@keyframes k1{0%,49%{opacity:1}50%,100%{opacity:0}}.cursor{animation:k1 1.1s step-end infinite}@media (prefers-reduced-motion:reduce){*{animation:none!important}.motion{display:none}}</style>
+<rect x="0.5" y="0.5" width="999" height="299" rx="18" fill="#11161D" stroke="#2B333E"/>
+<rect x="1" y="1" width="998" height="298" rx="17" fill="#0A0D12"/>
+<circle cx="28" cy="28" r="6" fill="#FF5F57"/>
+<circle cx="48" cy="28" r="6" fill="#FEBC2E"/>
+<circle cx="68" cy="28" r="6" fill="#28C840"/>
+<text x="32" y="92" class="mono" font-size="17" fill="#E6E2DA">$ slm-ocr parse two-page-text.pdf --engine-url … --report</text>
+<rect x="629.09" y="76" width="10" height="20" fill="#FB8A4C" class="cursor"/>
+<text x="500" y="170" class="serif" text-anchor="middle" font-size="30" font-style="italic" fill="#E6E2DA">Recording pending</text>
+<text x="500" y="204" class="sans" text-anchor="middle" font-size="16" fill="#8B949E">docs/assets/tapes/parse.tape records `slm-ocr parse`, which task 3.7 (#47) adds.</text>
+<text x="500" y="230" class="sans" text-anchor="middle" font-size="16" fill="#8B949E">Its GIF replaces this card once that task is merged.</text>
+</svg>

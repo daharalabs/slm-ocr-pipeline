@@ -81,3 +81,21 @@ schemathesis base-url *options:
 # Preview the release notes for the commits since the last tag
 release-notes:
     uv run --locked git-cliff --unreleased --strip all
+
+# Rebuild every README asset: the figures, then the terminal GIFs (needs vhs and Docker)
+readme-assets: readme-figures readme-gifs
+
+# Rebuild the README's figures (SVG) from their sources; see docs/assets/README.md
+readme-figures:
+    uv run --locked python docs/assets/readme_assets.py
+
+# Record the README's terminal GIFs from their vhs tapes, then shrink them (needs vhs, gifsicle and Docker)
+readme-gifs:
+    vhs docs/assets/tapes/check.tape
+    vhs docs/assets/tapes/simulator.tape
+    vhs docs/assets/tapes/contract.tape
+    gifsicle --batch -O3 --lossy=50 --colors 64 docs/assets/terminal/check.gif docs/assets/terminal/simulator.gif docs/assets/terminal/contract.gif
+
+# Check the README's figures against their sources, its logos, tapes and links
+readme-check:
+    uv run --locked python docs/assets/readme_assets.py --check

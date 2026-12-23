@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="614" viewBox="0 0 1200 614" role="img" aria-labelledby="title desc">
+<title id="title">Status by milestone</title>
+<desc id="desc">2 of 13 milestones done; milestone 3, Pipeline, is in progress with 7 of 9 tasks merged. 1 Foundation: done (v0.1.0); 2 Contracts: done (v0.2.0); 3 Pipeline: in-progress; 4 Inference on Modal: planned; 5 Evaluation harness: planned; 6 Modal target: planned; 7 Rust API: planned; 8 Worker: planned; 9 Kubernetes target and autoscaling: planned; 10 Benchmark campaign: planned; 11 Efficiency and accuracy experiments: planned; 12 Gateway and MCP tool: planned; 13 Showcase: planned</desc>
+<style>.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.ink{fill:#1C1B18}.muted{fill:#625D54}.accent{fill:#C2410C}.kicker{font:700 14px -apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif;letter-spacing:2.4px;fill:#C2410C}@keyframes fade{from{opacity:0}to{opacity:1}}.ofade10{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.1s both}.ofade20{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.2s both}@keyframes k1{from{transform:scaleX(0)}}.grow{transform-box:fill-box;transform-origin:left;animation:k1 1.4s cubic-bezier(.2,.7,.2,1) .4s both}@media (prefers-reduced-motion:reduce){*{animation:none!important}.motion{display:none}}</style>
+<rect x="0.5" y="0.5" width="1199" height="613" rx="18" fill="#FBF9F5" stroke="#E3DDD2"/>
+<rect x="40" y="43" width="26" height="3" fill="#C2410C"/>
+<text x="78" y="52" class="kicker">FIG. 5 · STATUS BY MILESTONE · AS OF 2026-12-23</text>
+<text x="38" y="126" class="serif ink" font-size="44" font-weight="600">2 of 13 milestones shipped</text>
+<text x="40" y="160" class="sans muted" font-size="16.5">Milestone 3, Pipeline, is in progress: 7 of 9 tasks merged. Each milestone ends with a tagged release.</text>
+<rect x="40" y="190" width="80.62" height="14" rx="7" fill="#E3DDD2"/>
+<rect x="40" y="190" width="80.62" height="14" rx="7" fill="#0F766E" class="ofade10"/>
+<text x="80.31" y="226" class="mono muted" text-anchor="middle" font-size="12.5">1</text>
+<rect x="126.62" y="190" width="80.62" height="14" rx="7" fill="#E3DDD2"/>
+<rect x="126.62" y="190" width="80.62" height="14" rx="7" fill="#0F766E" class="ofade20"/>
+<text x="166.92" y="226" class="mono muted" text-anchor="middle" font-size="12.5">2</text>
+<rect x="213.23" y="190" width="80.62" height="14" rx="7" fill="#E3DDD2"/>
+<rect x="213.23" y="190" width="62.7" height="14" rx="7" fill="#C2410C" class="grow"/>
+<text x="253.54" y="226" class="mono muted" text-anchor="middle" font-size="12.5">3</text>
+<rect x="299.85" y="190" width="80.62" height="14" rx="7" fill="#E3DDD2"/>
+<text x="340.15" y="226" class="mono muted" text-anchor="middle" font-size="12.5">4</text>
+<rect x="386.46" y="190" width="80.62" height="14" rx="7" fill="#E3DDD2"/>
+<text x="426.77" y="226" class="mono muted" text-anchor="middle" font-size="12.5">5</text>
+<rect x="473.08" y="190" width="80.62" height="14" rx="7" fill="#E3DDD2"/>
+<text x="513.38" y="226" class="mono muted" text-anchor="middle" font-size="12.5">6</text>
+<rect x="559.69" y="190" width="80.62" height="14" rx="7" fill="#E3DDD2"/>
+<text x="600" y="226" class="mono muted" text-anchor="middle" font-size="12.5">7</text>
+<rect x="646.31" y="190" width="80.62" height="14" rx="7" fill="#E3DDD2"/>
+<text x="686.62" y="226" class="mono muted" text-anchor="middle" font-size="12.5">8</text>
+<rect x="732.92" y="190" width="80.62" height="14" rx="7" fill="#E3DDD2"/>
+<text x="773.23" y="226" class="mono muted" text-anchor="middle" font-size="12.5">9</text>
+<rect x="819.54" y="190" width="80.62" height="14" rx="7" fill="#E3DDD2"/>
+<text x="859.85" y="226" class="mono muted" text-anchor="middle" font-size="12.5">10</text>
+<rect x="906.15" y="190" width="80.62" height="14" rx="7" fill="#E3DDD2"/>
+<text x="946.46" y="226" class="mono muted" text-anchor="middle" font-size="12.5">11</text>
+<rect x="992.77" y="190" width="80.62" height="14" rx="7" fill="#E3DDD2"/>
+<text x="1033.08" y="226" class="mono muted" text-anchor="middle" font-size="12.5">12</text>
+<rect x="1079.38" y="190" width="80.62" height="14" rx="7" fill="#E3DDD2"/>
+<text x="1119.69" y="226" class="mono muted" text-anchor="middle" font-size="12.5">13</text>
+<text x="40" y="276" class="mono accent" font-size="15" font-weight="700">01</text>
+<text x="80" y="276" class="serif ink" font-size="20" font-weight="700">Foundation</text>
+<line x1="190" y1="271" x2="460" y2="271" stroke="#D9D3C7" stroke-width="1.5" stroke-dasharray="1.5 5" stroke-linecap="round"/>
+<circle cx="484" cy="271" r="7.5" fill="#0F766E"/><path d="M480.62 271.15l2.4 2.4 4.5-4.65" fill="none" stroke="#FBF9F5" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="500" y="276" class="sans ink" font-size="15">v0.1.0</text>
+<text x="40" y="318" class="mono accent" font-size="15" font-weight="700">02</text>
+<text x="80" y="318" class="serif ink" font-size="20" font-weight="700">Contracts</text>
+<line x1="179.6" y1="313" x2="460" y2="313" stroke="#D9D3C7" stroke-width="1.5" stroke-dasharray="1.5 5" stroke-linecap="round"/>
+<circle cx="484" cy="313" r="7.5" fill="#0F766E"/><path d="M480.62 313.15l2.4 2.4 4.5-4.65" fill="none" stroke="#FBF9F5" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="500" y="318" class="sans ink" font-size="15">v0.2.0</text>
+<text x="40" y="360" class="mono accent" font-size="15" font-weight="700">03</text>
+<text x="80" y="360" class="serif ink" font-size="20" font-weight="700">Pipeline</text>
+<line x1="169.2" y1="355" x2="460" y2="355" stroke="#D9D3C7" stroke-width="1.5" stroke-dasharray="1.5 5" stroke-linecap="round"/>
+<circle cx="484" cy="355" r="6.6" fill="none" stroke="#C2410C" stroke-width="1.8"/><path d="M484 348.4a6.6 6.6 0 0 1 0 13.2z" fill="#C2410C"/>
+<text x="500" y="360" class="sans ink" font-size="15">7 of 9 tasks</text>
+<text x="40" y="402" class="mono accent" font-size="15" font-weight="700">04</text>
+<text x="80" y="402" class="serif ink" font-size="20">Inference on Modal</text>
+<line x1="273.2" y1="397" x2="408" y2="397" stroke="#D9D3C7" stroke-width="1.5" stroke-dasharray="1.5 5" stroke-linecap="round"/>
+<rect x="418" y="385" width="42" height="22" rx="11" fill="none" stroke="#625D54" stroke-width="1.2"/>
+<text x="439" y="400.5" class="mono muted" text-anchor="middle" font-size="11.5" font-weight="700">GPU</text>
+<circle cx="484" cy="397" r="6.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<text x="500" y="402" class="sans muted" font-size="15">planned</text>
+<text x="40" y="444" class="mono accent" font-size="15" font-weight="700">05</text>
+<text x="80" y="444" class="serif ink" font-size="20">Evaluation harness</text>
+<line x1="273.2" y1="439" x2="408" y2="439" stroke="#D9D3C7" stroke-width="1.5" stroke-dasharray="1.5 5" stroke-linecap="round"/>
+<rect x="418" y="427" width="42" height="22" rx="11" fill="none" stroke="#625D54" stroke-width="1.2"/>
+<text x="439" y="442.5" class="mono muted" text-anchor="middle" font-size="11.5" font-weight="700">GPU</text>
+<circle cx="484" cy="439" r="6.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<text x="500" y="444" class="sans muted" font-size="15">planned</text>
+<text x="40" y="486" class="mono accent" font-size="15" font-weight="700">06</text>
+<text x="80" y="486" class="serif ink" font-size="20">Modal target</text>
+<line x1="210.8" y1="481" x2="408" y2="481" stroke="#D9D3C7" stroke-width="1.5" stroke-dasharray="1.5 5" stroke-linecap="round"/>
+<rect x="418" y="469" width="42" height="22" rx="11" fill="none" stroke="#625D54" stroke-width="1.2"/>
+<text x="439" y="484.5" class="mono muted" text-anchor="middle" font-size="11.5" font-weight="700">GPU</text>
+<circle cx="484" cy="481" r="6.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<text x="500" y="486" class="sans muted" font-size="15">planned</text>
+<text x="40" y="528" class="mono accent" font-size="15" font-weight="700">07</text>
+<text x="80" y="528" class="serif ink" font-size="20">Rust API</text>
+<line x1="169.2" y1="523" x2="460" y2="523" stroke="#D9D3C7" stroke-width="1.5" stroke-dasharray="1.5 5" stroke-linecap="round"/>
+<circle cx="484" cy="523" r="6.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<text x="500" y="528" class="sans muted" font-size="15">planned</text>
+<text x="620" y="276" class="mono accent" font-size="15" font-weight="700">08</text>
+<text x="660" y="276" class="serif ink" font-size="20">Worker</text>
+<line x1="728.4" y1="271" x2="1040" y2="271" stroke="#D9D3C7" stroke-width="1.5" stroke-dasharray="1.5 5" stroke-linecap="round"/>
+<circle cx="1064" cy="271" r="6.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<text x="1080" y="276" class="sans muted" font-size="15">planned</text>
+<text x="620" y="318" class="mono accent" font-size="15" font-weight="700">09</text>
+<text x="660" y="318" class="serif ink" font-size="20">Kubernetes target and autoscaling</text>
+<line x1="1009.2" y1="313" x2="1040" y2="313" stroke="#D9D3C7" stroke-width="1.5" stroke-dasharray="1.5 5" stroke-linecap="round"/>
+<circle cx="1064" cy="313" r="6.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<text x="1080" y="318" class="sans muted" font-size="15">planned</text>
+<text x="620" y="360" class="mono accent" font-size="15" font-weight="700">10</text>
+<text x="660" y="360" class="serif ink" font-size="20">Benchmark campaign</text>
+<line x1="853.2" y1="355" x2="988" y2="355" stroke="#D9D3C7" stroke-width="1.5" stroke-dasharray="1.5 5" stroke-linecap="round"/>
+<rect x="998" y="343" width="42" height="22" rx="11" fill="none" stroke="#625D54" stroke-width="1.2"/>
+<text x="1019" y="358.5" class="mono muted" text-anchor="middle" font-size="11.5" font-weight="700">GPU</text>
+<circle cx="1064" cy="355" r="6.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<text x="1080" y="360" class="sans muted" font-size="15">planned</text>
+<text x="620" y="402" class="mono accent" font-size="15" font-weight="700">11</text>
+<text x="660" y="402" class="serif ink" font-size="20">Efficiency and accuracy experiments</text>
+<rect x="998" y="385" width="42" height="22" rx="11" fill="none" stroke="#625D54" stroke-width="1.2"/>
+<text x="1019" y="400.5" class="mono muted" text-anchor="middle" font-size="11.5" font-weight="700">GPU</text>
+<circle cx="1064" cy="397" r="6.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<text x="1080" y="402" class="sans muted" font-size="15">planned</text>
+<text x="620" y="444" class="mono accent" font-size="15" font-weight="700">12</text>
+<text x="660" y="444" class="serif ink" font-size="20">Gateway and MCP tool</text>
+<line x1="874" y1="439" x2="1040" y2="439" stroke="#D9D3C7" stroke-width="1.5" stroke-dasharray="1.5 5" stroke-linecap="round"/>
+<circle cx="1064" cy="439" r="6.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<text x="1080" y="444" class="sans muted" font-size="15">planned</text>
+<text x="620" y="486" class="mono accent" font-size="15" font-weight="700">13</text>
+<text x="660" y="486" class="serif ink" font-size="20">Showcase</text>
+<line x1="749.2" y1="481" x2="1040" y2="481" stroke="#D9D3C7" stroke-width="1.5" stroke-dasharray="1.5 5" stroke-linecap="round"/>
+<circle cx="1064" cy="481" r="6.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<text x="1080" y="486" class="sans muted" font-size="15">planned</text>
+<text x="40" y="592" class="sans muted" font-size="13.5">Names, order and GPU use from plans/02-milestones.md; status from docs/assets/showcase.toml. GPU marks a milestone that runs real GPUs.</text>
+</svg>

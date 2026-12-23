@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" role="img" aria-labelledby="title desc">
+<title id="title">One result</title>
+<desc id="desc">Page 1 of the contract&#x27;s example result, drawn from the bounding boxes of its elements and labelled with their types, beside the Markdown the pipeline renders from those elements and one element as JSON.</desc>
+<style>.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.ink{fill:#ECE8E1}.muted{fill:#A0A8B3}.accent{fill:#FB8A4C}.kicker{font:700 14px -apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif;letter-spacing:2.4px;fill:#FB8A4C}@keyframes fade{from{opacity:0}to{opacity:1}}.ofade30{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.3s both}.ofade48{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.48s both}.ofade66{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.66s both}.ofade84{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.84s both}.ofade102{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1.02s both}.ofade120{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1.2s both}.ofade138{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1.38s both}.ofade156{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1.56s both}.ofade174{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1.74s both}.ofade100{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1s both}.ofade108{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1.08s both}.ofade116{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1.16s both}.ofade124{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1.24s both}.ofade132{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1.32s both}.ofade140{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1.4s both}.ofade148{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1.48s both}.ofade164{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1.64s both}.ofade172{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1.72s both}.ofade180{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1.8s both}.ofade188{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1.88s both}.ofade196{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1.96s both}.ofade204{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 2.04s both}.ofade212{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 2.12s both}.ofade220{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 2.2s both}@media (prefers-reduced-motion:reduce){*{animation:none!important}.motion{display:none}}</style>
+<rect x="0.5" y="0.5" width="1199" height="639" rx="18" fill="#11161D" stroke="#2B333E"/>
+<rect x="40" y="43" width="26" height="3" fill="#FB8A4C"/>
+<text x="78" y="52" class="kicker">FIG. 2 · ONE RESULT: THE ELEMENTS ON THE PAGE, AND THE MARKDOWN</text>
+<rect x="40" y="84" width="386.36" height="500" rx="4" fill="#18202A" stroke="#2B333E" stroke-width="1.5"/>
+<g class="ofade30">
+<rect x="78.64" y="94" width="309.09" height="15" rx="3" fill="#7D8794" stroke="#7D8794" fill-opacity=".09" stroke-width="1.6" stroke-dasharray="4 3"/>
+<text x="84.64" y="105.5" class="sans muted" font-size="10.5">Internal draft</text>
+<path d="M387.73 101.5H440.36L458.36 101.5" fill="none" stroke="#7D8794" stroke-width="1.2" opacity=".8"/>
+<circle cx="387.73" cy="101.5" r="2.5" fill="#7D8794"/>
+<text x="466.36" y="106.5" class="mono ink" font-size="14">page_header</text>
+<text x="568.3" y="106.5" class="sans muted" font-size="13">p1-1 · furniture</text>
+</g>
+<g class="ofade48">
+<rect x="78.64" y="124" width="309.09" height="25" rx="3" fill="#FB8A4C" stroke="#FB8A4C" fill-opacity=".09" stroke-width="1.6"/>
+<text x="84.64" y="140.5" class="serif ink" font-size="19" font-weight="700">Quarterly report</text>
+<path d="M387.73 136.5H440.36L458.36 136.5" fill="none" stroke="#FB8A4C" stroke-width="1.2" opacity=".8"/>
+<circle cx="387.73" cy="136.5" r="2.5" fill="#FB8A4C"/>
+<text x="466.36" y="141.5" class="mono ink" font-size="14">title</text>
+<text x="517.06" y="141.5" class="sans muted" font-size="13">p1-2</text>
+</g>
+<g class="ofade66">
+<rect x="78.64" y="164" width="154.55" height="15" rx="3" fill="#FB8A4C" stroke="#FB8A4C" fill-opacity=".09" stroke-width="1.6"/>
+<text x="84.64" y="175.5" class="serif ink" font-size="14" font-weight="700">Results</text>
+<path d="M233.18 171.5H440.36L458.36 171.5" fill="none" stroke="#FB8A4C" stroke-width="1.2" opacity=".8"/>
+<circle cx="233.18" cy="171.5" r="2.5" fill="#FB8A4C"/>
+<text x="466.36" y="176.5" class="mono ink" font-size="14">section_heading</text>
+<text x="602.46" y="176.5" class="sans muted" font-size="13">p1-3</text>
+</g>
+<g class="ofade84">
+<rect x="78.64" y="184" width="309.09" height="50" rx="3" fill="#2DD4BF" stroke="#2DD4BF" fill-opacity=".09" stroke-width="1.6"/>
+<text x="84.64" y="213" class="sans ink" font-size="10.5">Output rose in every region.</text>
+<path d="M387.73 209H440.36L458.36 209" fill="none" stroke="#2DD4BF" stroke-width="1.2" opacity=".8"/>
+<circle cx="387.73" cy="209" r="2.5" fill="#2DD4BF"/>
+<text x="466.36" y="214" class="mono ink" font-size="14">paragraph</text>
+<text x="551.22" y="214" class="sans muted" font-size="13">p1-4</text>
+</g>
+<g class="ofade102">
+<rect x="86.36" y="239" width="301.36" height="15" rx="3" fill="#2DD4BF" stroke="#2DD4BF" fill-opacity=".09" stroke-width="1.6"/>
+<text x="92.36" y="250.5" class="sans ink" font-size="11">• North: up 4%</text>
+<path d="M387.73 246.5H440.36L458.36 246.5" fill="none" stroke="#2DD4BF" stroke-width="1.2" opacity=".8"/>
+<circle cx="387.73" cy="246.5" r="2.5" fill="#2DD4BF"/>
+<text x="466.36" y="251.5" class="mono ink" font-size="14">list_item</text>
+<text x="551.22" y="251.5" class="sans muted" font-size="13">p1-5</text>
+</g>
+<g class="ofade120">
+<rect x="78.64" y="264" width="309.09" height="95" rx="3" fill="#7AA2FF" stroke="#7AA2FF" fill-opacity=".09" stroke-width="1.6"/>
+<text x="88.64" y="282.8" class="sans ink" font-size="11" font-weight="700">Region</text>
+<line x1="84.64" y1="287.8" x2="381.73" y2="287.8" stroke="#38414D"/>
+<text x="88.64" y="300.8" class="sans ink" font-size="11">North</text>
+<path d="M387.73 311.5H440.36L458.36 311.5" fill="none" stroke="#7AA2FF" stroke-width="1.2" opacity=".8"/>
+<circle cx="387.73" cy="311.5" r="2.5" fill="#7AA2FF"/>
+<text x="466.36" y="316.5" class="mono ink" font-size="14">table</text>
+<text x="517.06" y="316.5" class="sans muted" font-size="13">p1-6</text>
+</g>
+<g class="ofade138">
+<rect x="78.64" y="364" width="309.09" height="10" rx="3" fill="#E9B949" stroke="#E9B949" fill-opacity=".09" stroke-width="1.6"/>
+<text x="84.64" y="373" class="sans muted" font-size="10.5" font-style="italic">Table 1: output by region</text>
+<path d="M387.73 369H440.36L458.36 369" fill="none" stroke="#E9B949" stroke-width="1.2" opacity=".8"/>
+<circle cx="387.73" cy="369" r="2.5" fill="#E9B949"/>
+<text x="466.36" y="374" class="mono ink" font-size="14">caption</text>
+<text x="534.14" y="374" class="sans muted" font-size="13">p1-7</text>
+</g>
+<g class="ofade156">
+<rect x="78.64" y="534" width="309.09" height="10" rx="3" fill="#E9B949" stroke="#E9B949" fill-opacity=".09" stroke-width="1.6"/>
+<text x="84.64" y="543" class="sans ink" font-size="10.5">Unaudited.</text>
+<path d="M387.73 539H440.36L458.36 539" fill="none" stroke="#E9B949" stroke-width="1.2" opacity=".8"/>
+<circle cx="387.73" cy="539" r="2.5" fill="#E9B949"/>
+<text x="466.36" y="544" class="mono ink" font-size="14">footnote</text>
+<text x="542.68" y="544" class="sans muted" font-size="13">p1-8</text>
+</g>
+<g class="ofade174">
+<rect x="225.45" y="559" width="15.45" height="10" rx="3" fill="#7D8794" stroke="#7D8794" fill-opacity=".09" stroke-width="1.6" stroke-dasharray="4 3"/>
+<text x="233.18" y="568" class="sans muted" text-anchor="middle" font-size="10.5">1</text>
+<path d="M240.91 564H440.36L458.36 564" fill="none" stroke="#7D8794" stroke-width="1.2" opacity=".8"/>
+<circle cx="240.91" cy="564" r="2.5" fill="#7D8794"/>
+<text x="466.36" y="569" class="mono ink" font-size="14">page_number</text>
+<text x="568.3" y="569" class="sans muted" font-size="13">p1-9 · furniture</text>
+</g>
+<rect x="690" y="84" width="470" height="264" rx="12" fill="#0A0D12" stroke="#2B333E"/>
+<text x="710" y="114" class="sans" font-size="12.5" font-weight="700" letter-spacing="1.6" fill="#8B949E">MARKDOWN · to_markdown(elements)</text>
+<text x="710" y="142" class="mono ofade100" font-size="13.5" fill="#F5B38A" xml:space="preserve"># Quarterly report</text>
+<text x="710" y="168" class="mono ofade116" font-size="13.5" fill="#F5B38A" xml:space="preserve">## Results</text>
+<text x="710" y="194" class="mono ofade132" font-size="13.5" fill="#E6E2DA" xml:space="preserve">Output rose in every region.</text>
+<text x="710" y="220" class="mono ofade148" font-size="13.5" fill="#E6E2DA" xml:space="preserve">- North: up 4%</text>
+<text x="710" y="246" class="mono ofade164" font-size="13.5" fill="#E6E2DA" xml:space="preserve">&lt;table&gt;&lt;tr&gt;&lt;th&gt;Region&lt;/th&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;North&lt;/td&gt;&lt;/t…</text>
+<text x="710" y="272" class="mono ofade180" font-size="13.5" fill="#E6E2DA" xml:space="preserve">Table 1: output by region</text>
+<text x="710" y="298" class="mono ofade196" font-size="13.5" fill="#8B949E" xml:space="preserve">$$</text>
+<text x="710" y="316" class="mono ofade204" font-size="13.5" fill="#E6E2DA" xml:space="preserve">r = \frac{a - b}{b}</text>
+<text x="710" y="334" class="mono ofade212" font-size="13.5" fill="#8B949E" xml:space="preserve">$$</text>
+<rect x="690" y="368" width="470" height="216" rx="12" fill="#0A0D12" stroke="#2B333E"/>
+<text x="710" y="398" class="sans" font-size="12.5" font-weight="700" letter-spacing="1.6" fill="#8B949E">ONE ELEMENT · p1-2</text>
+<text x="710" y="424" class="mono" font-size="13" fill="#E6E2DA">{</text>
+<text x="710" y="441" class="mono" font-size="13" xml:space="preserve"><tspan fill="#E6E2DA">  </tspan><tspan fill="#7DD3C8">&quot;id&quot;</tspan><tspan fill="#8B949E">: </tspan><tspan fill="#F5B38A">&quot;p1-2&quot;,</tspan></text>
+<text x="710" y="458" class="mono" font-size="13" xml:space="preserve"><tspan fill="#E6E2DA">  </tspan><tspan fill="#7DD3C8">&quot;type&quot;</tspan><tspan fill="#8B949E">: </tspan><tspan fill="#F5B38A">&quot;title&quot;,</tspan></text>
+<text x="710" y="475" class="mono" font-size="13" xml:space="preserve"><tspan fill="#E6E2DA">  </tspan><tspan fill="#7DD3C8">&quot;page&quot;</tspan><tspan fill="#8B949E">: </tspan><tspan fill="#F5B38A">1,</tspan></text>
+<text x="710" y="492" class="mono" font-size="13" xml:space="preserve"><tspan fill="#E6E2DA">  </tspan><tspan fill="#7DD3C8">&quot;bounding_box&quot;</tspan><tspan fill="#8B949E">: </tspan><tspan fill="#F5B38A">[0.1, 0.08, 0.9, 0.13],</tspan></text>
+<text x="710" y="509" class="mono" font-size="13" xml:space="preserve"><tspan fill="#E6E2DA">  </tspan><tspan fill="#7DD3C8">&quot;reading_order&quot;</tspan><tspan fill="#8B949E">: </tspan><tspan fill="#F5B38A">1,</tspan></text>
+<text x="710" y="526" class="mono" font-size="13" xml:space="preserve"><tspan fill="#E6E2DA">  </tspan><tspan fill="#7DD3C8">&quot;status&quot;</tspan><tspan fill="#8B949E">: </tspan><tspan fill="#F5B38A">&quot;succeeded&quot;,</tspan></text>
+<text x="710" y="543" class="mono" font-size="13" xml:space="preserve"><tspan fill="#E6E2DA">  </tspan><tspan fill="#7DD3C8">&quot;text&quot;</tspan><tspan fill="#8B949E">: </tspan><tspan fill="#F5B38A">&quot;Quarterly report&quot;,</tspan></text>
+<text x="710" y="560" class="mono" font-size="13" xml:space="preserve"><tspan fill="#E6E2DA">  </tspan><tspan fill="#7DD3C8">&quot;confidence&quot;</tspan><tspan fill="#8B949E">: </tspan><tspan fill="#F5B38A">0.99</tspan></text>
+<text x="710" y="577" class="mono" font-size="13" fill="#E6E2DA">}</text>
+<text x="40" y="616" class="sans muted" font-size="13.5">Drawn from contracts/examples/valid/two-stage-pdf.json, page 1 of 2. The Markdown covers both pages.</text>
+</svg>
