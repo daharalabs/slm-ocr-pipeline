@@ -1,0 +1,6 @@
+[
+  {"page": 1, "order": 0, "text": "An A4 page, upright."},
+  {"page": 1, "order": 1, "text": "The first page is taller than it is wide."},
+  {"page": 2, "order": 0, "text": "A Letter page, on its side."},
+  {"page": 2, "order": 1, "text": "The second is wider than it is tall."}
+]

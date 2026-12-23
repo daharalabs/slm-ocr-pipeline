@@ -8,6 +8,7 @@ members = ["core", "contract-suite"]
 dev = [
   "git-cliff>=2.14.2",
   "jsonschema>=4.26.0",
+  "markdown-it-py>=4.4.0",
   "openapi-spec-validator>=0.9.0",
   "pre-commit>=4.7.0",
   "pyright[nodejs]>=1.1.414",

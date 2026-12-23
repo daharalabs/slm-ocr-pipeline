@@ -9,7 +9,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
 
 from PIL import Image
 
@@ -23,6 +23,21 @@ from slm_ocr.pipeline.recognition import (
     RegionRef,
 )
 from slm_ocr.result import ElementType, TextFormat
+
+
+def load_json(path: Path) -> Any:
+    """The JSON in ``path``. A key written twice in one object is refused, where
+    the parser would keep the last and drop the others."""
+
+    def keys_once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        found: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in found:
+                raise ValueError(f"{path.name}: the key {key!r} is written twice")
+            found[key] = value
+        return found
+
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=keys_once)
 
 
 class StandInLayout:
@@ -48,7 +63,7 @@ class StandInLayout:
         """From ``{"<page>": [{"label", "box", "score"}, ...]}``, the boxes in
         the page image's pixels. A region's ``order`` is its position in the
         list, unless it says otherwise."""
-        pages = json.loads(path.read_text(encoding="utf-8"))
+        pages = load_json(path)
         return cls(
             {
                 int(page): [
@@ -96,7 +111,7 @@ class ScriptedRecogniser:
         """From a list of ``{"page", "order", "text", "text_format"}``, or for a
         region that fails ``{"page", "order", "failure", "cut_off"}``."""
         table: list[tuple[RegionRef, Recognition]] = []
-        for entry in json.loads(path.read_text(encoding="utf-8")):
+        for entry in load_json(path):
             ref = RegionRef(entry.pop("page"), entry.pop("order"))
             if "failure" in entry:
                 message = entry.pop("failure")

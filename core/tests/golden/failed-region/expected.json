@@ -1,0 +1,93 @@
+{
+  "schema_version": "1.0.0",
+  "pages": [
+    {
+      "number": 1,
+      "width": 595.0,
+      "height": 842.0,
+      "unit": "point"
+    }
+  ],
+  "markdown": "# Reading a Page Region by Region\n\n<!-- element p1-2 failed -->\n\nEach region is cut out of the page and sent on its own.\n\n<!-- element p1-4 failed -->\n\nHere the times of n pages are compared with their mean.\n",
+  "elements": [
+    {
+      "id": "p1-1",
+      "type": "title",
+      "layout_label": "doc_title",
+      "page": 1,
+      "bounding_box": [
+        0.1851179673321234,
+        0.052159042325780246,
+        0.8166969147005445,
+        0.0808037622915776
+      ],
+      "reading_order": 0,
+      "status": "succeeded",
+      "text": "Reading a Page Region by Region"
+    },
+    {
+      "id": "p1-2",
+      "type": "paragraph",
+      "layout_label": "text",
+      "page": 1,
+      "bounding_box": [
+        0.09074410163339383,
+        0.13894826849080805,
+        0.48759830611010285,
+        0.24583155194527576
+      ],
+      "reading_order": 1,
+      "status": "failed",
+      "error": {
+        "message": "the engine did not answer within 120 s"
+      }
+    },
+    {
+      "id": "p1-3",
+      "type": "paragraph",
+      "layout_label": "text",
+      "page": 1,
+      "bounding_box": [
+        0.5208711433756806,
+        0.13894826849080805,
+        0.9177253478523896,
+        0.2304403591278324
+      ],
+      "reading_order": 2,
+      "status": "succeeded",
+      "text": "Each region is cut out of the page and sent on its own."
+    },
+    {
+      "id": "p1-4",
+      "type": "table",
+      "layout_label": "table",
+      "page": 1,
+      "bounding_box": [
+        0.09437386569872959,
+        0.44420692603676787,
+        0.9056261343012704,
+        0.5583582727661394
+      ],
+      "reading_order": 3,
+      "status": "failed",
+      "error": {
+        "message": "the response was cut off at the token limit"
+      }
+    },
+    {
+      "id": "p1-5",
+      "type": "paragraph",
+      "layout_label": "text",
+      "page": 1,
+      "bounding_box": [
+        0.09074410163339383,
+        0.7221034630183839,
+        0.6721113127646703,
+        0.7669944420692604
+      ],
+      "reading_order": 4,
+      "status": "succeeded",
+      "text": "Here the times of n pages are compared with their mean."
+    }
+  ]
+}

@@ -1,0 +1,134 @@
+{
+  "schema_version": "1.0.0",
+  "pages": [
+    {
+      "number": 1,
+      "width": 595.0,
+      "height": 842.0,
+      "unit": "point"
+    }
+  ],
+  "markdown": "# Reading a Page Region by Region\n\n## 1. Finding the regions\n\nA page is read by first finding its regions and then recognising each one. The two steps fail in different ways, so they are timed apart.\n\nThe order of the regions matters as much as their number. A reader goes down the first column and then down the second.\n\n## 2. Reading them\n\nEach region is cut out of the page and sent on its own. Small crops are quick to read and can be read side by side, up to a limit.\n\nA region that cannot be read is reported as failed, never as empty.\n",
+  "elements": [
+    {
+      "id": "p1-1",
+      "type": "title",
+      "layout_label": "doc_title",
+      "page": 1,
+      "bounding_box": [
+        0.1851179673321234,
+        0.052159042325780246,
+        0.8166969147005445,
+        0.0808037622915776
+      ],
+      "reading_order": 0,
+      "status": "succeeded",
+      "text": "Reading a Page Region by Region"
+    },
+    {
+      "id": "p1-2",
+      "type": "section_heading",
+      "layout_label": "paragraph_title",
+      "page": 1,
+      "bounding_box": [
+        0.09074410163339383,
+        0.11415134672937152,
+        0.33635813672111314,
+        0.13168020521590423
+      ],
+      "reading_order": 1,
+      "status": "succeeded",
+      "text": "1. Finding the regions"
+    },
+    {
+      "id": "p1-3",
+      "type": "paragraph",
+      "layout_label": "text",
+      "page": 1,
+      "bounding_box": [
+        0.09074410163339383,
+        0.13894826849080805,
+        0.48759830611010285,
+        0.24583155194527576
+      ],
+      "reading_order": 2,
+      "status": "succeeded",
+      "text": "A page is read by first finding its regions and then recognising each one. The two steps fail in different ways, so they are timed apart."
+    },
+    {
+      "id": "p1-4",
+      "type": "paragraph",
+      "layout_label": "text",
+      "page": 1,
+      "bounding_box": [
+        0.09074410163339383,
+        0.2625053441641727,
+        0.48759830611010285,
+        0.3539974348011971
+      ],
+      "reading_order": 3,
+      "status": "succeeded",
+      "text": "The order of the regions matters as much as their number. A reader goes down the first column and then down the second."
+    },
+    {
+      "id": "p1-5",
+      "type": "section_heading",
+      "layout_label": "paragraph_title",
+      "page": 1,
+      "bounding_box": [
+        0.5208711433756806,
+        0.11415134672937152,
+        0.705989110707804,
+        0.13168020521590423
+      ],
+      "reading_order": 4,
+      "status": "succeeded",
+      "text": "2. Reading them"
+    },
+    {
+      "id": "p1-6",
+      "type": "paragraph",
+      "layout_label": "text",
+      "page": 1,
+      "bounding_box": [
+        0.5208711433756806,
+        0.13894826849080805,
+        0.9177253478523896,
+        0.2304403591278324
+      ],
+      "reading_order": 5,
+      "status": "succeeded",
+      "text": "Each region is cut out of the page and sent on its own. Small crops are quick to read and can be read side by side, up to a limit."
+    },
+    {
+      "id": "p1-7",
+      "type": "paragraph",
+      "layout_label": "text",
+      "page": 1,
+      "bounding_box": [
+        0.5208711433756806,
+        0.24711415134672937,
+        0.9177253478523896,
+        0.3232150491663104
+      ],
+      "reading_order": 6,
+      "status": "succeeded",
+      "text": "A region that cannot be read is reported as failed, never as empty."
+    },
+    {
+      "id": "p1-8",
+      "type": "page_number",
+      "layout_label": "number",
+      "page": 1,
+      "bounding_box": [
+        0.4906231094978826,
+        0.9431380932022232,
+        0.5075620084694494,
+        0.9572466866182129
+      ],
+      "reading_order": 7,
+      "status": "succeeded",
+      "text": "1"
+    }
+  ]
+}

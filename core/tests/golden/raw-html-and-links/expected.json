@@ -1,0 +1,183 @@
+{
+  "schema_version": "1.0.0",
+  "pages": [
+    {
+      "number": 1,
+      "width": 595.0,
+      "height": 842.0,
+      "unit": "point"
+    }
+  ],
+  "markdown": "# [Read more\\](javascript:alert(1))\n\n\\<script>alert(1)\\</script>\n\nCosts fell \\<!-- by half, then\n\n<!-- element p1-4 failed -->\n\nA ![pixel\\](javascript:alert(1)) and \\<https://example.com>.\n\n[more\\]: javascript:alert(1)\n\nAlready escaped: \\[not a link\\](javascript:alert(1)) [more\\]\n\n\\<table>\\<tr>\\<td>\\<img src=x onerror=alert(1)>\\</td>\\</tr>\\</table>\n\nHere $a< b$ holds.\n\n$$\nf[x] (y) < 1\n$$\n\n\\```\nnever closed\n\n`````\nprint(\"```\")\n````\n<b>[x](y)</b>\n`````\n",
+  "elements": [
+    {
+      "id": "p1-1",
+      "type": "title",
+      "layout_label": "doc_title",
+      "page": 1,
+      "bounding_box": [
+        0.1851179673321234,
+        0.052159042325780246,
+        0.8166969147005445,
+        0.0808037622915776
+      ],
+      "reading_order": 0,
+      "status": "succeeded",
+      "text": "[Read more](javascript:alert(1))"
+    },
+    {
+      "id": "p1-2",
+      "type": "paragraph",
+      "layout_label": "text",
+      "page": 1,
+      "bounding_box": [
+        0.09074410163339383,
+        0.13894826849080805,
+        0.48759830611010285,
+        0.24583155194527576
+      ],
+      "reading_order": 1,
+      "status": "succeeded",
+      "text": "<script>alert(1)</script>"
+    },
+    {
+      "id": "p1-3",
+      "type": "paragraph",
+      "layout_label": "text",
+      "page": 1,
+      "bounding_box": [
+        0.09074410163339383,
+        0.2625053441641727,
+        0.48759830611010285,
+        0.3539974348011971
+      ],
+      "reading_order": 2,
+      "status": "succeeded",
+      "text": "Costs fell <!-- by half, then"
+    },
+    {
+      "id": "p1-4",
+      "type": "paragraph",
+      "layout_label": "text",
+      "page": 1,
+      "bounding_box": [
+        0.5208711433756806,
+        0.13894826849080805,
+        0.9177253478523896,
+        0.2304403591278324
+      ],
+      "reading_order": 3,
+      "status": "failed",
+      "error": {
+        "message": "the engine rejected the request"
+      }
+    },
+    {
+      "id": "p1-5",
+      "type": "paragraph",
+      "layout_label": "text",
+      "page": 1,
+      "bounding_box": [
+        0.5208711433756806,
+        0.24711415134672937,
+        0.9177253478523896,
+        0.3232150491663104
+      ],
+      "reading_order": 4,
+      "status": "succeeded",
+      "text": "A ![pixel](javascript:alert(1)) and <https://example.com>.\n\n[more]: javascript:alert(1)"
+    },
+    {
+      "id": "p1-6",
+      "type": "caption",
+      "layout_label": "figure_title",
+      "page": 1,
+      "bounding_box": [
+        0.09074410163339383,
+        0.41812740487387773,
+        0.5710828796128251,
+        0.4348011970927747
+      ],
+      "reading_order": 5,
+      "status": "succeeded",
+      "text": "Already escaped: \\[not a link\\](javascript:alert(1)) [more]"
+    },
+    {
+      "id": "p1-7",
+      "type": "table",
+      "layout_label": "table",
+      "page": 1,
+      "bounding_box": [
+        0.09437386569872959,
+        0.44420692603676787,
+        0.9056261343012704,
+        0.5583582727661394
+      ],
+      "reading_order": 6,
+      "status": "succeeded",
+      "text": "<table><tr><td><img src=x onerror=alert(1)></td></tr></table>",
+      "text_format": "html"
+    },
+    {
+      "id": "p1-8",
+      "type": "paragraph",
+      "layout_label": "text",
+      "page": 1,
+      "bounding_box": [
+        0.09074410163339383,
+        0.6032492518170158,
+        0.5039322444041138,
+        0.6173578452330055
+      ],
+      "reading_order": 7,
+      "status": "succeeded",
+      "text": "Here $a<b$ holds."
+    },
+    {
+      "id": "p1-9",
+      "type": "formula",
+      "layout_label": "display_formula",
+      "page": 1,
+      "bounding_box": [
+        0.33272837265577737,
+        0.6438648995297136,
+        0.588021778584392,
+        0.6981616075245831
+      ],
+      "reading_order": 8,
+      "status": "succeeded",
+      "text": "f[x](y) < 1",
+      "text_format": "latex"
+    },
+    {
+      "id": "p1-10",
+      "type": "paragraph",
+      "layout_label": "text",
+      "page": 1,
+      "bounding_box": [
+        0.09074410163339383,
+        0.7221034630183839,
+        0.6721113127646703,
+        0.7669944420692604
+      ],
+      "reading_order": 9,
+      "status": "succeeded",
+      "text": "```\nnever closed"
+    },
+    {
+      "id": "p1-11",
+      "type": "code",
+      "layout_label": "algorithm",
+      "page": 1,
+      "bounding_box": [
+        0.09074410163339383,
+        0.7836682342881574,
+        0.6721113127646703,
+        0.831124412141941
+      ],
+      "reading_order": 10,
+      "status": "succeeded",
+      "text": "print(\"```\")\n````\n<b>[x](y)</b>"
+    }
+  ]
+}

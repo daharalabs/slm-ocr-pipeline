@@ -62,3 +62,17 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
                 item.add_marker(pytest.mark.simulator)
             if "layout_weights" in item.fixturenames:
                 item.add_marker(pytest.mark.layout_model)
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--update-golden",
+        action="store_true",
+        help="rewrite the golden files under core/tests/golden/ from what the "
+        "code makes, so that a change shows in the diff",
+    )
+
+
+@pytest.fixture
+def update_golden(pytestconfig: pytest.Config) -> bool:
+    return bool(pytestconfig.getoption("--update-golden"))

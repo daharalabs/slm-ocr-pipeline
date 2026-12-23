@@ -1,0 +1,15 @@
+{
+"1": [
+  {"label": "doc_title", "box": [306, 122, 1350, 189], "score": 0.98},
+  {"label": "text", "box": [150, 325, 806, 575], "score": 0.97},
+  {"label": "text", "box": [150, 614, 806, 828], "score": 0.96},
+  {"label": "text", "box": [861, 325, 1517, 539], "score": 0.97},
+  {"label": "text", "box": [861, 578, 1517, 756], "score": 0.95},
+  {"label": "figure_title", "box": [150, 978, 944, 1017], "score": 0.9},
+  {"label": "table", "box": [156, 1039, 1497, 1306], "score": 0.97},
+  {"label": "text", "box": [150, 1411, 833, 1444], "score": 0.9},
+  {"label": "display_formula", "box": [550, 1506, 972, 1633], "score": 0.93},
+  {"label": "text", "box": [150, 1689, 1111, 1794], "score": 0.95},
+  {"label": "algorithm", "box": [150, 1833, 1111, 1944], "score": 0.9}
+]
+}

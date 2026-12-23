@@ -1,0 +1,10 @@
+{
+"1": [
+  {"label": "paragraph_title", "box": [194, 189, 611, 239], "score": 0.9},
+  {"label": "text", "box": [194, 278, 1111, 361], "score": 0.9}
+],
+"2": [
+  {"label": "paragraph_title", "box": [194, 161, 722, 211], "score": 0.9},
+  {"label": "text", "box": [194, 250, 1111, 333], "score": 0.9}
+]
+}

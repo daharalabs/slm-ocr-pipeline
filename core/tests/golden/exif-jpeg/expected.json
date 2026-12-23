@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0.0",
+  "pages": [
+    {
+      "number": 1,
+      "width": 200.0,
+      "height": 300.0,
+      "unit": "pixel"
+    }
+  ],
+  "markdown": "",
+  "elements": [
+    {
+      "id": "p1-1",
+      "type": "figure",
+      "layout_label": "image",
+      "page": 1,
+      "bounding_box": [
+        0.0,
+        0.0,
+        0.32,
+        0.21333333333333335
+      ],
+      "reading_order": 0,
+      "status": "succeeded",
+      "text": ""
+    }
+  ]
+}

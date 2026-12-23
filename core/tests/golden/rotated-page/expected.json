@@ -1,0 +1,44 @@
+{
+  "schema_version": "1.0.0",
+  "pages": [
+    {
+      "number": 1,
+      "width": 842.0,
+      "height": 595.0,
+      "unit": "point"
+    }
+  ],
+  "markdown": "This page is stored upright and shown rotated by 90 degrees.\n",
+  "elements": [
+    {
+      "id": "p1-1",
+      "type": "figure",
+      "layout_label": "image",
+      "page": 1,
+      "bounding_box": [
+        0.02394185549380077,
+        0.0338777979431337,
+        0.07139803334758443,
+        0.10102843315184513
+      ],
+      "reading_order": 0,
+      "status": "succeeded",
+      "text": ""
+    },
+    {
+      "id": "p1-2",
+      "type": "paragraph",
+      "layout_label": "text",
+      "page": 1,
+      "bounding_box": [
+        0.09277469003847798,
+        0.056866303690260134,
+        0.68875587858059,
+        0.09437386569872959
+      ],
+      "reading_order": 1,
+      "status": "succeeded",
+      "text": "This page is stored upright and shown rotated by 90 degrees."
+    }
+  ]
+}
