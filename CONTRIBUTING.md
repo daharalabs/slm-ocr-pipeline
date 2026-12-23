@@ -78,9 +78,9 @@ actionlint also checks the shell in workflow `run:` steps with shellcheck, but o
 
 | Recipe | What it does |
 | --- | --- |
-| `just fmt` | Sorts imports and formats Python with ruff, and formats Rust with `cargo fmt`. It and `hooks` are the only recipes that rewrite files. |
+| `just fmt` | Sorts imports and formats Python with ruff, and formats Rust with `cargo fmt`. Besides it, `hooks`, `readme-figures`, `readme-gifs` and `readme-assets` rewrite files in the repository. |
 | `just lint` | Runs the ruff linter and checks formatting in both languages, then runs clippy with every warning treated as an error. Fixes nothing. |
-| `just typecheck` | Runs pyright in strict mode over `core/` and `contract-suite/`. Rust is type-checked as part of `lint` and `test`. |
+| `just typecheck` | Runs pyright in strict mode over `core/`, `contract-suite/` and `docs/assets/`. Rust is type-checked as part of `lint` and `test`. |
 | `just test` | Runs pytest with a coverage report of the lines and branches not covered, then `cargo test`. |
 | `just check` | Runs every check, Python first (`check-python`: lint, type-check, tests), then Rust (`check-rust`: format check, clippy, tests), stopping at the first failure. Does not run the pre-commit hooks. |
 | `just hooks` | Runs every pre-commit hook on every file, then scans the history of the checked-out commit for secrets. Like `fmt`, it can rewrite files: a hook that fixes a file changes it and fails the recipe. |
@@ -90,10 +90,10 @@ actionlint also checks the shell in workflow `run:` steps with shellcheck, but o
 | `just contract <base-url>` | Runs the contract suite against the target served at `<base-url>`. Not part of `check`: it needs a running target, such as `just serve-memory` in another terminal. |
 | `just schemathesis <base-url>` | Sends requests generated from the OpenAPI document to the target served at `<base-url>`, and checks the answers against it. Needs a running target, like `contract`. |
 | `just release-notes` | Prints the release notes that the commits since the last tag would produce. |
-| `just readme-figures` | Rewrites the README's figures (SVG) from their sources. [`docs/assets/README.md`](docs/assets/README.md) says what each figure is drawn from. |
+| `just readme-figures` | Rewrites the README's figures (SVG), and the alt text, counts and status the README repeats from them, from their sources. [`docs/assets/README.md`](docs/assets/README.md) says what each figure is drawn from. |
 | `just readme-gifs` | Records the README's terminal GIFs from their `vhs` tapes and shrinks them. Needs `vhs`, `gifsicle` and Docker. |
 | `just readme-assets` | Both of the above: rebuilds every README asset. |
-| `just readme-check` | Changes nothing; fails if a README figure differs from its sources, a vendored logo has changed, a tape has no GIF, or a relative link in the README or this page does not resolve. |
+| `just readme-check` | Changes nothing; fails if a README figure or its generated text differs from its sources, a vendored logo has changed, a tape has no GIF, or a relative link in the README or this page does not resolve. |
 
 [Running the contract suite](docs/contract.md) says how to run it against any target, with the headers its perimeter asks for, its options and what each run needs from the target, and how Schemathesis is set up.
 
@@ -136,9 +136,9 @@ A **milestone** is done when all of the following are true:
 - **GitHub issues and milestones** are the live record of what is open and what is done.
 - **[`contracts/`](contracts/)** holds the files both targets are held to, such as the output schema, and [its README](contracts/README.md) the versioning policy.
 - **[`plans/`](plans/)** holds the reference analysis, the settled decisions, the milestone plan and the current milestone's task breakdown.
-- **[`docs/deviations.md`](docs/deviations.md)** lists every deliberate deviation from the reference: what the reference does, what this project does instead, and why. A deviation gets its row in the same pull request that introduces it, or that settles it as a decision.
+- **[`docs/deviations.md`](docs/deviations.md)** lists every deliberate deviation from the reference: what the reference does, what this project does instead, and why. A deviation gets its row in the same pull request that introduces it, or that settles it as a decision. The README's figures and part of its text are generated from this register, the milestone plan, the defect register, the example result `two-stage-pdf.json` and `slm_ocr`'s Markdown rendering, so a pull request that changes any of them runs `just readme-figures` and commits what it writes, or `just check` fails.
 - **[`docs/adr/`](docs/adr/)** holds the decision records. A new choice that is hard to reverse, surprising and a real trade-off gets a record in the same pull request. Changing a settled decision is the owner's call, so raise it before building around it.
-- **[`docs/assets/`](docs/assets/)** holds the README's figures, the data and code they are generated from, the `vhs` tapes behind its recordings and the vendored logos, with [their sources and licences](docs/assets/README.md). A figure is changed by changing its source and running `just readme-figures`, never by editing the SVG.
+- **[`docs/assets/`](docs/assets/)** holds the README's figures, the data and code they are generated from, the `vhs` tapes behind its recordings and the vendored logos, with [their sources and licences](docs/assets/README.md). A figure is changed by changing its source and running `just readme-figures`, never by editing the SVG, or the README text between `gen:` markers.
 - **[`GLOSSARY.md`](GLOSSARY.md)** defines the project's vocabulary. Use its terms in code, documentation and pull requests. In particular, a *job* is the runtime unit and a *task* is a unit of development work.
 - **[`CLAUDE.md`](CLAUDE.md)** gives this same workflow as instructions for AI coding agents. Its Rules section also holds project rules that apply to every contributor: material adapted from another project is recorded in [`NOTICE`](NOTICE), only measured figures are published, and GPU spend and outward actions wait for the owner; [`docs/adr/0005-licence-and-terms-constraints.md`](docs/adr/0005-licence-and-terms-constraints.md) adds a licence check for each new dependency. [`AGENTS.md`](AGENTS.md) is a symbolic link to `CLAUDE.md`, for agents that read that name.
 

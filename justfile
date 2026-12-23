@@ -85,7 +85,7 @@ release-notes:
 # Rebuild every README asset: the figures, then the terminal GIFs (needs vhs and Docker)
 readme-assets: readme-figures readme-gifs
 
-# Rebuild the README's figures (SVG) from their sources; see docs/assets/README.md
+# Rebuild the README's figures and generated text from their sources; see docs/assets/README.md
 readme-figures:
     uv run --locked python docs/assets/readme_assets.py
 
@@ -94,8 +94,9 @@ readme-gifs:
     vhs docs/assets/tapes/check.tape
     vhs docs/assets/tapes/simulator.tape
     vhs docs/assets/tapes/contract.tape
-    gifsicle --batch -O3 --lossy=50 --colors 64 docs/assets/terminal/check.gif docs/assets/terminal/simulator.gif docs/assets/terminal/contract.gif
+    vhs docs/assets/tapes/parse.tape
+    gifsicle --batch -O3 --lossy=50 --colors 64 docs/assets/terminal/check.gif docs/assets/terminal/simulator.gif docs/assets/terminal/contract.gif docs/assets/terminal/parse.gif
 
-# Check the README's figures against their sources, its logos, tapes and links
+# Check the README's figures and generated text, its logos, tapes and links
 readme-check:
     uv run --locked python docs/assets/readme_assets.py --check

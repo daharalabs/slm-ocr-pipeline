@@ -4,11 +4,13 @@
     uv run --locked python docs/assets/readme_assets.py --check  # change nothing; fail on drift
 
 Every figure is drawn twice, for GitHub's light and dark themes, and the README
-picks one with ``<picture>``. The output is a pure function of the sources, so
-``--check`` rebuilds in memory and compares byte for byte. It also checks that
-the vendored logos are unaltered, that every ``vhs`` tape has its GIF (or is
-listed as pending), and that every relative link and image in the README and
-the other showcase documents resolves, anchors included.
+picks one with ``<picture>``. The text the README repeats from the figures, each
+figure's alt text and the blocks between ``<!-- gen:NAME -->`` markers, is
+written here too. The output is a pure function of the sources, so ``--check``
+rebuilds in memory and compares byte for byte. It also checks that the vendored
+logos are unaltered, that every ``vhs`` tape has its GIF, and that every
+relative link and image in the README and the other showcase documents
+resolves, anchors included.
 
 The sources: ``showcase.toml``, ``logos/``, ``plans/02-milestones.md``,
 the defect register in ``plans/00-reference-analysis.md`` (section 5),
@@ -49,6 +51,10 @@ MONO = (
 )
 
 WIDTH = 1200
+
+# The reference's code at the commit the analysis read; "ref:" in a comparison's
+# links stands for it.
+REFERENCE = "https://github.com/neural-maze/production-ocr-course/blob/3271469/"
 
 
 class BuildError(Exception):
@@ -213,6 +219,8 @@ class Figure:
     height: int
     title: str
     description: str
+    # The README's alt text; empty, the description serves.
+    alt: str = ""
     css: list[str] = field(default_factory=list[str])
     body: list[str] = field(default_factory=list[str])
     defs: list[str] = field(default_factory=list[str])
@@ -229,16 +237,18 @@ class Figure:
         return name
 
     def phase(
-        self, start: float, end: float = 90, *, cycle: float, extra: str = ""
+        self, start: float, end: float = 90, *, cycle: float, dim: float = 0
     ) -> str:
-        """A class that fades an element in at ``start``% of a looping cycle."""
+        """A class that lights an element up at ``start``% of a looping cycle,
+        from and back to the opacity ``dim``."""
+        low = num(dim)
         name = self.keyframes(
-            f"0%,{num(start)}%{{opacity:0}}{num(start + 4)}%,{num(end)}%{{opacity:1}}"
-            f"{num(min(end + 5, 100))}%,100%{{opacity:0}}"
+            f"0%,{num(start)}%{{opacity:{low}}}{num(start + 4)}%,{num(end)}%{{opacity:1}}"
+            f"{num(min(end + 5, 100))}%,100%{{opacity:{low}}}"
         )
         cls = f"a{name}"
         self.css.append(
-            f".{cls}{{animation:{name} {num(cycle)}s ease-in-out infinite{extra}}}"
+            f".{cls}{{animation:{name} {num(cycle)}s ease-in-out infinite}}"
         )
         return cls
 
@@ -388,8 +398,13 @@ class Milestone:
     fixes: tuple[str, ...]
     status: str
     release: str | None
-    tasks_done: int | None
-    tasks_total: int | None
+
+
+@dataclass(frozen=True)
+class Track:
+    name: str
+    note: str
+    milestones: tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -398,17 +413,31 @@ class Defect:
     category: str
     title: str
     milestones: tuple[int, ...]
+    inferred: bool
+    # Where its fix is recorded, when the plan's "Fixes." lines do not list it.
+    recorded_in: str | None
+
+
+@dataclass(frozen=True)
+class Deviation:
+    """The milestones a row of docs/deviations.md names in its Status cell."""
+
+    in_place: tuple[int, ...]
+    planned: tuple[int, ...]
 
 
 @dataclass(frozen=True)
 class Sources:
     as_of: str
     milestones: tuple[Milestone, ...]
+    before_tracks: tuple[int, ...]
+    tracks: tuple[Track, ...]
+    after_tracks: tuple[int, ...]
     defects: tuple[Defect, ...]
-    deviations: int
+    deviations: dict[str, Deviation]
     figures: tuple[dict[str, Any], ...]
+    comparisons: tuple[dict[str, Any], ...]
     stack: tuple[dict[str, Any], ...]
-    pending_tapes: dict[str, str]
     icons: dict[str, Icon]
     example: Result
     example_markdown: str
@@ -417,12 +446,16 @@ class Sources:
         return next(m for m in self.milestones if m.number == number)
 
     @property
-    def current(self) -> Milestone:
-        return next(m for m in self.milestones if m.status == "in-progress")
+    def done(self) -> tuple[Milestone, ...]:
+        return tuple(m for m in self.milestones if m.status == "done")
 
     @property
-    def latest_release(self) -> str:
-        return [m.release for m in self.milestones if m.release][-1]
+    def current(self) -> tuple[Milestone, ...]:
+        return tuple(m for m in self.milestones if m.status == "current")
+
+    @property
+    def releases(self) -> tuple[str, ...]:
+        return tuple(m.release for m in self.milestones if m.release)
 
 
 _DEFECT_ID = r"[RAPSQ]\d+"
@@ -459,12 +492,13 @@ def read_milestone_plan() -> list[tuple[int, str, bool, tuple[str, ...]]]:
     ]
 
 
-def read_defect_register() -> list[tuple[str, str]]:
+def read_defect_register() -> list[tuple[str, str, bool]]:
+    """Each defect's ID, category and whether its row says it is inferred."""
     analysis = (ROOT / "plans" / "00-reference-analysis.md").read_text(encoding="utf-8")
     section = analysis.split("## 5. Defect and gap register", 1)[1].split("\n## 6.", 1)[
         0
     ]
-    found: list[tuple[str, str]] = []
+    found: list[tuple[str, str, bool]] = []
     category = ""
     for line in section.splitlines():
         heading = re.match(r"^### (.+)$", line)
@@ -472,15 +506,30 @@ def read_defect_register() -> list[tuple[str, str]]:
             category = heading.group(1).strip()
         row = re.match(rf"^\| ({_DEFECT_ID}) \|", line)
         if row:
-            found.append((row.group(1), category))
+            found.append((row.group(1), category, "[inferred]" in line))
     if not found:
         raise BuildError("plans/00-reference-analysis.md: no defect register found")
     return found
 
 
-def count_deviations() -> int:
+def read_deviations() -> dict[str, Deviation]:
     register = (ROOT / "docs" / "deviations.md").read_text(encoding="utf-8")
-    return len(re.findall(r"^\| V\d+ \|", register, re.MULTILINE))
+    found: dict[str, Deviation] = {}
+    for line in register.splitlines():
+        row = re.match(r"^\| (V\d+) \|", line)
+        if not row:
+            continue
+        status = line.rstrip().removesuffix("|").rsplit("|", 1)[1]
+        named: dict[str, set[int]] = {"In place": set(), "Planned": set()}
+        for part in re.split(r"(?=In place|Planned)", status):
+            state = next((s for s in named if part.startswith(s)), None)
+            if state:
+                for numbers_ in re.findall(r"milestones? (\d+(?:, \d+)*)", part):
+                    named[state].update(int(n) for n in numbers_.split(","))
+        found[row.group(1)] = Deviation(
+            tuple(sorted(named["In place"])), tuple(sorted(named["Planned"]))
+        )
+    return found
 
 
 def load_sources() -> Sources:
@@ -491,7 +540,7 @@ def load_sources() -> Sources:
         entry = status.get(number)
         if entry is None:
             raise BuildError(f"showcase.toml: no status for milestone {number}")
-        if entry["status"] not in ("done", "in-progress", "planned"):
+        if entry["status"] not in ("done", "current", "planned"):
             raise BuildError(f"showcase.toml: milestone {number}: unknown status")
         milestones.append(
             Milestone(
@@ -501,24 +550,36 @@ def load_sources() -> Sources:
                 fixes,
                 entry["status"],
                 entry.get("release"),
-                entry.get("tasks_done"),
-                entry.get("tasks_total"),
             )
         )
-    if sorted(status) != [m.number for m in milestones]:
+    numbered = [m.number for m in milestones]
+    if sorted(status) != numbered:
         raise BuildError("showcase.toml: milestones differ from plans/02-milestones.md")
-    if sum(m.status == "in-progress" for m in milestones) != 1:
-        raise BuildError("showcase.toml: exactly one milestone must be in progress")
+
+    layout = data["tracks"]
+    tracks = tuple(
+        Track(t["name"], t["note"], tuple(t["milestones"])) for t in layout["parallel"]
+    )
+    placed = [*layout["before"], *layout["after"]]
+    placed += [n for track in tracks for n in track.milestones]
+    if sorted(placed) != numbered:
+        raise BuildError("showcase.toml [tracks]: each milestone must appear once")
+    for track in tracks:
+        if sum(status[n]["status"] == "current" for n in track.milestones) > 1:
+            raise BuildError(f"showcase.toml: {track.name} has two current milestones")
 
     titles: dict[str, str] = data["defects"]
     fixed_by: dict[str, list[int]] = {}
     for m in milestones:
         for defect in m.fixes:
             fixed_by.setdefault(defect, []).append(m.number)
+    recorded_in: dict[str, str] = {}
     for extra in data.get("extra_fix", []):
+        if extra["defect"] not in fixed_by:
+            recorded_in[extra["defect"]] = extra["recorded_in"]
         fixed_by.setdefault(extra["defect"], []).append(int(extra["milestone"]))
     register = read_defect_register()
-    ids = [defect for defect, _ in register]
+    ids = [defect for defect, _, _ in register]
     if sorted(ids) != sorted(titles):
         missing = sorted(set(ids) - set(titles))
         unknown = sorted(set(titles) - set(ids))
@@ -534,9 +595,23 @@ def load_sources() -> Sources:
             category,
             titles[defect],
             tuple(sorted(set(fixed_by.get(defect, [])))),
+            inferred,
+            recorded_in.get(defect),
         )
-        for defect, category in register
+        for defect, category, inferred in register
     )
+
+    deviations = read_deviations()
+    for row in data["comparison"]:
+        for deviation in row["deviations"]:
+            found = deviations.get(deviation)
+            if found is None or not (found.in_place or found.planned):
+                raise BuildError(
+                    f"docs/deviations.md: {deviation} has no status with a milestone"
+                )
+        unknown = sorted(set(row.get("defects", [])) - set(ids))
+        if unknown:
+            raise BuildError(f"showcase.toml [[comparison]]: unknown defects {unknown}")
 
     icons = load_icons()
     for entry in data["stack"]:
@@ -547,11 +622,14 @@ def load_sources() -> Sources:
     return Sources(
         as_of=data["as_of"],
         milestones=tuple(milestones),
+        before_tracks=tuple(layout["before"]),
+        tracks=tracks,
+        after_tracks=tuple(layout["after"]),
         defects=defects,
-        deviations=count_deviations(),
+        deviations=deviations,
         figures=tuple(data["figure"]),
+        comparisons=tuple(data["comparison"]),
         stack=tuple(data["stack"]),
-        pending_tapes={t["tape"]: t["reason"] for t in data.get("pending_tape", [])},
         icons=icons,
         example=example,
         example_markdown=to_markdown(example.elements),
@@ -559,14 +637,37 @@ def load_sources() -> Sources:
 
 
 def defect_status(defect: Defect, sources: Sources) -> str:
+    """Fixed, partly fixed, in a current milestone, planned or not scheduled.
+    Nothing counts as fixed until a milestone that fixes it is done."""
     if not defect.milestones:
         return "unscheduled"
     states = [sources.milestone(n).status for n in defect.milestones]
     if all(s == "done" for s in states):
         return "done"
-    if any(s in ("done", "in-progress") for s in states):
-        return "in-progress"
+    if "done" in states:
+        return "partly"
+    if "current" in states:
+        return "current"
     return "planned"
+
+
+def combined_status(sources: Sources, numbers_: Iterable[int]) -> str:
+    """The status of something that needs all of these milestones."""
+    states = {sources.milestone(n).status for n in numbers_}
+    if states == {"done"}:
+        return "done"
+    return "current" if "current" in states else "planned"
+
+
+def listed(items: Sequence[str]) -> str:
+    """Items as English lists them: "a", "a and b", "a, b and c"."""
+    if len(items) < 2:
+        return "".join(items)
+    return f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+# What the words for a milestone's status are.
+MILESTONE_WORDS = {"done": "done", "current": "current", "planned": "planned"}
 
 
 # --------------------------------------------------------------------------
@@ -574,8 +675,8 @@ def defect_status(defect: Defect, sources: Sources) -> str:
 
 
 def glyph(p: Palette, status: str, cx: float, cy: float, r: float = 7) -> str:
-    """A status mark that does not rely on colour alone: a tick, a half disc,
-    a ring or a dash."""
+    """A status mark that does not rely on colour alone: a tick (done), a half
+    disc (partly), a ring with a dot (current), a ring (planned) or a dash."""
     if status == "done":
         return (
             f'<circle cx="{num(cx)}" cy="{num(cy)}" r="{num(r)}" fill="{p.done}"/>'
@@ -584,7 +685,13 @@ def glyph(p: Palette, status: str, cx: float, cy: float, r: float = 7) -> str:
             f'stroke="{p.card}" stroke-width="{num(r * 0.3)}" stroke-linecap="round" '
             'stroke-linejoin="round"/>'
         )
-    if status == "in-progress":
+    if status == "current":
+        return (
+            f'<circle cx="{num(cx)}" cy="{num(cy)}" r="{num(r - 0.9)}" fill="none" '
+            f'stroke="{p.accent}" stroke-width="1.8"/>'
+            f'<circle cx="{num(cx)}" cy="{num(cy)}" r="{num(r * 0.36)}" fill="{p.accent}"/>'
+        )
+    if status == "partly":
         return (
             f'<circle cx="{num(cx)}" cy="{num(cy)}" r="{num(r - 0.9)}" fill="none" '
             f'stroke="{p.accent}" stroke-width="1.8"/>'
@@ -611,7 +718,10 @@ def milestone_tag(numbers: Iterable[int]) -> str:
 
 
 def hero(sources: Sources, p: Palette) -> Figure:
-    current = sources.current
+    # The targets are the Modal target (milestone 6) and the Kubernetes target
+    # (milestones 7 to 9): planned until those are done.
+    built = combined_status(sources, (6, 7, 8, 9)) == "done"
+    targets_words = "two targets" if built else "two planned targets"
     f = Figure(
         p,
         WIDTH,
@@ -620,6 +730,9 @@ def hero(sources: Sources, p: Palette) -> Figure:
         "A document page is scanned; its regions are found and outlined, and "
         "Markdown and JSON elements come out. Documents in, Markdown and typed "
         "elements out, with small open-weight models.",
+        alt="slm-ocr-pipeline. Documents in, Markdown and typed elements out, with "
+        f"small open-weight models; one contract, {targets_words}. An animated page "
+        "is scanned, its regions are outlined, and Markdown and JSON come out.",
     )
     kicker(f, "Open-weight document parsing · self-hosted")
     f.add(
@@ -641,7 +754,7 @@ def hero(sources: Sources, p: Palette) -> Figure:
         text(
             40,
             272,
-            "Small open-weight models; two targets, one contract.",
+            f"Small open-weight models; one contract, {targets_words}.",
             "serif muted",
             extra='font-size="27" font-style="italic"',
         ),
@@ -650,7 +763,7 @@ def hero(sources: Sources, p: Palette) -> Figure:
     for chip in (
         "PDF · PNG · JPEG",
         "two-stage or single-stage",
-        "Kubernetes or Modal",
+        "Kubernetes or Modal" if built else "two targets planned",
     ):
         w = width_of(chip, 15) + 30
         f.add(
@@ -672,8 +785,9 @@ def hero(sources: Sources, p: Palette) -> Figure:
         text(
             60,
             398,
-            f"{sources.latest_release} released · milestone {current.number} of "
-            f"{len(sources.milestones)}, {current.name}, in progress",
+            f"{sources.releases[-1]} released"
+            + (" · current milestones: " if sources.current else "")
+            + " · ".join(f"{m.number}, {m.name}" for m in sources.current),
             "sans muted",
             extra='font-size="16"',
         ),
@@ -770,7 +884,7 @@ def hero(sources: Sources, p: Palette) -> Figure:
                 fill=colour,
                 stroke=colour,
                 extra=f'fill-opacity=".1" stroke-width="2"{dash} '
-                f'class="{f.phase(start, 88, cycle=cycle)}"',
+                f'class="{f.phase(start, 88, cycle=cycle, dim=0.3)}"',
             )
         )
     scan = f.keyframes(
@@ -818,14 +932,14 @@ def hero(sources: Sources, p: Palette) -> Figure:
     for i, (line, colour) in enumerate(lines):
         if not line:
             continue
-        cls = f.phase(50 + i * 2.6, 88, cycle=cycle)
+        cls = f.phase(50 + i * 2.6, 88, cycle=cycle, dim=0.3)
         f.add(
             text(
                 ox + 14,
                 oy + 46 + i * 17.5,
                 line,
                 f"mono {cls}",
-                extra=f'font-size="12.5" fill="{colour}" xml:space="preserve"',
+                extra=f'font-size="11" fill="{colour}" xml:space="preserve"',
             )
         )
     return f
@@ -838,7 +952,7 @@ def numbers(sources: Sources, p: Palette) -> Figure:
     ]
     tiles.append(
         (
-            str(sources.deviations),
+            str(len(sources.deviations)),
             "deviations from the reference",
             "each with what it does instead, and why",
             "Counted from the rows of docs/deviations.md",
@@ -852,6 +966,9 @@ def numbers(sources: Sources, p: Palette) -> Figure:
         "; ".join(
             f"{v} {label} ({detail}; source: {src})" for v, label, detail, src in tiles
         ),
+        alt="By the numbers, each measured or counted: "
+        + "; ".join(f"{v} {label} ({detail})" for v, label, detail, _ in tiles)
+        + ".",
     )
     kicker(f, f"By the numbers · measured, with sources · as of {sources.as_of}")
     w = (WIDTH - 80 - 3 * 20) / 4
@@ -908,6 +1025,18 @@ PIPELINE_STEPS = (
 
 
 def pipeline(sources: Sources, p: Palette) -> Figure:
+    # Milestone 3 builds the pipeline, whichever milestone is current.
+    built = sources.milestone(3).status
+    built_words = "built in" if built == "done" else "planned for"
+    fixes: dict[str, str] = {}
+    for name in ("R8", "R9", "S3", "P1"):
+        defect = next(d for d in sources.defects if d.id == name)
+        fixes[name] = defect_status(defect, sources)
+
+    def fixing(*names: str) -> str:
+        done = all(fixes[name] == "done" for name in names)
+        return f"{'fixes' if done else 'will fix'} {listed(names)}"
+
     f = Figure(
         p,
         WIDTH,
@@ -918,8 +1047,17 @@ def pipeline(sources: Sources, p: Palette) -> Figure:
         "detection and read the whole page. A failed region becomes a failed "
         "element; the pipeline writes no file and contacts no host but the engine; "
         "one limit holds the recognition requests in flight.",
+        alt=f"Figure 1, the pipeline, {built_words} milestone 3. Six steps, left to "
+        "right: document (PDF, PNG or JPEG, checked by signature), page triage "
+        "(signals per page; every page goes on), layout (PP-DocLayoutV3 on ONNX "
+        "Runtime, CPU), recognition (a request per region, through the engine), "
+        "assembly (typed elements in reading order) and output (Markdown plus "
+        "result.v1 JSON). A single-stage recogniser skips layout and reads the whole "
+        "page. Below, three guarantees: a failed region is a failed element "
+        f"({fixing('R8')}); no file written and no host contacted but the engine "
+        f"({fixing('R9', 'S3')}); one limit on requests in flight ({fixing('P1')}).",
     )
-    kicker(f, f"Fig. 1 · The pipeline · built in milestone {sources.current.number}")
+    kicker(f, f"Fig. 1 · The pipeline · {built_words} milestone 3")
     cycle = 8.0
     node_w, gap, top, node_h = 170.0, 12.0, 150.0, 132.0
     centres = [60 + i * (node_w + gap) + node_w / 2 for i in range(len(PIPELINE_STEPS))]
@@ -1025,12 +1163,15 @@ def pipeline(sources: Sources, p: Palette) -> Figure:
             f'<g class="leg{start} motion">{shape}</g></g>'
         )
     guarantees = [
-        ("A failed region is a failed element", "never an empty success · fixes R8"),
+        (
+            "A failed region is a failed element",
+            f"never an empty success · {fixing('R8')}",
+        ),
         (
             "No file written, no host but the engine",
-            "nothing left behind · fixes R9 and S3",
+            f"nothing left behind · {fixing('R9', 'S3')}",
         ),
-        ("One limit on requests in flight", "shared by every parse · fixes P1"),
+        ("One limit on requests in flight", f"shared by every parse · {fixing('P1')}"),
     ]
     col = (WIDTH - 80) / 3
     for i, (claim, note) in enumerate(guarantees):
@@ -1068,7 +1209,15 @@ def output(sources: Sources, p: Palette) -> Figure:
         "One result",
         "Page 1 of the contract's example result, drawn from the bounding boxes "
         "of its elements and labelled with their types, beside the Markdown the "
-        "pipeline renders from those elements and one element as JSON.",
+        "pipeline renders from those elements and one element as JSON. The example "
+        "is written by hand to show the contract; it is not pipeline output.",
+        alt="Figure 2, one result, from the contract's hand-written example, not "
+        "pipeline output. Page 1 is drawn from its elements' bounding boxes: a page "
+        "header, the title Quarterly report, a section heading, a paragraph, a list "
+        "item, a table, a caption, a footnote and a page number, each labelled with "
+        "its type. Beside it, the Markdown the pipeline renders from those elements, "
+        "and the title element as JSON with its id, type, page, bounding box, reading "
+        "order, status, text, layout label and confidence.",
     )
     kicker(f, "Fig. 2 · One result: the elements on the page, and the Markdown")
     page = result.pages[0]
@@ -1208,7 +1357,6 @@ def output(sources: Sources, p: Palette) -> Figure:
         )
     title = next(e for e in elements if e.type.value == "title")
     record = json.loads(title.model_dump_json(exclude_none=True))
-    record.pop("layout_label", None)
     jy = py + panel_h + 20
     json_lines = ["{"]
     keys = list(record)
@@ -1255,8 +1403,9 @@ def output(sources: Sources, p: Palette) -> Figure:
         text(
             40,
             616,
-            "Drawn from contracts/examples/valid/two-stage-pdf.json, page 1 of 2. "
-            "The Markdown covers both pages.",
+            "Drawn from contracts/examples/valid/two-stage-pdf.json, a hand-written "
+            "example of the contract, not pipeline output: page 1 of 2; the Markdown "
+            "covers both.",
             "sans muted",
             extra='font-size="13.5"',
         )
@@ -1264,19 +1413,69 @@ def output(sources: Sources, p: Palette) -> Figure:
     return f
 
 
+# The parts of each target: logo (or none), label, the milestone that builds it.
+KUBERNETES_ROWS: tuple[tuple[str | None, str, int], ...] = (
+    ("envoyproxy", "Envoy Gateway: keys, rate limits", 12),
+    ("rust", "Rust API on Axum", 7),
+    ("redis", "Redis Streams, acknowledged", 7),
+    ("python", "Worker running the pipeline", 8),
+    ("vllm", "Engine; the simulator on kind", 9),
+)
+MODAL_ROWS: tuple[tuple[str | None, str, int], ...] = (
+    (None, "Proxy authentication", 6),
+    ("modal", "Modal app: spawn, then poll", 6),
+    ("python", "The pipeline in a function", 6),
+    ("vllm", "Engine on a GPU: vLLM, SGLang", 4),
+    (None, "Scales to zero; no warm GPU", 4),
+)
+
+
+def milestones_by_status(sources: Sources, numbers_: Iterable[int]) -> str:
+    """Such as "current: M7 · planned: M8, M9"."""
+    named = sorted(set(numbers_))
+    parts: list[str] = []
+    for status, word in (
+        ("done", "in place"),
+        ("current", "current"),
+        ("planned", "planned"),
+    ):
+        found = [f"M{n}" for n in named if sources.milestone(n).status == status]
+        if found:
+            parts.append(f"{word}: {', '.join(found)}")
+    return " · ".join(parts)
+
+
 def targets(sources: Sources, p: Palette) -> Figure:
     icons = sources.icons
+    contract = sources.milestone(2).status
+    contract_words = "in place" if contract == "done" else MILESTONE_WORDS[contract]
+    kubernetes = [m for _, _, m in KUBERNETES_ROWS]
+    modal = [m for _, _, m in MODAL_ROWS]
+    pipeline_status = sources.milestone(3).status
+    shared = combined_status(sources, (2, 3))
     f = Figure(
         p,
         WIDTH,
         580,
         "Two targets, one contract",
         "A client talks to the contract: POST /v1/jobs, GET /v1/jobs/{id} and its "
-        "result. The Kubernetes target (Envoy Gateway, a Rust API on Axum, Redis "
-        "Streams, a worker running the pipeline, an engine, KEDA) and the Modal "
+        f"result ({contract_words}, milestone 2). The Kubernetes target (Envoy "
+        "Gateway, a Rust API on Axum, Redis Streams, a worker running the pipeline, "
+        f"an engine, KEDA; {milestones_by_status(sources, kubernetes)}) and the Modal "
         "target (proxy authentication, a Modal app, the pipeline in a function, an "
-        "engine on a GPU that scales to zero) both satisfy it. The contract and the "
-        "pipeline are shared; one contract suite checks both.",
+        "engine on a GPU that scales to zero; "
+        f"{milestones_by_status(sources, modal)}) are both to satisfy it. The contract "
+        "and the pipeline are shared; one contract suite can check any target.",
+        alt="Figure 3, two targets behind one contract. In the middle, the contract: "
+        "POST /v1/jobs, GET /v1/jobs/{id}, GET /v1/jobs/{id}/result, result.v1, "
+        f"JSON Schema and Problem Details, {contract_words} since milestone 2, with "
+        "one contract suite for both targets. On the left, the Kubernetes target "
+        f"({milestones_by_status(sources, kubernetes)}): Envoy Gateway, a Rust API "
+        "on Axum, Redis Streams, a worker running the pipeline and an engine, with "
+        "the simulator on kind. On the right, the Modal target "
+        f"({milestones_by_status(sources, modal)}): proxy authentication, a Modal "
+        "app that spawns and polls, the pipeline in a function, and an engine on a "
+        "GPU that scales to zero. Both share the contract and the pipeline.",
     )
     kicker(f, "Fig. 3 · Two targets, one contract")
     flow = f.keyframes("to{stroke-dashoffset:-24}")
@@ -1331,11 +1530,11 @@ def targets(sources: Sources, p: Palette) -> Figure:
             extra='stroke-width="1.5"',
         ),
         text(cx + 24, cy + 36, "THE CONTRACT", "kicker"),
-        glyph(p, "done", cx + cw - 30, cy + 31, 9),
+        glyph(p, contract, cx + cw - 30, cy + 31, 9),
         text(
             cx + cw - 46,
             cy + 36,
-            "in place · M2",
+            f"{contract_words} · M2",
             "sans muted",
             anchor="end",
             extra='font-size="13.5"',
@@ -1382,10 +1581,16 @@ def targets(sources: Sources, p: Palette) -> Figure:
         x: float,
         icon: str,
         name: str,
-        tag: str,
-        rows: Sequence[tuple[str | None, str, str]],
+        rows: Sequence[tuple[str | None, str, int]],
     ) -> None:
         y, w, h = 130.0, 370.0, 330.0
+        numbers_ = [m for _, _, m in rows]
+        states = {sources.milestone(m).status for m in numbers_}
+        overall = (
+            "partly"
+            if "done" in states and len(states) > 1
+            else (combined_status(sources, numbers_))
+        )
         f.add(
             rect(
                 x,
@@ -1405,8 +1610,14 @@ def targets(sources: Sources, p: Palette) -> Figure:
                 "serif ink",
                 extra='font-size="23" font-weight="600"',
             ),
-            glyph(p, "planned", x + 30, y + 78, 7),
-            text(x + 44, y + 83, tag, "sans muted", extra='font-size="13.5"'),
+            glyph(p, overall, x + 30, y + 78, 7),
+            text(
+                x + 44,
+                y + 83,
+                milestones_by_status(sources, numbers_),
+                "sans muted",
+                extra='font-size="13.5"',
+            ),
         )
         for i, (row_icon, label, milestone) in enumerate(rows):
             ry = y + 104 + i * 42
@@ -1420,41 +1631,20 @@ def targets(sources: Sources, p: Palette) -> Figure:
             f.add(
                 text(x + 58, ry + 22, label, "sans ink", extra='font-size="15"'),
                 text(
-                    x + w - 30,
+                    x + w - 48,
                     ry + 22,
-                    milestone,
+                    f"M{milestone}",
                     "mono muted",
                     anchor="end",
                     extra='font-size="12.5"',
                 ),
+                glyph(
+                    p, sources.milestone(milestone).status, x + w - 33, ry + 17.5, 6.5
+                ),
             )
 
-    target_card(
-        40,
-        "kubernetes",
-        "Kubernetes target",
-        "planned · milestones 7, 8, 9 and 12 · proven on kind",
-        [
-            ("envoyproxy", "Envoy Gateway: keys, rate limits", "M12"),
-            ("rust", "Rust API on Axum", "M7"),
-            ("redis", "Redis Streams, acknowledged", "M7"),
-            ("python", "Worker running the pipeline", "M8"),
-            ("vllm", "Engine; the simulator on kind", "M9"),
-        ],
-    )
-    target_card(
-        790,
-        "modal",
-        "Modal target",
-        "planned · milestones 4 and 6 · the only real GPUs",
-        [
-            (None, "Proxy authentication", "M6"),
-            ("modal", "Modal app: spawn, then poll", "M6"),
-            ("python", "The pipeline in a function", "M6"),
-            ("vllm", "Engine on a GPU: vLLM, SGLang", "M4"),
-            (None, "Scales to zero; no warm GPU", "M4"),
-        ],
-    )
+    target_card(40, "kubernetes", "Kubernetes target", KUBERNETES_ROWS)
+    target_card(790, "modal", "Modal target", MODAL_ROWS)
     for d in (f"M{num(cx)} 292H410", f"M{num(cx + cw)} 292H790"):
         f.add(
             f'<path d="{d}" stroke="{p.muted}" stroke-width="2" stroke-dasharray="6 6" '
@@ -1471,12 +1661,19 @@ def targets(sources: Sources, p: Palette) -> Figure:
             stroke=p.done,
             extra='stroke-width="1.2"',
         ),
-        glyph(p, "done", 70, 516, 9),
+        glyph(p, shared, 70, 516, 9),
         text(
             92,
             522,
-            "Shared by both targets: the contract (milestone 2) and the pipeline, "
-            "slm_ocr (milestone 3). Queueing and scaling differ by design (ADR 0001).",
+            (
+                "Shared by both, and in place: the contract (milestone 2) and the "
+                "pipeline, slm_ocr (milestone 3). Queueing and scaling differ (ADR 0001)."
+            )
+            if shared == "done"
+            else (
+                f"Shared by both: the contract ({contract_words}, M2) and slm_ocr "
+                f"({MILESTONE_WORDS[pipeline_status]}, M3). Queueing and scaling differ."
+            ),
             "sans ink",
             extra='font-size="15"',
         ),
@@ -1487,8 +1684,15 @@ def targets(sources: Sources, p: Palette) -> Figure:
         text(
             40,
             566,
-            "KEDA scales the Kubernetes worker and engine from zero (M9). "
-            "The Modal target uses Modal's own autoscaler.",
+            (
+                "KEDA scales the Kubernetes worker and engine from zero (M9). "
+                "The Modal target uses Modal's own autoscaler."
+            )
+            if combined_status(sources, (6, 9)) == "done"
+            else (
+                "KEDA is to scale the Kubernetes worker and engine from zero (M9); "
+                "the Modal target is to use Modal's own autoscaler (M6)."
+            ),
             "sans muted",
             extra='font-size="13.5"',
         )
@@ -1505,11 +1709,21 @@ CATEGORY_LABELS = {
 }
 
 STATUS_WORDS = {
-    "done": ("fixed", "milestone done"),
-    "in-progress": ("being fixed", "milestone in progress"),
-    "planned": ("planned", "a later milestone"),
-    "unscheduled": ("not scheduled", "no milestone yet"),
+    "done": "fixed",
+    "partly": "partly fixed",
+    "current": "in a current milestone",
+    "planned": "planned",
+    "unscheduled": "not scheduled",
 }
+
+
+def assignment(sources: Sources) -> tuple[int, list[Defect], list[Defect]]:
+    """How many defects the plan's "Fixes." lines assign, those recorded
+    elsewhere, and those with no milestone."""
+    elsewhere = [d for d in sources.defects if d.recorded_in]
+    unscheduled = [d for d in sources.defects if not d.milestones]
+    by_plan = len(sources.defects) - len(elsewhere) - len(unscheduled)
+    return by_plan, elsewhere, unscheduled
 
 
 def defects(sources: Sources, p: Palette) -> Figure:
@@ -1518,30 +1732,51 @@ def defects(sources: Sources, p: Palette) -> Figure:
         by_category.setdefault(defect.category, []).append(defect)
     rows = max(len(v) for v in by_category.values())
     tile_h, gap, grid_top = 54.0, 8.0, 268.0
-    height = int(grid_top + rows * (tile_h + gap) + 64)
+    height = int(grid_top + rows * (tile_h + gap) + 80)
     statuses = {d.id: defect_status(d, sources) for d in sources.defects}
     counts = {s: sum(v == s for v in statuses.values()) for s in STATUS_WORDS}
+    _, _, unscheduled = assignment(sources)
+    total = len(sources.defects)
+    assigned = f"{total - len(unscheduled)} of {total} are assigned to a milestone"
+    if unscheduled:
+        assigned += f"; {listed([d.id for d in unscheduled])} " + (
+            "has none yet" if len(unscheduled) == 1 else "have none yet"
+        )
+    counted = ", ".join(
+        f"{counts[s]} {STATUS_WORDS[s]}" for s in STATUS_WORDS if counts[s]
+    )
+    inferred = [d.id for d in sources.defects if d.inferred]
     f = Figure(
         p,
         WIDTH,
         height,
-        "What this project fixes in the reference",
-        f"{len(sources.defects)} defects in the reference's register, by category, "
-        "each with the milestones that fix it: "
-        + "; ".join(f"{counts[s]} {STATUS_WORDS[s][0]}" for s in STATUS_WORDS)
-        + ". "
+        "The reference's defect register, and where each defect stands",
+        f"{total} defects in the reference's register, by category: {counted}. "
+        f"{assigned}. "
         + "; ".join(
-            f"{d.id} {d.title}: {STATUS_WORDS[statuses[d.id]][0]}"
+            f"{d.id} {d.title}: {STATUS_WORDS[statuses[d.id]]}"
             + (f" ({milestone_tag(d.milestones)})" if d.milestones else "")
+            + (", inferred" if d.inferred else "")
             for d in sources.defects
         ),
+        alt=f"Figure 4, the reference's defect register: {total} defects in "
+        + str(len(by_category))
+        + " categories, "
+        + listed(
+            [
+                f"{CATEGORY_LABELS.get(c, c).lower()} ({items[0].id} to {items[-1].id})"
+                for c, items in by_category.items()
+            ]
+        )
+        + f", each tile showing the milestones that fix it. As of {sources.as_of}: "
+        f"{counted}. {assigned}. Marked inferred in the register: {listed(inferred)}.",
     )
-    kicker(f, "Fig. 4 · What this project fixes in the reference")
+    kicker(f, f"Fig. 4 · The reference's defects · as of {sources.as_of}")
     f.add(
         text(
             38,
             156,
-            str(len(sources.defects)),
+            str(total),
             "serif ink",
             extra='font-size="88" font-weight="600" letter-spacing="-2"',
         ),
@@ -1555,14 +1790,13 @@ def defects(sources: Sources, p: Palette) -> Figure:
         text(
             150,
             152,
-            "Found by reading the reference at commit 3271469. Each one is "
-            "assigned to the milestone that fixes it.",
+            f"From the code of the reference at commit 3271469 and of its SDK. {assigned}.",
             "sans muted",
             extra='font-size="16"',
         ),
     )
     x = 40.0
-    for status, (word, meaning) in STATUS_WORDS.items():  # the legend, with counts
+    for status, word in STATUS_WORDS.items():  # the legend, with counts
         label = f"{counts[status]} {word}"
         f.add(
             glyph(p, status, x + 8, 196, 8),
@@ -1573,15 +1807,8 @@ def defects(sources: Sources, p: Palette) -> Figure:
                 "sans ink",
                 extra='font-size="15.5" font-weight="600"',
             ),
-            text(
-                x + 24 + width_of(label, 15.5, bold=True) + 2,
-                201,
-                meaning,
-                "sans muted",
-                extra='font-size="14"',
-            ),
         )
-        x += 24 + width_of(label, 15.5, bold=True) + width_of(meaning, 14) + 22
+        x += 24 + width_of(label, 15.5, bold=True) + 30
     col_w = (WIDTH - 80 - 4 * 12) / 5
     for c, (category, items) in enumerate(by_category.items()):
         x = 40 + c * (col_w + 12)
@@ -1600,7 +1827,8 @@ def defects(sources: Sources, p: Palette) -> Figure:
             status = statuses[defect.id]
             fill, bar = {
                 "done": (p.done_soft, p.done),
-                "in-progress": (p.accent_soft, p.accent),
+                "partly": (p.done_soft, p.accent),
+                "current": (p.accent_soft, p.accent),
                 "planned": (p.page, p.planned),
                 "unscheduled": (p.card, p.faint),
             }[status]
@@ -1627,6 +1855,13 @@ def defects(sources: Sources, p: Palette) -> Figure:
                     extra='font-size="14.5" font-weight="700"',
                 ),
                 text(
+                    x + 14 + width_of(defect.id, 14.5, "mono") + 8,
+                    y + 22,
+                    "inferred" if defect.inferred else "",
+                    "sans accent",
+                    extra='font-size="11.5" font-style="italic" font-weight="700"',
+                ),
+                text(
                     x + col_w - 28,
                     y + 22,
                     milestone_tag(defect.milestones),
@@ -1643,110 +1878,153 @@ def defects(sources: Sources, p: Palette) -> Figure:
     f.add(
         text(
             40,
-            height - 24,
-            f"Sources: plans/00-reference-analysis.md, section 5; the "
-            f"milestones' Fixes in plans/02-milestones.md. Status as of {sources.as_of}.",
+            height - 42,
+            "inferred: the register marks the defect, or its effect, as inferred "
+            "rather than observed; nothing was run against a GPU.",
             "sans muted",
             extra='font-size="13.5"',
-        )
+        ),
+        text(
+            40,
+            height - 22,
+            "Sources: plans/00-reference-analysis.md, section 5; the Fixes lines of "
+            "plans/02-milestones.md; docs/deviations.md (V17, for Q3).",
+            "sans muted",
+            extra='font-size="13.5"',
+        ),
     )
     return f
 
 
+def current_words(sources: Sources) -> str:
+    """Which milestones are current, and on which tracks."""
+    names = [f"{m.number}, {m.name}" for m in sources.current]
+    if not names:
+        return "No milestone is current."
+    if len(names) == 1:
+        return f"Milestone {names[0]}, is current."
+    return f"Current: milestone {', and milestone '.join(names)}."
+
+
+def track_map(f: Figure, sources: Sources) -> None:
+    """The milestones as a line that splits into the parallel tracks and joins."""
+    p = f.palette
+    before, after = sources.before_tracks, sources.after_tracks
+    upper, lower, middle = 212.0, 288.0, 250.0
+    lead = [64.0 + 64 * i for i in range(len(before))]
+    fork, join = lead[-1] + 70, WIDTH - 64.0 - 64 * len(after) - 16
+    tail = [WIDTH - 64.0 - 64 * (len(after) - 1 - i) for i in range(len(after))]
+    f.add(
+        f'<path d="M{num(lead[0])} {num(middle)}H{num(lead[-1])}" stroke="{p.faint}" '
+        'stroke-width="3" fill="none"/>',
+        f'<path d="M{num(tail[0])} {num(middle)}H{num(tail[-1])}" stroke="{p.faint}" '
+        'stroke-width="3" fill="none"/>',
+    )
+    longest = max(len(track.milestones) for track in sources.tracks)
+    step = (join - fork - 150) / max(longest - 1, 1)
+    nodes: list[tuple[float, float, int]] = [
+        (x, middle, n) for x, n in zip(lead, before, strict=True)
+    ]
+    nodes += [(x, middle, n) for x, n in zip(tail, after, strict=True)]
+    for track, y in zip(sources.tracks, (upper, lower), strict=True):
+        xs = [fork + 60 + step * i for i in range(len(track.milestones))]
+        f.add(
+            f'<path d="M{num(lead[-1])} {num(middle)}C{num(fork)} {num(middle)} '
+            f"{num(fork)} {num(y)} {num(xs[0])} {num(y)}H{num(xs[-1])}"
+            f"C{num(join)} {num(y)} {num(join)} {num(middle)} {num(tail[0])} "
+            f'{num(middle)}" stroke="{p.faint}" stroke-width="3" fill="none"/>',
+            text(
+                xs[0] - 6,
+                y - 26 if y == upper else y + 36,
+                f"{track.name.upper()} · {track.note}",
+                "sans muted",
+                extra='font-size="12.5" font-weight="700" letter-spacing="1.4"',
+            ),
+        )
+        nodes += [(x, y, n) for x, n in zip(xs, track.milestones, strict=True)]
+    ring = f.keyframes(
+        "0%{opacity:.9;transform:scale(1)}100%{opacity:0;transform:scale(1.7)}"
+    )
+    f.css.append(
+        f".ring{{transform-box:fill-box;transform-origin:center;"
+        f"animation:{ring} 2.2s ease-out infinite}}"
+    )
+    for x, y, n in sorted(nodes, key=lambda node: node[2]):
+        status = sources.milestone(n).status
+        fill, stroke, ink = {
+            "done": (p.done, p.done, p.card),
+            "current": (p.accent_soft, p.accent, p.ink),
+            "planned": (p.page, p.planned, p.muted),
+        }[status]
+        if status == "current":
+            f.add(
+                f'<circle cx="{num(x)}" cy="{num(y)}" r="17" fill="none" '
+                f'stroke="{p.accent}" stroke-width="2" class="ring motion"/>'
+            )
+        f.add(
+            f'<g class="{f.once(0.1 + n * 0.07, rise=0)}">',
+            f'<circle cx="{num(x)}" cy="{num(y)}" r="17" fill="{fill}" '
+            f'stroke="{stroke}" stroke-width="2.4"/>',
+            text(
+                x,
+                y + 5,
+                str(n),
+                "mono",
+                anchor="middle",
+                extra=f'font-size="14" font-weight="700" fill="{ink}"',
+            ),
+            "</g>",
+        )
+        if status == "done":
+            f.add(glyph(p, "done", x + 14, y - 14, 7))
+
+
 def milestones(sources: Sources, p: Palette) -> Figure:
     ms = sources.milestones
-    done = [m for m in ms if m.status == "done"]
-    current = sources.current
+    done = sources.done
     half = (len(ms) + 1) // 2
-    row_h, list_top = 42.0, 276.0
+    row_h, list_top = 42.0, 384.0
     height = int(list_top + half * row_h + 44)
-    tasks = (
-        f"{current.tasks_done} of {current.tasks_total} tasks merged"
-        if current.tasks_total
-        else "in progress"
+    tracks = "; ".join(
+        f"{t.name} ({t.note}): {' then '.join(map(str, t.milestones))}"
+        for t in sources.tracks
     )
+    listing = "; ".join(
+        f"{m.number} {m.name}: {MILESTONE_WORDS[m.status]}"
+        + (f" ({m.release})" if m.release else "")
+        for m in ms
+    )
+    real_gpu = listed([str(m.number) for m in ms if m.real_gpu])
+    shipped = f"{len(done)} of {len(ms)} milestones shipped"
     f = Figure(
         p,
         WIDTH,
         height,
         "Status by milestone",
-        f"{len(done)} of {len(ms)} milestones done; milestone {current.number}, "
-        f"{current.name}, is in progress with {tasks}. "
-        + "; ".join(
-            f"{m.number} {m.name}: {m.status}"
-            + (f" ({m.release})" if m.release else "")
-            for m in ms
-        ),
+        f"{shipped}. {current_words(sources)} {tracks}. {listing}.",
+        alt=f"Figure 5, status by milestone as of {sources.as_of}: {shipped}. After "
+        f"milestone {sources.before_tracks[-1]} the plan splits into two tracks, "
+        f"{tracks}, and both lead to milestone {sources.after_tracks[0]}. {listing}. "
+        f"Milestones {real_gpu} run real GPUs.",
     )
     kicker(f, f"Fig. 5 · Status by milestone · as of {sources.as_of}")
     f.add(
-        text(
-            38,
-            126,
-            f"{len(done)} of {len(ms)} milestones shipped",
-            "serif ink",
-            extra='font-size="44" font-weight="600"',
-        ),
+        text(38, 126, shipped, "serif ink", extra='font-size="44" font-weight="600"'),
         text(
             40,
             160,
-            f"Milestone {current.number}, {current.name}, is in progress: {tasks}. "
-            f"Each milestone ends with a tagged release.",
+            f"{current_words(sources)} Each milestone ends with a tagged release.",
             "sans muted",
             extra='font-size="16.5"',
         ),
     )
-    seg_gap = 6.0
-    seg_w = (WIDTH - 80 - (len(ms) - 1) * seg_gap) / len(ms)
-    for i, m in enumerate(ms):
-        x = 40 + i * (seg_w + seg_gap)
-        f.add(rect(x, 190, seg_w, 14, rx=7, fill=p.rule))
-        if m.status == "done":
-            f.add(
-                rect(
-                    x,
-                    190,
-                    seg_w,
-                    14,
-                    rx=7,
-                    fill=p.done,
-                    extra=f'class="{f.once(0.1 + i * 0.1, rise=0)}"',
-                )
-            )
-        elif m.status == "in-progress" and m.tasks_total:
-            share = (m.tasks_done or 0) / m.tasks_total
-            grow = f.keyframes("from{transform:scaleX(0)}")
-            f.css.append(
-                f".grow{{transform-box:fill-box;transform-origin:left;"
-                f"animation:{grow} 1.4s cubic-bezier(.2,.7,.2,1) .4s both}}"
-            )
-            f.add(
-                rect(
-                    x, 190, seg_w * share, 14, rx=7, fill=p.accent, extra='class="grow"'
-                )
-            )
-        f.add(
-            text(
-                x + seg_w / 2,
-                226,
-                f"{m.number}",
-                "mono muted",
-                anchor="middle",
-                extra='font-size="12.5"',
-            )
-        )
+    track_map(f, sources)
     col_w = (WIDTH - 80 - 40) / 2
     for i, m in enumerate(ms):
         col, row = divmod(i, half)
         x = 40 + col * (col_w + 40)
         y = list_top + row * row_h
-        status_text = {
-            "done": m.release or "done",
-            "in-progress": f"{m.tasks_done} of {m.tasks_total} tasks"
-            if m.tasks_total
-            else "in progress",
-            "planned": "planned",
-        }[m.status]
+        status_text = m.release or MILESTONE_WORDS[m.status]
         # A fixed status column: the glyph, then its words, left-aligned.
         status_x = x + col_w - 104
         name_end = x + 46 + width_of(m.name, 20, "serif")
@@ -1818,27 +2096,36 @@ def milestones(sources: Sources, p: Palette) -> Figure:
     return f
 
 
+# The steps of "Run it yourself": the command, two lines about it, its typeface.
+REPLICATE_STEPS = (
+    ("git clone", "this repository", "", "mono"),
+    ("install the tools", "uv · rustup · just", "Docker", "sans"),
+    ("uv sync", "Python 3.12 and", "locked packages", "mono"),
+    ("just fetch-models", "layout weights,", "SHA-256 checked", "mono"),
+    ("just check", "lint, types, tests,", "Python and Rust", "mono"),
+    ("just sim", "the engine simulator,", "in Docker", "mono"),
+    ("slm-ocr parse", "a document to", "Markdown and JSON", "mono"),
+    ("just contract", "the suite against", "any target's URL", "mono"),
+)
+
+
 def replicate(sources: Sources, p: Palette) -> Figure:
-    parse_pending = "parse.tape" in sources.pending_tapes
-    steps: list[tuple[str, str, str, str]] = [
-        ("install the tools", "uv · rustup · just", "Docker, optional", "sans"),
-        ("git clone", "this repository", "", "mono"),
-        ("uv sync", "Python 3.12 and", "locked packages", "mono"),
-        ("just check", "lint, types, tests,", "Python and Rust", "mono"),
-        ("just sim", "the engine simulator,", "in Docker", "mono"),
-        ("just fetch-models", "layout weights,", "SHA-256 checked", "mono"),
-        ("slm-ocr parse", "a document to", "Markdown and JSON", "mono"),
-        ("just contract", "the suite against", "any target's URL", "mono"),
-    ]
+    steps = REPLICATE_STEPS
     f = Figure(
         p,
         WIDTH,
-        320,
+        300,
         "Run it yourself",
-        "Eight steps: install uv, rustup, just and optionally Docker; clone; uv sync; "
-        "just check; just sim; just fetch-models; slm-ocr parse"
-        + (" (arrives with task 3.7)" if parse_pending else "")
-        + "; just contract against any target.",
+        "Eight steps: clone the repository; install uv, rustup, just and Docker; "
+        "uv sync; just fetch-models; just check; just sim; slm-ocr parse; just "
+        "contract against any target.",
+        alt="Figure 6, run it yourself in eight steps with no GPU: "
+        + "; ".join(
+            f"{i + 1} {command}"
+            + (" (uv, rustup, just and Docker)" if face == "sans" else "")
+            for i, (command, _, _, face) in enumerate(steps)
+        )
+        + ".",
     )
     kicker(f, "Fig. 6 · Run it yourself · eight steps, no GPU")
     line_y = 150.0
@@ -1859,7 +2146,6 @@ def replicate(sources: Sources, p: Palette) -> Figure:
     )
     for i, (command, first_line, second_line, face) in enumerate(steps):
         x = xs[i]
-        pending = parse_pending and command == "slm-ocr parse"
         lit_at = 3 + 85 * i / (len(steps) - 1)
         lit = f.keyframes(
             f"0%,{num(lit_at)}%{{opacity:0}}{num(lit_at + 2)}%{{opacity:1}}"
@@ -1868,10 +2154,9 @@ def replicate(sources: Sources, p: Palette) -> Figure:
         f.css.append(
             f".stop{i}{{opacity:0;animation:{lit} {num(cycle)}s linear infinite}}"
         )
-        dash = ' stroke-dasharray="4 3"' if pending else ""
         f.add(
             f'<circle cx="{num(x)}" cy="{num(line_y)}" r="20" fill="{p.page}" '
-            f'stroke="{p.planned if pending else p.ink}" stroke-width="2"{dash}/>',
+            f'stroke="{p.ink}" stroke-width="2"/>',
             f'<circle cx="{num(x)}" cy="{num(line_y)}" r="20" fill="{p.accent}" '
             f'class="stop{i}"/>',
             text(
@@ -1907,33 +2192,13 @@ def replicate(sources: Sources, p: Palette) -> Figure:
                 extra='font-size="13.5"',
             ),
         )
-        if pending:
-            f.add(
-                rect(
-                    x - 44,
-                    266,
-                    88,
-                    24,
-                    rx=12,
-                    stroke=p.accent,
-                    extra='stroke-width="1.2"',
-                ),
-                text(
-                    x,
-                    282.5,
-                    "with task 3.7",
-                    "sans accent",
-                    anchor="middle",
-                    extra='font-size="12"',
-                ),
-            )
     tools = ("uv", "rust", "just", "docker")
     for k, name in enumerate(tools):
         f.add(
             draw_icon(
                 sources.icons[name],
                 p,
-                xs[0] - (len(tools) * 30 - 8) / 2 + k * 30,
+                xs[1] - (len(tools) * 30 - 8) / 2 + k * 30,
                 96,
                 22,
             )
@@ -1956,6 +2221,12 @@ def benchmarks(sources: Sources, p: Palette) -> Figure:
         "milestone 5 and the full chart in milestone 10. To be measured: accuracy on "
         "OmniDocBench v1.6 and olmOCR-bench with their official scorers; throughput; "
         "cost per 1,000 pages; cold start.",
+        alt="Figure 7, benchmarks: an empty accuracy-versus-cost chart marked no "
+        "figures yet, with first scores in milestone 5 and the full chart in "
+        "milestone 10. To be measured: accuracy on OmniDocBench v1.6 and olmOCR-bench "
+        "with their official scorers (milestones 5 and 10); throughput (milestone 5); "
+        "cost per 1,000 pages (milestones 5 and 10); cold start (milestones 4 and 6). "
+        "The harness is trusted only after it reproduces one published score.",
     )
     kicker(f, "Fig. 7 · Benchmarks · what will be measured, and when")
     x0, y0, x1, y1 = 96.0, 92.0, 620.0, 360.0
@@ -2033,15 +2304,12 @@ def benchmarks(sources: Sources, p: Palette) -> Figure:
     ]
     for i, (name, tag, first, second) in enumerate(items):
         x, y = 680.0, 110 + i * 72
+        # The tag follows the name in the same line of text, so the renderer
+        # places it after the name's real width.
         f.add(
-            text(x, y, name, "serif ink", extra='font-size="22" font-weight="600"'),
-            text(
-                x + len(name) * 22 * 0.5 + 12,
-                y - 1,
-                tag,
-                "mono accent",
-                extra='font-size="13"',
-            ),
+            f'<text x="{num(x)}" y="{num(y)}" class="serif ink" font-size="22" '
+            f'font-weight="600">{esc(name)}<tspan dx="12" dy="-1" class="mono accent" '
+            f'font-size="13" font-weight="400">{esc(tag)}</tspan></text>',
             text(
                 x, y + 22, f"{first} {second}", "sans muted", extra='font-size="14.5"'
             ),
@@ -2092,6 +2360,7 @@ def stack(sources: Sources, p: Palette) -> Figure:
             for group, items in groups.items()
         ),
     )
+    f.alt = f"Figure 8, the stack. {f.description}."
     kicker(f, "Fig. 8 · The stack")
     f.add(
         glyph(p, "done", 846, 47, 7),
@@ -2183,12 +2452,12 @@ def stack(sources: Sources, p: Palette) -> Figure:
     return f
 
 
+# The seven steps of CONTRIBUTING.md, "The path of a change".
 CHANGE_PATH = (
     ("Issue", "acceptance criteria", "the author"),
     ("Branch", "type/N-slug from main", "the author"),
-    ("Test first", "just check, just hooks", "the author"),
-    ("Pull request", "a Conventional Commit title", "the author"),
-    ("Checks", "ci-ok and pr-title", "CI"),
+    ("Change", "test first; just check", "the author"),
+    ("Pull request", "ci-ok and pr-title green", "the author"),
     ("Review", "inline, cold", "another session"),
     ("Answers", "every comment", "the author"),
     ("Merge", "by squash", "the owner"),
@@ -2198,17 +2467,17 @@ CHANGE_PATH = (
 def contributing(sources: Sources, p: Palette) -> Figure:
     """The path of a change, as CONTRIBUTING.md gives it."""
     del sources  # drawn from CHANGE_PATH, which mirrors CONTRIBUTING.md
+    steps = [
+        f"{i + 1} {name}, {note}, by {who}"
+        for i, (name, note, who) in enumerate(CHANGE_PATH)
+    ]
     f = Figure(
         p,
         WIDTH,
         362,
         "The path of a change",
-        "Eight steps: "
-        + "; ".join(
-            f"{i + 1} {name}, {note}, by {who}"
-            for i, (name, note, who) in enumerate(CHANGE_PATH)
-        )
-        + ".",
+        f"Seven steps: {'; '.join(steps)}.",
+        alt=f"Figure 9, the path of a change, in seven steps: {'; '.join(steps)}.",
     )
     kicker(f, "Fig. 9 · The path of a change")
     per_row, gap, card_h = 4, 40.0, 92.0
@@ -2270,7 +2539,7 @@ def contributing(sources: Sources, p: Palette) -> Figure:
                 extra='font-size="13.5" font-style="italic"',
             ),
         )
-        if col < per_row - 1:
+        if col < per_row - 1 and i < len(CHANGE_PATH) - 1:
             ax = x + card_w + 8
             f.add(
                 f'<path d="M{num(ax)} {num(y + card_h / 2)}h{num(gap - 16)}" '
@@ -2281,7 +2550,7 @@ def contributing(sources: Sources, p: Palette) -> Figure:
             )
     # From the end of the first row back to the start of the second.
     top = 84 + card_h
-    right = 40 + 3 * (card_w + gap) + card_w / 2
+    right = 40 + (per_row - 1) * (card_w + gap) + card_w / 2
     left = 40 + card_w / 2
     mid = top + 22
     f.add(
@@ -2304,72 +2573,6 @@ def contributing(sources: Sources, p: Palette) -> Figure:
     return f
 
 
-def parse_placeholder(sources: Sources) -> str:
-    """A stand-in for the parse GIF until its tape is recorded; one image for
-    both themes, styled as a terminal."""
-    p = DARK
-    reason = sources.pending_tapes["parse.tape"]
-    f = Figure(
-        p,
-        1000,
-        300,
-        "slm-ocr parse: recording pending",
-        f"Placeholder. docs/assets/tapes/parse.tape {reason}; the GIF is recorded "
-        "from it once that task is merged.",
-    )
-    f.body.append(rect(1, 1, 998, 298, rx=17, fill=p.code_bg))
-    for i, colour in enumerate(("#FF5F57", "#FEBC2E", "#28C840")):
-        f.add(f'<circle cx="{28 + 20 * i}" cy="28" r="6" fill="{colour}"/>')
-    blink = f.keyframes("0%,49%{opacity:1}50%,100%{opacity:0}")
-    f.css.append(f".cursor{{animation:{blink} 1.1s step-end infinite}}")
-    f.add(
-        text(
-            32,
-            92,
-            "$ slm-ocr parse two-page-text.pdf --engine-url … --report",
-            "mono",
-            extra=f'font-size="17" fill="{p.code_ink}"',
-        ),
-        rect(
-            32
-            + width_of(
-                "$ slm-ocr parse two-page-text.pdf --engine-url … --report", 17, "mono"
-            )
-            + 6,
-            76,
-            10,
-            20,
-            fill=p.accent,
-            extra='class="cursor"',
-        ),
-        text(
-            500,
-            170,
-            "Recording pending",
-            "serif",
-            anchor="middle",
-            extra=f'font-size="30" font-style="italic" fill="{p.code_ink}"',
-        ),
-        text(
-            500,
-            204,
-            f"docs/assets/tapes/parse.tape {reason}.",
-            "sans",
-            anchor="middle",
-            extra=f'font-size="16" fill="{p.code_muted}"',
-        ),
-        text(
-            500,
-            230,
-            "Its GIF replaces this card once that task is merged.",
-            "sans",
-            anchor="middle",
-            extra=f'font-size="16" fill="{p.code_muted}"',
-        ),
-    )
-    return f.render()
-
-
 THEMED: dict[str, Callable[[Sources, Palette], Figure]] = {
     "hero": hero,
     "numbers": numbers,
@@ -2385,6 +2588,138 @@ THEMED: dict[str, Callable[[Sources, Palette], Figure]] = {
 }
 
 
+# --------------------------------------------------------------------------
+# The text the README repeats from the figures and their sources
+
+
+def status_block(sources: Sources) -> str:
+    done = sources.done
+    released = (
+        f"Milestones {done[0].number} to {done[-1].number} are released "
+        f"({', '.join(f'`{release}`' for release in sources.releases)})"
+    )
+    names = [f"{m.number}, {m.name}" for m in sources.current]
+    now = ""
+    if len(names) == 1:
+        now = f"; milestone {names[0]}, is current"
+    elif names:
+        now = f"; milestones {', and '.join(names)}, are current, one on each track"
+    return f"> **Where it stands, {sources.as_of}.** {released}{now}."
+
+
+def sources_block(sources: Sources) -> str:
+    cites = [str(figure["cite"]) for figure in sources.figures if figure.get("cite")]
+    cites.append(
+        f"Deviations: the {len(sources.deviations)} rows of "
+        "[`docs/deviations.md`](docs/deviations.md)."
+    )
+    return f"<sub>**Sources.** {' '.join(cites)}</sub>"
+
+
+def defects_block(sources: Sources) -> str:
+    by_plan, elsewhere, unscheduled = assignment(sources)
+    total = len(sources.defects)
+    parts = [f"give {by_plan} of them a milestone"]
+    for defect in elsewhere:
+        parts.append(f"{defect.recorded_in} covers {defect.id}")
+    if unscheduled:
+        verb = "has" if len(unscheduled) == 1 else "have"
+        parts.append(f"{listed([d.id for d in unscheduled])} {verb} none yet")
+    inferred = [d.id for d in sources.defects if d.inferred]
+    return (
+        "The reference is a well-made course, and its architecture is the one "
+        "followed here. Reading its code at commit "
+        "[`3271469`](https://github.com/neural-maze/production-ocr-course/tree/3271469) "
+        f"and the code of the SDK it uses turned up {total} defects "
+        "([the register](plans/00-reference-analysis.md#5-defect-and-gap-register)). "
+        "The **Fixes** lines of the [plan](plans/02-milestones.md) "
+        f"{'; '.join(parts)}. "
+        "Nothing was run against a GPU, so effects at run time are inferences until "
+        f"measured; the register marks {listed(inferred)} as inferred outright."
+    )
+
+
+def milestone_list(numbers_: Sequence[int]) -> str:
+    return ", ".join(f"M{n}" for n in numbers_)
+
+
+def deviation_words(sources: Sources, ids: Sequence[str]) -> str:
+    """What these rows of the deviations register say is in place and planned."""
+    rows = [sources.deviations[i] for i in ids]
+    in_place = sorted({n for row in rows for n in row.in_place})
+    planned = sorted({n for row in rows for n in row.planned})
+    words: list[str] = []
+    if in_place:
+        words.append(f"**In place** ({milestone_list(in_place)})")
+    if planned:
+        words.append(f"Planned ({milestone_list(planned)})")
+    return "<br>".join(words)
+
+
+def comparison_block(sources: Sources) -> str:
+    inferred = {d.id for d in sources.defects if d.inferred}
+    lines = [
+        "| | The reference at `3271469` | This project | Where it stands |",
+        "|---|---|---|---|",
+    ]
+    for row in sources.comparisons:
+        ids = [
+            f"{i} (inferred)" if i in inferred else i for i in row.get("defects", [])
+        ]
+        evidence = str(row["evidence"]).replace("](ref:", f"]({REFERENCE}")
+        if ids:
+            evidence += f"; defects {', '.join(ids)}"
+        cites = ", ".join(row["deviations"])
+        lines.append(
+            f"| **{row['aspect']}** | {row['reference']}<br><sub>{evidence}</sub> "
+            f"| {row['ours']} ({cites}) "
+            f"| {deviation_words(sources, row['deviations'])} |"
+        )
+    return "\n".join(lines)
+
+
+BLOCKS: dict[str, Callable[[Sources], str]] = {
+    "status": status_block,
+    "sources": sources_block,
+    "defects": defects_block,
+    "comparison": comparison_block,
+}
+
+
+def alt_attribute(text_: str) -> str:
+    return (
+        text_.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+
+
+def render_readme(sources: Sources, markdown: str) -> str:
+    """The README with its generated blocks and figure alt texts written anew."""
+    for name, block in BLOCKS.items():
+        # A block inside a quotation keeps the "> " on its marker lines.
+        pattern = re.compile(
+            rf"(^(?:> )?<!-- gen:{name} -->\n).*?(?=^(?:> )?<!-- /gen:{name} -->$)",
+            re.MULTILINE | re.DOTALL,
+        )
+        content = block(sources)
+        markdown, count = pattern.subn(
+            lambda match, content=content: f"{match[1]}{content}\n", markdown
+        )
+        if count != 1:
+            raise BuildError(f"README.md: expected one gen:{name} block, found {count}")
+    for name, draw in THEMED.items():
+        figure = draw(sources, LIGHT)
+        alt = alt_attribute(figure.alt or figure.description)
+        pattern = re.compile(rf'<img alt="[^"]*" src="docs/assets/{name}-light\.svg"')
+        image = f'<img alt="{alt}" src="docs/assets/{name}-light.svg"'
+        markdown, count = pattern.subn(lambda _, image=image: image, markdown)
+        if count != 1:
+            raise BuildError(f"README.md: expected one image of {name}, found {count}")
+    return markdown
+
+
 def build(sources: Sources) -> dict[Path, str]:
     """Every generated file and its content."""
     files: dict[Path, str] = {}
@@ -2393,8 +2728,8 @@ def build(sources: Sources) -> dict[Path, str]:
             files[ASSETS / f"{name}-{palette.name}.svg"] = draw(
                 sources, palette
             ).render()
-    if "parse.tape" in sources.pending_tapes:
-        files[ASSETS / "terminal" / "parse-pending.svg"] = parse_placeholder(sources)
+    readme = ROOT / "README.md"
+    files[readme] = render_readme(sources, readme.read_text(encoding="utf-8"))
     return files
 
 
@@ -2421,7 +2756,7 @@ def check_logos() -> list[str]:
     return problems
 
 
-def check_tapes(sources: Sources) -> list[str]:
+def check_tapes() -> list[str]:
     problems: list[str] = []
     for tape in sorted(TAPES.glob("*.tape")):
         outputs = re.findall(
@@ -2430,17 +2765,8 @@ def check_tapes(sources: Sources) -> list[str]:
         if not outputs:
             problems.append(f"tapes/{tape.name} has no Output line")
         for output_path in outputs:
-            gif = ROOT / output_path
-            if tape.name in sources.pending_tapes:
-                if gif.exists():
-                    problems.append(
-                        f"tapes/{tape.name} is recorded; remove it from pending_tape"
-                    )
-            elif not gif.exists():
+            if not (ROOT / output_path).exists():
                 problems.append(f"tapes/{tape.name}: {output_path} is not committed")
-    for tape in sorted(sources.pending_tapes):
-        if not (TAPES / tape).exists():
-            problems.append(f"pending_tape names tapes/{tape}, which does not exist")
     return problems
 
 
@@ -2512,7 +2838,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 1
     generated = sorted(ASSETS.glob("*-light.svg")) + sorted(ASSETS.glob("*-dark.svg"))
-    generated += sorted((ASSETS / "terminal").glob("*-pending.svg"))
     stale = [path for path in generated if path not in files]
     if not options.check:
         for path, content in files.items():
@@ -2520,7 +2845,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             path.write_text(content, encoding="utf-8", newline="\n")
         for path in stale:
             path.unlink()
-        print(f"wrote {len(files)} files under {ASSETS.relative_to(ROOT)}")
+        print(f"wrote {len(files) - 1} figures and the README's generated text")
         return 0
     problems: list[str] = []
     for path, content in sorted(files.items()):
@@ -2528,17 +2853,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not path.exists():
             problems.append(f"{rel} is missing; run `just readme-figures`")
         elif path.read_text(encoding="utf-8") != content:
-            problems.append(f"{rel} differs from its source; run `just readme-figures`")
+            what = "'s generated text" if path.suffix == ".md" else ""
+            problems.append(
+                f"{rel}{what} differs from its source; run `just readme-figures`"
+            )
     problems += [
         f"{path.relative_to(ROOT)} is no longer generated; delete it" for path in stale
     ]
-    problems += check_logos() + check_tapes(sources) + check_links()
+    problems += check_logos() + check_tapes() + check_links()
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
     if problems:
         return 1
     print(
-        f"ok: {len(files)} figures match their sources; logos, tapes and links check out"
+        f"ok: {len(files) - 1} figures and the README's generated text match their "
+        "sources; logos, tapes and links check out"
     )
     return 0
 

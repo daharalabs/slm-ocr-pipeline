@@ -1,6 +1,6 @@
 # `slm-ocr parse` end to end against the engine simulator, from the repository
-# root: vhs docs/assets/tapes/parse.tape (or `just readme-gifs`). Needs Docker,
-# the layout model (`just fetch-models`) and the `parse` command of task 3.7.
+# root: vhs docs/assets/tapes/parse.tape (or `just readme-gifs`). Needs Docker
+# and the layout model (`just fetch-models`).
 # The simulator echoes what it is sent, so the text it returns is not a
 # transcription; the tape shows the shape of the output, not its quality.
 

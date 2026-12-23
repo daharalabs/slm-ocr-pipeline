@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="362" viewBox="0 0 1200 362" role="img" aria-labelledby="title desc">
 <title id="title">The path of a change</title>
-<desc id="desc">Eight steps: 1 Issue, acceptance criteria, by the author; 2 Branch, type/N-slug from main, by the author; 3 Test first, just check, just hooks, by the author; 4 Pull request, a Conventional Commit title, by the author; 5 Checks, ci-ok and pr-title, by CI; 6 Review, inline, cold, by another session; 7 Answers, every comment, by the author; 8 Merge, by squash, by the owner.</desc>
-<style>.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.ink{fill:#ECE8E1}.muted{fill:#A0A8B3}.accent{fill:#FB8A4C}.kicker{font:700 14px -apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif;letter-spacing:2.4px;fill:#FB8A4C}@keyframes k1{0%,2%{opacity:0}4%{opacity:1}14%,100%{opacity:0}}.step0{opacity:0;animation:k1 9s linear infinite}@keyframes k2{0%,14.29%{opacity:0}16.29%{opacity:1}26.29%,100%{opacity:0}}.step1{opacity:0;animation:k2 9s linear infinite}@keyframes k3{0%,26.57%{opacity:0}28.57%{opacity:1}38.57%,100%{opacity:0}}.step2{opacity:0;animation:k3 9s linear infinite}@keyframes k4{0%,38.86%{opacity:0}40.86%{opacity:1}50.86%,100%{opacity:0}}.step3{opacity:0;animation:k4 9s linear infinite}@keyframes k5{0%,51.14%{opacity:0}53.14%{opacity:1}63.14%,100%{opacity:0}}.step4{opacity:0;animation:k5 9s linear infinite}@keyframes k6{0%,63.43%{opacity:0}65.43%{opacity:1}75.43%,100%{opacity:0}}.step5{opacity:0;animation:k6 9s linear infinite}@keyframes k7{0%,75.71%{opacity:0}77.71%{opacity:1}87.71%,100%{opacity:0}}.step6{opacity:0;animation:k7 9s linear infinite}@keyframes k8{0%,88%{opacity:0}90%{opacity:1}100%,100%{opacity:0}}.step7{opacity:0;animation:k8 9s linear infinite}@media (prefers-reduced-motion:reduce){*{animation:none!important}.motion{display:none}}</style>
+<desc id="desc">Seven steps: 1 Issue, acceptance criteria, by the author; 2 Branch, type/N-slug from main, by the author; 3 Change, test first; just check, by the author; 4 Pull request, ci-ok and pr-title green, by the author; 5 Review, inline, cold, by another session; 6 Answers, every comment, by the author; 7 Merge, by squash, by the owner.</desc>
+<style>.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.ink{fill:#ECE8E1}.muted{fill:#A0A8B3}.accent{fill:#FB8A4C}.kicker{font:700 14px -apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif;letter-spacing:2.4px;fill:#FB8A4C}@keyframes k1{0%,2%{opacity:0}4%{opacity:1}14%,100%{opacity:0}}.step0{opacity:0;animation:k1 9s linear infinite}@keyframes k2{0%,16.33%{opacity:0}18.33%{opacity:1}28.33%,100%{opacity:0}}.step1{opacity:0;animation:k2 9s linear infinite}@keyframes k3{0%,30.67%{opacity:0}32.67%{opacity:1}42.67%,100%{opacity:0}}.step2{opacity:0;animation:k3 9s linear infinite}@keyframes k4{0%,45%{opacity:0}47%{opacity:1}57%,100%{opacity:0}}.step3{opacity:0;animation:k4 9s linear infinite}@keyframes k5{0%,59.33%{opacity:0}61.33%{opacity:1}71.33%,100%{opacity:0}}.step4{opacity:0;animation:k5 9s linear infinite}@keyframes k6{0%,73.67%{opacity:0}75.67%{opacity:1}85.67%,100%{opacity:0}}.step5{opacity:0;animation:k6 9s linear infinite}@keyframes k7{0%,88%{opacity:0}90%{opacity:1}100%,100%{opacity:0}}.step6{opacity:0;animation:k7 9s linear infinite}@media (prefers-reduced-motion:reduce){*{animation:none!important}.motion{display:none}}</style>
 <rect x="0.5" y="0.5" width="1199" height="361" rx="18" fill="#11161D" stroke="#2B333E"/>
 <rect x="40" y="43" width="26" height="3" fill="#FB8A4C"/>
 <text x="78" y="52" class="kicker">FIG. 9 · THE PATH OF A CHANGE</text>
@@ -24,8 +24,8 @@
 <rect x="620" y="84" width="250" height="92" rx="12" fill="#18202A" stroke="#2B333E" stroke-width="1.5"/>
 <rect x="620" y="84" width="250" height="92" rx="12" fill="#3A2418" stroke="#FB8A4C" stroke-width="2" class="step2"/>
 <text x="638" y="114" class="mono accent" font-size="14" font-weight="700">03</text>
-<text x="674" y="115" class="serif ink" font-size="22" font-weight="600">Test first</text>
-<text x="638" y="142" class="sans ink" font-size="15">just check, just hooks</text>
+<text x="674" y="115" class="serif ink" font-size="22" font-weight="600">Change</text>
+<text x="638" y="142" class="sans ink" font-size="15">test first; just check</text>
 <text x="638" y="163" class="sans muted" font-size="13.5" font-style="italic">the author</text>
 <path d="M878 130h24" stroke="#A0A8B3" stroke-width="1.8"/>
 <path d="M896 125l6 5-6 5" fill="none" stroke="#A0A8B3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
@@ -33,38 +33,30 @@
 <rect x="910" y="84" width="250" height="92" rx="12" fill="#3A2418" stroke="#FB8A4C" stroke-width="2" class="step3"/>
 <text x="928" y="114" class="mono accent" font-size="14" font-weight="700">04</text>
 <text x="964" y="115" class="serif ink" font-size="22" font-weight="600">Pull request</text>
-<text x="928" y="142" class="sans ink" font-size="15">a Conventional Commit title</text>
+<text x="928" y="142" class="sans ink" font-size="15">ci-ok and pr-title green</text>
 <text x="928" y="163" class="sans muted" font-size="13.5" font-style="italic">the author</text>
 <rect x="40" y="220" width="250" height="92" rx="12" fill="#18202A" stroke="#2B333E" stroke-width="1.5"/>
 <rect x="40" y="220" width="250" height="92" rx="12" fill="#3A2418" stroke="#FB8A4C" stroke-width="2" class="step4"/>
 <text x="58" y="250" class="mono accent" font-size="14" font-weight="700">05</text>
-<text x="94" y="251" class="serif ink" font-size="22" font-weight="600">Checks</text>
-<text x="58" y="278" class="sans ink" font-size="15">ci-ok and pr-title</text>
-<text x="58" y="299" class="sans muted" font-size="13.5" font-style="italic">CI</text>
+<text x="94" y="251" class="serif ink" font-size="22" font-weight="600">Review</text>
+<text x="58" y="278" class="sans ink" font-size="15">inline, cold</text>
+<text x="58" y="299" class="sans muted" font-size="13.5" font-style="italic">another session</text>
 <path d="M298 266h24" stroke="#A0A8B3" stroke-width="1.8"/>
 <path d="M316 261l6 5-6 5" fill="none" stroke="#A0A8B3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
 <rect x="330" y="220" width="250" height="92" rx="12" fill="#18202A" stroke="#2B333E" stroke-width="1.5"/>
 <rect x="330" y="220" width="250" height="92" rx="12" fill="#3A2418" stroke="#FB8A4C" stroke-width="2" class="step5"/>
 <text x="348" y="250" class="mono accent" font-size="14" font-weight="700">06</text>
-<text x="384" y="251" class="serif ink" font-size="22" font-weight="600">Review</text>
-<text x="348" y="278" class="sans ink" font-size="15">inline, cold</text>
-<text x="348" y="299" class="sans muted" font-size="13.5" font-style="italic">another session</text>
+<text x="384" y="251" class="serif ink" font-size="22" font-weight="600">Answers</text>
+<text x="348" y="278" class="sans ink" font-size="15">every comment</text>
+<text x="348" y="299" class="sans muted" font-size="13.5" font-style="italic">the author</text>
 <path d="M588 266h24" stroke="#A0A8B3" stroke-width="1.8"/>
 <path d="M606 261l6 5-6 5" fill="none" stroke="#A0A8B3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
 <rect x="620" y="220" width="250" height="92" rx="12" fill="#18202A" stroke="#2B333E" stroke-width="1.5"/>
 <rect x="620" y="220" width="250" height="92" rx="12" fill="#3A2418" stroke="#FB8A4C" stroke-width="2" class="step6"/>
 <text x="638" y="250" class="mono accent" font-size="14" font-weight="700">07</text>
-<text x="674" y="251" class="serif ink" font-size="22" font-weight="600">Answers</text>
-<text x="638" y="278" class="sans ink" font-size="15">every comment</text>
-<text x="638" y="299" class="sans muted" font-size="13.5" font-style="italic">the author</text>
-<path d="M878 266h24" stroke="#A0A8B3" stroke-width="1.8"/>
-<path d="M896 261l6 5-6 5" fill="none" stroke="#A0A8B3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-<rect x="910" y="220" width="250" height="92" rx="12" fill="#18202A" stroke="#2B333E" stroke-width="1.5"/>
-<rect x="910" y="220" width="250" height="92" rx="12" fill="#3A2418" stroke="#FB8A4C" stroke-width="2" class="step7"/>
-<text x="928" y="250" class="mono accent" font-size="14" font-weight="700">08</text>
-<text x="964" y="251" class="serif ink" font-size="22" font-weight="600">Merge</text>
-<text x="928" y="278" class="sans ink" font-size="15">by squash</text>
-<text x="928" y="299" class="sans muted" font-size="13.5" font-style="italic">the owner</text>
+<text x="674" y="251" class="serif ink" font-size="22" font-weight="600">Merge</text>
+<text x="638" y="278" class="sans ink" font-size="15">by squash</text>
+<text x="638" y="299" class="sans muted" font-size="13.5" font-style="italic">the owner</text>
 <path d="M1035 180V198H165V212" fill="none" stroke="#A0A8B3" stroke-width="1.8" stroke-dasharray="5 5"/>
 <path d="M160 207l5 6 5-6" fill="none" stroke="#A0A8B3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="40" y="344" class="sans muted" font-size="13.5">CONTRIBUTING.md gives each step in full; main&#x27;s ruleset enforces the checks, the review conversations and the squash merge.</text>

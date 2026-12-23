@@ -18,17 +18,13 @@
 <text x="172" y="166" class="sans" font-size="14" fill="#2DD4BF">better</text>
 <text x="378" y="226" class="serif muted breathe" text-anchor="middle" font-size="34" font-style="italic">No figures yet</text>
 <text x="378" y="258" class="sans muted" text-anchor="middle" font-size="14.5">first scores in milestone 5 · the full chart in milestone 10</text>
-<text x="680" y="110" class="serif ink" font-size="22" font-weight="600">Accuracy</text>
-<text x="780" y="109" class="mono accent" font-size="13">M5 · M10</text>
+<text x="680" y="110" class="serif ink" font-size="22" font-weight="600">Accuracy<tspan dx="12" dy="-1" class="mono accent" font-size="13" font-weight="400">M5 · M10</tspan></text>
 <text x="680" y="132" class="sans muted" font-size="14.5">OmniDocBench v1.6 and olmOCR-bench, with their official scorers</text>
-<text x="680" y="182" class="serif ink" font-size="22" font-weight="600">Throughput</text>
-<text x="802" y="181" class="mono accent" font-size="13">M5</text>
+<text x="680" y="182" class="serif ink" font-size="22" font-weight="600">Throughput<tspan dx="12" dy="-1" class="mono accent" font-size="13" font-weight="400">M5</tspan></text>
 <text x="680" y="204" class="sans muted" font-size="14.5">pages per second, and latency percentiles</text>
-<text x="680" y="254" class="serif ink" font-size="22" font-weight="600">Cost per 1,000 pages</text>
-<text x="912" y="253" class="mono accent" font-size="13">M5 · M10</text>
+<text x="680" y="254" class="serif ink" font-size="22" font-weight="600">Cost per 1,000 pages<tspan dx="12" dy="-1" class="mono accent" font-size="13" font-weight="400">M5 · M10</tspan></text>
 <text x="680" y="276" class="sans muted" font-size="14.5">at a stated GPU, concurrency and warm state</text>
-<text x="680" y="326" class="serif ink" font-size="22" font-weight="600">Cold start</text>
-<text x="802" y="325" class="mono accent" font-size="13">M4 · M6</text>
+<text x="680" y="326" class="serif ink" font-size="22" font-weight="600">Cold start<tspan dx="12" dy="-1" class="mono accent" font-size="13" font-weight="400">M4 · M6</tspan></text>
 <text x="680" y="348" class="sans muted" font-size="14.5">container start, weights load, first token</text>
 <text x="680" y="404" class="sans ink" font-size="14.5" font-weight="600">The harness is trusted only after it reproduces</text>
 <text x="680" y="424" class="sans ink" font-size="14.5" font-weight="600">one published score (D18).</text>

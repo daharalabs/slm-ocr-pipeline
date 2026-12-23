@@ -1,30 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="952" viewBox="0 0 1200 952" role="img" aria-labelledby="title desc">
-<title id="title">What this project fixes in the reference</title>
-<desc id="desc">32 defects in the reference&#x27;s register, by category, each with the milestones that fix it: 3 fixed; 7 being fixed; 20 planned; 2 not scheduled. R1 At-most-once delivery: planned (M8); R2 One failure fails a batch: planned (M8); R3 Keys never expire: planned (M7); R4 Redis without persistence: planned (M7 · M9); R5 Base64 payloads, fat polls: planned (M7); R6 A connection per request: planned (M7); R7 Type taken from file name: being fixed (M3 · M7); R8 Failed regions look empty: being fixed (M3); R9 Temporary files left behind: being fixed (M3); R10 Sync Redis in async code: planned (M8); A1 Engine never scraped: planned (M9); A2 Scale-from-zero deadlock: planned (M9); A3 More replicas than nodes: planned (M9); A4 Deployments fight KEDA: planned (M9); A5 A GPU node per queued job: planned (M9); P1 Concurrency capped at 128: being fixed (M3); P2 Dead configuration: being fixed (M3); P3 Unbenchmarked batch size: planned (M11); P4 Tunings for another model: being fixed (M3); P5 Request can exceed context: planned (M4 · M11); P6 Dev image, debug logging: not scheduled; S1 Unverified model weights: planned (M4); S2 No auth inside the cluster: planned (M9 · M12); S3 Silent switch to cloud API: being fixed (M3); S4 Gateway policy incomplete: planned (M12); S5 Unauthenticated MCP server: planned (M12); S6 Unpinned images and charts: planned (M4 · M9); Q1 No tests: fixed (M1); Q2 No CI, lint or formatting: fixed (M1); Q3 Copies that drift: fixed (M1); Q4 Docs contradict manifests: not scheduled; Q5 No evaluation or cost model: planned (M5)</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="968" viewBox="0 0 1200 968" role="img" aria-labelledby="title desc">
+<title id="title">The reference&#x27;s defect register, and where each defect stands</title>
+<desc id="desc">32 defects in the reference&#x27;s register, by category: 9 fixed, 1 partly fixed, 7 in a current milestone, 13 planned, 2 not scheduled. 30 of 32 are assigned to a milestone; P6 and Q4 have none yet. R1 At-most-once delivery: planned (M8); R2 One failure fails a batch: planned (M8); R3 Keys never expire: in a current milestone (M7); R4 Redis without persistence: in a current milestone (M7 · M9); R5 Base64 payloads, fat polls: in a current milestone (M7); R6 A connection per request: in a current milestone (M7); R7 Type taken from file name: partly fixed (M3 · M7); R8 Failed regions look empty: fixed (M3); R9 Temporary files left behind: fixed (M3), inferred; R10 Sync Redis in async code: planned (M8); A1 Engine never scraped: planned (M9), inferred; A2 Scale-from-zero deadlock: planned (M9), inferred; A3 More replicas than nodes: planned (M9); A4 Deployments fight KEDA: planned (M9), inferred; A5 A GPU node per queued job: planned (M9); P1 Concurrency capped at 128: fixed (M3); P2 Dead configuration: fixed (M3); P3 Unbenchmarked batch size: planned (M11); P4 Tunings for another model: fixed (M3), inferred; P5 Request can exceed context: in a current milestone (M4 · M11), inferred; P6 Dev image, debug logging: not scheduled; S1 Unverified model weights: in a current milestone (M4); S2 No auth inside the cluster: planned (M9 · M12); S3 Silent switch to cloud API: fixed (M3); S4 Gateway policy incomplete: planned (M12); S5 Unauthenticated MCP server: planned (M12); S6 Unpinned images and charts: in a current milestone (M4 · M9); Q1 No tests: fixed (M1); Q2 No CI, lint or formatting: fixed (M1); Q3 Copies that drift: fixed (M1); Q4 Docs contradict manifests: not scheduled; Q5 No evaluation or cost model: planned (M5)</desc>
 <style>.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.ink{fill:#1C1B18}.muted{fill:#625D54}.accent{fill:#C2410C}.kicker{font:700 14px -apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif;letter-spacing:2.4px;fill:#C2410C}@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1}}.orise5{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.05s both}.orise15{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.15s both}.orise25{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.25s both}.orise35{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.35s both}.orise45{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.45s both}.orise55{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.55s both}.orise65{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.65s both}.orise75{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.75s both}.orise85{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.85s both}.orise95{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.95s both}.orise7{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.07s both}.orise17{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.17s both}.orise27{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.27s both}.orise37{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.37s both}.orise47{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.47s both}.orise9{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.09s both}.orise19{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.19s both}.orise29{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.29s both}.orise39{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.39s both}.orise49{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.49s both}.orise59{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.59s both}.orise11{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.11s both}.orise21{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.21s both}.orise31{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.31s both}.orise41{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.41s both}.orise51{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.51s both}.orise61{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.61s both}.orise13{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.13s both}.orise23{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.23s both}.orise33{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.33s both}.orise43{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.43s both}.orise53{animation:rise 0.5s cubic-bezier(.2,.7,.2,1) 0.53s both}@media (prefers-reduced-motion:reduce){*{animation:none!important}.motion{display:none}}</style>
-<rect x="0.5" y="0.5" width="1199" height="951" rx="18" fill="#FBF9F5" stroke="#E3DDD2"/>
+<rect x="0.5" y="0.5" width="1199" height="967" rx="18" fill="#FBF9F5" stroke="#E3DDD2"/>
 <rect x="40" y="43" width="26" height="3" fill="#C2410C"/>
-<text x="78" y="52" class="kicker">FIG. 4 · WHAT THIS PROJECT FIXES IN THE REFERENCE</text>
+<text x="78" y="52" class="kicker">FIG. 4 · THE REFERENCE&#x27;S DEFECTS · AS OF 2026-12-23</text>
 <text x="38" y="156" class="serif ink" font-size="88" font-weight="600" letter-spacing="-2">32</text>
 <text x="150" y="122" class="serif ink" font-size="28" font-weight="600">defects in the reference&#x27;s register</text>
-<text x="150" y="152" class="sans muted" font-size="16">Found by reading the reference at commit 3271469. Each one is assigned to the milestone that fixes it.</text>
+<text x="150" y="152" class="sans muted" font-size="16">From the code of the reference at commit 3271469 and of its SDK. 30 of 32 are assigned to a milestone; P6 and Q4 have none yet.</text>
 <circle cx="48" cy="196" r="8" fill="#0F766E"/><path d="M44.4 196.16l2.56 2.56 4.8-4.96" fill="none" stroke="#FBF9F5" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="64" y="201" class="sans ink" font-size="15.5" font-weight="600">3 fixed</text>
-<text x="131.1" y="201" class="sans muted" font-size="14">milestone done</text>
-<circle cx="268.86" cy="196" r="7.1" fill="none" stroke="#C2410C" stroke-width="1.8"/><path d="M268.86 188.9a7.1 7.1 0 0 1 0 14.2z" fill="#C2410C"/>
-<text x="284.86" y="201" class="sans ink" font-size="15.5" font-weight="600">7 being fixed</text>
-<text x="407.76" y="201" class="sans muted" font-size="14">milestone in progress</text>
-<circle cx="600.4" cy="196" r="7.1" fill="none" stroke="#8A8478" stroke-width="1.8"/>
-<text x="616.4" y="201" class="sans ink" font-size="15.5" font-weight="600">20 planned</text>
-<text x="711.4" y="201" class="sans muted" font-size="14">a later milestone</text>
-<line x1="867.08" y1="196" x2="878.28" y2="196" stroke="#8A8478" stroke-width="2.2" stroke-linecap="round"/>
-<text x="888.68" y="201" class="sans ink" font-size="15.5" font-weight="600">2 not scheduled</text>
-<text x="1030.18" y="201" class="sans muted" font-size="14">no milestone yet</text>
+<text x="64" y="201" class="sans ink" font-size="15.5" font-weight="600">9 fixed</text>
+<circle cx="167.1" cy="196" r="7.1" fill="none" stroke="#C2410C" stroke-width="1.8"/><path d="M167.1 188.9a7.1 7.1 0 0 1 0 14.2z" fill="#C2410C"/>
+<text x="183.1" y="201" class="sans ink" font-size="15.5" font-weight="600">1 partly fixed</text>
+<circle cx="351.3" cy="196" r="7.1" fill="none" stroke="#C2410C" stroke-width="1.8"/><circle cx="351.3" cy="196" r="2.88" fill="#C2410C"/>
+<text x="367.3" y="201" class="sans ink" font-size="15.5" font-weight="600">7 in a current milestone</text>
+<circle cx="628.5" cy="196" r="7.1" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<text x="644.5" y="201" class="sans ink" font-size="15.5" font-weight="600">13 planned</text>
+<line x1="769.9" y1="196" x2="781.1" y2="196" stroke="#8A8478" stroke-width="2.2" stroke-linecap="round"/>
+<text x="791.5" y="201" class="sans ink" font-size="15.5" font-weight="600">2 not scheduled</text>
 <text x="40" y="254" class="sans muted" font-size="12.5" font-weight="700" letter-spacing="1.8">RELIABILITY · R</text>
 <g class="orise5">
 <rect x="40" y="268" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
 <rect x="40" y="276" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
 <text x="54" y="290" class="mono ink" font-size="14.5" font-weight="700">R1</text>
+<text x="79.69" y="290" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="226.4" y="290" class="mono muted" text-anchor="end" font-size="12">M8</text>
 <circle cx="239.4" cy="285.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
 <text x="54" y="310" class="sans ink" font-size="13.5">At-most-once delivery</text>
@@ -33,70 +32,79 @@
 <rect x="40" y="330" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
 <rect x="40" y="338" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
 <text x="54" y="352" class="mono ink" font-size="14.5" font-weight="700">R2</text>
+<text x="79.69" y="352" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="226.4" y="352" class="mono muted" text-anchor="end" font-size="12">M8</text>
 <circle cx="239.4" cy="347.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
 <text x="54" y="372" class="sans ink" font-size="13.5">One failure fails a batch</text>
 </g>
 <g class="orise25">
-<rect x="40" y="392" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
-<rect x="40" y="400" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
+<rect x="40" y="392" width="214.4" height="54" rx="8" fill="#FBE5D6" stroke="#E3DDD2"/>
+<rect x="40" y="400" width="3.5" height="38" rx="1.75" fill="#C2410C"/>
 <text x="54" y="414" class="mono ink" font-size="14.5" font-weight="700">R3</text>
+<text x="79.69" y="414" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="226.4" y="414" class="mono muted" text-anchor="end" font-size="12">M7</text>
-<circle cx="239.4" cy="409.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<circle cx="239.4" cy="409.5" r="5.6" fill="none" stroke="#C2410C" stroke-width="1.8"/><circle cx="239.4" cy="409.5" r="2.34" fill="#C2410C"/>
 <text x="54" y="434" class="sans ink" font-size="13.5">Keys never expire</text>
 </g>
 <g class="orise35">
-<rect x="40" y="454" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
-<rect x="40" y="462" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
+<rect x="40" y="454" width="214.4" height="54" rx="8" fill="#FBE5D6" stroke="#E3DDD2"/>
+<rect x="40" y="462" width="3.5" height="38" rx="1.75" fill="#C2410C"/>
 <text x="54" y="476" class="mono ink" font-size="14.5" font-weight="700">R4</text>
+<text x="79.69" y="476" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="226.4" y="476" class="mono muted" text-anchor="end" font-size="12">M7 · M9</text>
-<circle cx="239.4" cy="471.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<circle cx="239.4" cy="471.5" r="5.6" fill="none" stroke="#C2410C" stroke-width="1.8"/><circle cx="239.4" cy="471.5" r="2.34" fill="#C2410C"/>
 <text x="54" y="496" class="sans ink" font-size="13.5">Redis without persistence</text>
 </g>
 <g class="orise45">
-<rect x="40" y="516" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
-<rect x="40" y="524" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
+<rect x="40" y="516" width="214.4" height="54" rx="8" fill="#FBE5D6" stroke="#E3DDD2"/>
+<rect x="40" y="524" width="3.5" height="38" rx="1.75" fill="#C2410C"/>
 <text x="54" y="538" class="mono ink" font-size="14.5" font-weight="700">R5</text>
+<text x="79.69" y="538" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="226.4" y="538" class="mono muted" text-anchor="end" font-size="12">M7</text>
-<circle cx="239.4" cy="533.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<circle cx="239.4" cy="533.5" r="5.6" fill="none" stroke="#C2410C" stroke-width="1.8"/><circle cx="239.4" cy="533.5" r="2.34" fill="#C2410C"/>
 <text x="54" y="558" class="sans ink" font-size="13.5">Base64 payloads, fat polls</text>
 </g>
 <g class="orise55">
-<rect x="40" y="578" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
-<rect x="40" y="586" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
+<rect x="40" y="578" width="214.4" height="54" rx="8" fill="#FBE5D6" stroke="#E3DDD2"/>
+<rect x="40" y="586" width="3.5" height="38" rx="1.75" fill="#C2410C"/>
 <text x="54" y="600" class="mono ink" font-size="14.5" font-weight="700">R6</text>
+<text x="79.69" y="600" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="226.4" y="600" class="mono muted" text-anchor="end" font-size="12">M7</text>
-<circle cx="239.4" cy="595.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<circle cx="239.4" cy="595.5" r="5.6" fill="none" stroke="#C2410C" stroke-width="1.8"/><circle cx="239.4" cy="595.5" r="2.34" fill="#C2410C"/>
 <text x="54" y="620" class="sans ink" font-size="13.5">A connection per request</text>
 </g>
 <g class="orise65">
-<rect x="40" y="640" width="214.4" height="54" rx="8" fill="#FBE5D6" stroke="#E3DDD2"/>
+<rect x="40" y="640" width="214.4" height="54" rx="8" fill="#D5EFEA" stroke="#E3DDD2"/>
 <rect x="40" y="648" width="3.5" height="38" rx="1.75" fill="#C2410C"/>
 <text x="54" y="662" class="mono ink" font-size="14.5" font-weight="700">R7</text>
+<text x="79.69" y="662" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="226.4" y="662" class="mono muted" text-anchor="end" font-size="12">M3 · M7</text>
 <circle cx="239.4" cy="657.5" r="5.6" fill="none" stroke="#C2410C" stroke-width="1.8"/><path d="M239.4 651.9a5.6 5.6 0 0 1 0 11.2z" fill="#C2410C"/>
 <text x="54" y="682" class="sans ink" font-size="13.5">Type taken from file name</text>
 </g>
 <g class="orise75">
-<rect x="40" y="702" width="214.4" height="54" rx="8" fill="#FBE5D6" stroke="#E3DDD2"/>
-<rect x="40" y="710" width="3.5" height="38" rx="1.75" fill="#C2410C"/>
+<rect x="40" y="702" width="214.4" height="54" rx="8" fill="#D5EFEA" stroke="#E3DDD2"/>
+<rect x="40" y="710" width="3.5" height="38" rx="1.75" fill="#0F766E"/>
 <text x="54" y="724" class="mono ink" font-size="14.5" font-weight="700">R8</text>
+<text x="79.69" y="724" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="226.4" y="724" class="mono muted" text-anchor="end" font-size="12">M3</text>
-<circle cx="239.4" cy="719.5" r="5.6" fill="none" stroke="#C2410C" stroke-width="1.8"/><path d="M239.4 713.9a5.6 5.6 0 0 1 0 11.2z" fill="#C2410C"/>
+<circle cx="239.4" cy="719.5" r="6.5" fill="#0F766E"/><path d="M236.47 719.63l2.08 2.08 3.9-4.03" fill="none" stroke="#FBF9F5" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="54" y="744" class="sans ink" font-size="13.5">Failed regions look empty</text>
 </g>
 <g class="orise85">
-<rect x="40" y="764" width="214.4" height="54" rx="8" fill="#FBE5D6" stroke="#E3DDD2"/>
-<rect x="40" y="772" width="3.5" height="38" rx="1.75" fill="#C2410C"/>
+<rect x="40" y="764" width="214.4" height="54" rx="8" fill="#D5EFEA" stroke="#E3DDD2"/>
+<rect x="40" y="772" width="3.5" height="38" rx="1.75" fill="#0F766E"/>
 <text x="54" y="786" class="mono ink" font-size="14.5" font-weight="700">R9</text>
+<text x="79.69" y="786" class="sans accent" font-size="11.5" font-style="italic" font-weight="700">inferred</text>
 <text x="226.4" y="786" class="mono muted" text-anchor="end" font-size="12">M3</text>
-<circle cx="239.4" cy="781.5" r="5.6" fill="none" stroke="#C2410C" stroke-width="1.8"/><path d="M239.4 775.9a5.6 5.6 0 0 1 0 11.2z" fill="#C2410C"/>
+<circle cx="239.4" cy="781.5" r="6.5" fill="#0F766E"/><path d="M236.47 781.63l2.08 2.08 3.9-4.03" fill="none" stroke="#FBF9F5" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="54" y="806" class="sans ink" font-size="13.5">Temporary files left behind</text>
 </g>
 <g class="orise95">
 <rect x="40" y="826" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
 <rect x="40" y="834" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
 <text x="54" y="848" class="mono ink" font-size="14.5" font-weight="700">R10</text>
+<text x="88.53" y="848" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="226.4" y="848" class="mono muted" text-anchor="end" font-size="12">M8</text>
 <circle cx="239.4" cy="843.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
 <text x="54" y="868" class="sans ink" font-size="13.5">Sync Redis in async code</text>
@@ -106,6 +114,7 @@
 <rect x="266.4" y="268" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
 <rect x="266.4" y="276" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
 <text x="280.4" y="290" class="mono ink" font-size="14.5" font-weight="700">A1</text>
+<text x="306.09" y="290" class="sans accent" font-size="11.5" font-style="italic" font-weight="700">inferred</text>
 <text x="452.8" y="290" class="mono muted" text-anchor="end" font-size="12">M9</text>
 <circle cx="465.8" cy="285.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
 <text x="280.4" y="310" class="sans ink" font-size="13.5">Engine never scraped</text>
@@ -114,6 +123,7 @@
 <rect x="266.4" y="330" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
 <rect x="266.4" y="338" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
 <text x="280.4" y="352" class="mono ink" font-size="14.5" font-weight="700">A2</text>
+<text x="306.09" y="352" class="sans accent" font-size="11.5" font-style="italic" font-weight="700">inferred</text>
 <text x="452.8" y="352" class="mono muted" text-anchor="end" font-size="12">M9</text>
 <circle cx="465.8" cy="347.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
 <text x="280.4" y="372" class="sans ink" font-size="13.5">Scale-from-zero deadlock</text>
@@ -122,6 +132,7 @@
 <rect x="266.4" y="392" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
 <rect x="266.4" y="400" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
 <text x="280.4" y="414" class="mono ink" font-size="14.5" font-weight="700">A3</text>
+<text x="306.09" y="414" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="452.8" y="414" class="mono muted" text-anchor="end" font-size="12">M9</text>
 <circle cx="465.8" cy="409.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
 <text x="280.4" y="434" class="sans ink" font-size="13.5">More replicas than nodes</text>
@@ -130,6 +141,7 @@
 <rect x="266.4" y="454" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
 <rect x="266.4" y="462" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
 <text x="280.4" y="476" class="mono ink" font-size="14.5" font-weight="700">A4</text>
+<text x="306.09" y="476" class="sans accent" font-size="11.5" font-style="italic" font-weight="700">inferred</text>
 <text x="452.8" y="476" class="mono muted" text-anchor="end" font-size="12">M9</text>
 <circle cx="465.8" cy="471.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
 <text x="280.4" y="496" class="sans ink" font-size="13.5">Deployments fight KEDA</text>
@@ -138,88 +150,99 @@
 <rect x="266.4" y="516" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
 <rect x="266.4" y="524" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
 <text x="280.4" y="538" class="mono ink" font-size="14.5" font-weight="700">A5</text>
+<text x="306.09" y="538" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="452.8" y="538" class="mono muted" text-anchor="end" font-size="12">M9</text>
 <circle cx="465.8" cy="533.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
 <text x="280.4" y="558" class="sans ink" font-size="13.5">A GPU node per queued job</text>
 </g>
 <text x="492.8" y="254" class="sans muted" font-size="12.5" font-weight="700" letter-spacing="1.8">PERFORMANCE · P</text>
 <g class="orise9">
-<rect x="492.8" y="268" width="214.4" height="54" rx="8" fill="#FBE5D6" stroke="#E3DDD2"/>
-<rect x="492.8" y="276" width="3.5" height="38" rx="1.75" fill="#C2410C"/>
+<rect x="492.8" y="268" width="214.4" height="54" rx="8" fill="#D5EFEA" stroke="#E3DDD2"/>
+<rect x="492.8" y="276" width="3.5" height="38" rx="1.75" fill="#0F766E"/>
 <text x="506.8" y="290" class="mono ink" font-size="14.5" font-weight="700">P1</text>
+<text x="532.49" y="290" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="679.2" y="290" class="mono muted" text-anchor="end" font-size="12">M3</text>
-<circle cx="692.2" cy="285.5" r="5.6" fill="none" stroke="#C2410C" stroke-width="1.8"/><path d="M692.2 279.9a5.6 5.6 0 0 1 0 11.2z" fill="#C2410C"/>
+<circle cx="692.2" cy="285.5" r="6.5" fill="#0F766E"/><path d="M689.28 285.63l2.08 2.08 3.9-4.03" fill="none" stroke="#FBF9F5" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="506.8" y="310" class="sans ink" font-size="13.5">Concurrency capped at 128</text>
 </g>
 <g class="orise19">
-<rect x="492.8" y="330" width="214.4" height="54" rx="8" fill="#FBE5D6" stroke="#E3DDD2"/>
-<rect x="492.8" y="338" width="3.5" height="38" rx="1.75" fill="#C2410C"/>
+<rect x="492.8" y="330" width="214.4" height="54" rx="8" fill="#D5EFEA" stroke="#E3DDD2"/>
+<rect x="492.8" y="338" width="3.5" height="38" rx="1.75" fill="#0F766E"/>
 <text x="506.8" y="352" class="mono ink" font-size="14.5" font-weight="700">P2</text>
+<text x="532.49" y="352" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="679.2" y="352" class="mono muted" text-anchor="end" font-size="12">M3</text>
-<circle cx="692.2" cy="347.5" r="5.6" fill="none" stroke="#C2410C" stroke-width="1.8"/><path d="M692.2 341.9a5.6 5.6 0 0 1 0 11.2z" fill="#C2410C"/>
+<circle cx="692.2" cy="347.5" r="6.5" fill="#0F766E"/><path d="M689.28 347.63l2.08 2.08 3.9-4.03" fill="none" stroke="#FBF9F5" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="506.8" y="372" class="sans ink" font-size="13.5">Dead configuration</text>
 </g>
 <g class="orise29">
 <rect x="492.8" y="392" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
 <rect x="492.8" y="400" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
 <text x="506.8" y="414" class="mono ink" font-size="14.5" font-weight="700">P3</text>
+<text x="532.49" y="414" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="679.2" y="414" class="mono muted" text-anchor="end" font-size="12">M11</text>
 <circle cx="692.2" cy="409.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
 <text x="506.8" y="434" class="sans ink" font-size="13.5">Unbenchmarked batch size</text>
 </g>
 <g class="orise39">
-<rect x="492.8" y="454" width="214.4" height="54" rx="8" fill="#FBE5D6" stroke="#E3DDD2"/>
-<rect x="492.8" y="462" width="3.5" height="38" rx="1.75" fill="#C2410C"/>
+<rect x="492.8" y="454" width="214.4" height="54" rx="8" fill="#D5EFEA" stroke="#E3DDD2"/>
+<rect x="492.8" y="462" width="3.5" height="38" rx="1.75" fill="#0F766E"/>
 <text x="506.8" y="476" class="mono ink" font-size="14.5" font-weight="700">P4</text>
+<text x="532.49" y="476" class="sans accent" font-size="11.5" font-style="italic" font-weight="700">inferred</text>
 <text x="679.2" y="476" class="mono muted" text-anchor="end" font-size="12">M3</text>
-<circle cx="692.2" cy="471.5" r="5.6" fill="none" stroke="#C2410C" stroke-width="1.8"/><path d="M692.2 465.9a5.6 5.6 0 0 1 0 11.2z" fill="#C2410C"/>
+<circle cx="692.2" cy="471.5" r="6.5" fill="#0F766E"/><path d="M689.28 471.63l2.08 2.08 3.9-4.03" fill="none" stroke="#FBF9F5" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="506.8" y="496" class="sans ink" font-size="13.5">Tunings for another model</text>
 </g>
 <g class="orise49">
-<rect x="492.8" y="516" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
-<rect x="492.8" y="524" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
+<rect x="492.8" y="516" width="214.4" height="54" rx="8" fill="#FBE5D6" stroke="#E3DDD2"/>
+<rect x="492.8" y="524" width="3.5" height="38" rx="1.75" fill="#C2410C"/>
 <text x="506.8" y="538" class="mono ink" font-size="14.5" font-weight="700">P5</text>
+<text x="532.49" y="538" class="sans accent" font-size="11.5" font-style="italic" font-weight="700">inferred</text>
 <text x="679.2" y="538" class="mono muted" text-anchor="end" font-size="12">M4 · M11</text>
-<circle cx="692.2" cy="533.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<circle cx="692.2" cy="533.5" r="5.6" fill="none" stroke="#C2410C" stroke-width="1.8"/><circle cx="692.2" cy="533.5" r="2.34" fill="#C2410C"/>
 <text x="506.8" y="558" class="sans ink" font-size="13.5">Request can exceed context</text>
 </g>
 <g class="orise59">
 <rect x="492.8" y="578" width="214.4" height="54" rx="8" fill="#FBF9F5" stroke="#E3DDD2" stroke-dasharray="4 3"/>
 <rect x="492.8" y="586" width="3.5" height="38" rx="1.75" fill="#D9D3C7"/>
 <text x="506.8" y="600" class="mono ink" font-size="14.5" font-weight="700">P6</text>
+<text x="532.49" y="600" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="679.2" y="600" class="mono muted" text-anchor="end" font-size="12"></text>
 <line x1="687.65" y1="595.5" x2="696.75" y2="595.5" stroke="#8A8478" stroke-width="2.2" stroke-linecap="round"/>
 <text x="506.8" y="620" class="sans ink" font-size="13.5">Dev image, debug logging</text>
 </g>
 <text x="719.2" y="254" class="sans muted" font-size="12.5" font-weight="700" letter-spacing="1.8">SECURITY · S</text>
 <g class="orise11">
-<rect x="719.2" y="268" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
-<rect x="719.2" y="276" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
+<rect x="719.2" y="268" width="214.4" height="54" rx="8" fill="#FBE5D6" stroke="#E3DDD2"/>
+<rect x="719.2" y="276" width="3.5" height="38" rx="1.75" fill="#C2410C"/>
 <text x="733.2" y="290" class="mono ink" font-size="14.5" font-weight="700">S1</text>
+<text x="758.89" y="290" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="905.6" y="290" class="mono muted" text-anchor="end" font-size="12">M4</text>
-<circle cx="918.6" cy="285.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<circle cx="918.6" cy="285.5" r="5.6" fill="none" stroke="#C2410C" stroke-width="1.8"/><circle cx="918.6" cy="285.5" r="2.34" fill="#C2410C"/>
 <text x="733.2" y="310" class="sans ink" font-size="13.5">Unverified model weights</text>
 </g>
 <g class="orise21">
 <rect x="719.2" y="330" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
 <rect x="719.2" y="338" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
 <text x="733.2" y="352" class="mono ink" font-size="14.5" font-weight="700">S2</text>
+<text x="758.89" y="352" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="905.6" y="352" class="mono muted" text-anchor="end" font-size="12">M9 · M12</text>
 <circle cx="918.6" cy="347.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
 <text x="733.2" y="372" class="sans ink" font-size="13.5">No auth inside the cluster</text>
 </g>
 <g class="orise31">
-<rect x="719.2" y="392" width="214.4" height="54" rx="8" fill="#FBE5D6" stroke="#E3DDD2"/>
-<rect x="719.2" y="400" width="3.5" height="38" rx="1.75" fill="#C2410C"/>
+<rect x="719.2" y="392" width="214.4" height="54" rx="8" fill="#D5EFEA" stroke="#E3DDD2"/>
+<rect x="719.2" y="400" width="3.5" height="38" rx="1.75" fill="#0F766E"/>
 <text x="733.2" y="414" class="mono ink" font-size="14.5" font-weight="700">S3</text>
+<text x="758.89" y="414" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="905.6" y="414" class="mono muted" text-anchor="end" font-size="12">M3</text>
-<circle cx="918.6" cy="409.5" r="5.6" fill="none" stroke="#C2410C" stroke-width="1.8"/><path d="M918.6 403.9a5.6 5.6 0 0 1 0 11.2z" fill="#C2410C"/>
+<circle cx="918.6" cy="409.5" r="6.5" fill="#0F766E"/><path d="M915.68 409.63l2.08 2.08 3.9-4.03" fill="none" stroke="#FBF9F5" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="733.2" y="434" class="sans ink" font-size="13.5">Silent switch to cloud API</text>
 </g>
 <g class="orise41">
 <rect x="719.2" y="454" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
 <rect x="719.2" y="462" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
 <text x="733.2" y="476" class="mono ink" font-size="14.5" font-weight="700">S4</text>
+<text x="758.89" y="476" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="905.6" y="476" class="mono muted" text-anchor="end" font-size="12">M12</text>
 <circle cx="918.6" cy="471.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
 <text x="733.2" y="496" class="sans ink" font-size="13.5">Gateway policy incomplete</text>
@@ -228,16 +251,18 @@
 <rect x="719.2" y="516" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
 <rect x="719.2" y="524" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
 <text x="733.2" y="538" class="mono ink" font-size="14.5" font-weight="700">S5</text>
+<text x="758.89" y="538" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="905.6" y="538" class="mono muted" text-anchor="end" font-size="12">M12</text>
 <circle cx="918.6" cy="533.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
 <text x="733.2" y="558" class="sans ink" font-size="13.5">Unauthenticated MCP server</text>
 </g>
 <g class="orise61">
-<rect x="719.2" y="578" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
-<rect x="719.2" y="586" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
+<rect x="719.2" y="578" width="214.4" height="54" rx="8" fill="#FBE5D6" stroke="#E3DDD2"/>
+<rect x="719.2" y="586" width="3.5" height="38" rx="1.75" fill="#C2410C"/>
 <text x="733.2" y="600" class="mono ink" font-size="14.5" font-weight="700">S6</text>
+<text x="758.89" y="600" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="905.6" y="600" class="mono muted" text-anchor="end" font-size="12">M4 · M9</text>
-<circle cx="918.6" cy="595.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
+<circle cx="918.6" cy="595.5" r="5.6" fill="none" stroke="#C2410C" stroke-width="1.8"/><circle cx="918.6" cy="595.5" r="2.34" fill="#C2410C"/>
 <text x="733.2" y="620" class="sans ink" font-size="13.5">Unpinned images and charts</text>
 </g>
 <text x="945.6" y="254" class="sans muted" font-size="12.5" font-weight="700" letter-spacing="1.8">PROCESS · Q</text>
@@ -245,6 +270,7 @@
 <rect x="945.6" y="268" width="214.4" height="54" rx="8" fill="#D5EFEA" stroke="#E3DDD2"/>
 <rect x="945.6" y="276" width="3.5" height="38" rx="1.75" fill="#0F766E"/>
 <text x="959.6" y="290" class="mono ink" font-size="14.5" font-weight="700">Q1</text>
+<text x="985.29" y="290" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="1132" y="290" class="mono muted" text-anchor="end" font-size="12">M1</text>
 <circle cx="1145" cy="285.5" r="6.5" fill="#0F766E"/><path d="M1142.08 285.63l2.08 2.08 3.9-4.03" fill="none" stroke="#FBF9F5" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="959.6" y="310" class="sans ink" font-size="13.5">No tests</text>
@@ -253,6 +279,7 @@
 <rect x="945.6" y="330" width="214.4" height="54" rx="8" fill="#D5EFEA" stroke="#E3DDD2"/>
 <rect x="945.6" y="338" width="3.5" height="38" rx="1.75" fill="#0F766E"/>
 <text x="959.6" y="352" class="mono ink" font-size="14.5" font-weight="700">Q2</text>
+<text x="985.29" y="352" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="1132" y="352" class="mono muted" text-anchor="end" font-size="12">M1</text>
 <circle cx="1145" cy="347.5" r="6.5" fill="#0F766E"/><path d="M1142.08 347.63l2.08 2.08 3.9-4.03" fill="none" stroke="#FBF9F5" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="959.6" y="372" class="sans ink" font-size="13.5">No CI, lint or formatting</text>
@@ -261,6 +288,7 @@
 <rect x="945.6" y="392" width="214.4" height="54" rx="8" fill="#D5EFEA" stroke="#E3DDD2"/>
 <rect x="945.6" y="400" width="3.5" height="38" rx="1.75" fill="#0F766E"/>
 <text x="959.6" y="414" class="mono ink" font-size="14.5" font-weight="700">Q3</text>
+<text x="985.29" y="414" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="1132" y="414" class="mono muted" text-anchor="end" font-size="12">M1</text>
 <circle cx="1145" cy="409.5" r="6.5" fill="#0F766E"/><path d="M1142.08 409.63l2.08 2.08 3.9-4.03" fill="none" stroke="#FBF9F5" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="959.6" y="434" class="sans ink" font-size="13.5">Copies that drift</text>
@@ -269,6 +297,7 @@
 <rect x="945.6" y="454" width="214.4" height="54" rx="8" fill="#FBF9F5" stroke="#E3DDD2" stroke-dasharray="4 3"/>
 <rect x="945.6" y="462" width="3.5" height="38" rx="1.75" fill="#D9D3C7"/>
 <text x="959.6" y="476" class="mono ink" font-size="14.5" font-weight="700">Q4</text>
+<text x="985.29" y="476" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="1132" y="476" class="mono muted" text-anchor="end" font-size="12"></text>
 <line x1="1140.45" y1="471.5" x2="1149.55" y2="471.5" stroke="#8A8478" stroke-width="2.2" stroke-linecap="round"/>
 <text x="959.6" y="496" class="sans ink" font-size="13.5">Docs contradict manifests</text>
@@ -277,9 +306,11 @@
 <rect x="945.6" y="516" width="214.4" height="54" rx="8" fill="#FFFFFF" stroke="#E3DDD2"/>
 <rect x="945.6" y="524" width="3.5" height="38" rx="1.75" fill="#8A8478"/>
 <text x="959.6" y="538" class="mono ink" font-size="14.5" font-weight="700">Q5</text>
+<text x="985.29" y="538" class="sans accent" font-size="11.5" font-style="italic" font-weight="700"></text>
 <text x="1132" y="538" class="mono muted" text-anchor="end" font-size="12">M5</text>
 <circle cx="1145" cy="533.5" r="5.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
 <text x="959.6" y="558" class="sans ink" font-size="13.5">No evaluation or cost model</text>
 </g>
-<text x="40" y="928" class="sans muted" font-size="13.5">Sources: plans/00-reference-analysis.md, section 5; the milestones&#x27; Fixes in plans/02-milestones.md. Status as of 2026-12-23.</text>
+<text x="40" y="926" class="sans muted" font-size="13.5">inferred: the register marks the defect, or its effect, as inferred rather than observed; nothing was run against a GPU.</text>
+<text x="40" y="946" class="sans muted" font-size="13.5">Sources: plans/00-reference-analysis.md, section 5; the Fixes lines of plans/02-milestones.md; docs/deviations.md (V17, for Q3).</text>
 </svg>

@@ -2,8 +2,9 @@
 #
 # `just readme-figures` turns this file, `plans/02-milestones.md`, the defect
 # register in `plans/00-reference-analysis.md` (section 5), `docs/deviations.md`
-# and `contracts/examples/valid/two-stage-pdf.json` into the SVGs beside it.
-# Updating the status is an edit here, then `just readme-figures`.
+# and `contracts/examples/valid/two-stage-pdf.json` into the SVGs beside it and
+# into the README's generated blocks and alt texts. Updating the status is an
+# edit here, then `just readme-figures`.
 #
 # Numbers rule (CLAUDE.md): a figure here is one we measured, with what produced
 # it, or it is not here.
@@ -12,7 +13,7 @@
 as_of = "2026-12-23"
 
 # One entry per milestone in plans/02-milestones.md, which gives the names.
-# status: "done", "in-progress" or "planned".
+# status: "done", "current" (one at most on each track) or "planned".
 [[milestone]]
 number = 1
 status = "done"
@@ -25,14 +26,12 @@ release = "v0.2.0"
 
 [[milestone]]
 number = 3
-status = "in-progress"
-# GitHub issues #40 to #48: 3.0 to 3.6 are closed; 3.7 and 3.8 are open.
-tasks_done = 7
-tasks_total = 9
+status = "done"
+release = "v0.3.0"
 
 [[milestone]]
 number = 4
-status = "planned"
+status = "current"
 
 [[milestone]]
 number = 5
@@ -44,7 +43,7 @@ status = "planned"
 
 [[milestone]]
 number = 7
-status = "planned"
+status = "current"
 
 [[milestone]]
 number = 8
@@ -69,6 +68,23 @@ status = "planned"
 [[milestone]]
 number = 13
 status = "planned"
+
+# After milestone 3 the work runs as two tracks that do not depend on each
+# other, agreed by the owner on 2026-12-23 (issues #64 and #65); milestone 13
+# comes after both.
+[tracks]
+before = [1, 2, 3]
+after = [13]
+
+[[tracks.parallel]]
+name = "Track A"
+note = "no GPU"
+milestones = [7, 8, 9, 12]
+
+[[tracks.parallel]]
+name = "Track B"
+note = "on Modal"
+milestones = [4, 5, 6, 10, 11]
 
 # A short title for each defect in plans/00-reference-analysis.md, section 5.
 # The build fails if an ID is missing here or is not in the register.
@@ -111,20 +127,24 @@ Q5 = "No evaluation or cost model"
 [[extra_fix]]
 defect = "Q3"
 milestone = 1
-source = "docs/deviations.md, row V17: one tree, releases from version tags"
+# One tree, and releases from version tags.
+recorded_in = "deviation V17"
 
-# Measured figures for the "by the numbers" strip. `value` is printed as it is.
+# Measured figures for the "by the numbers" strip. `value` is printed as it is,
+# and `cite` goes into the README's line of sources.
 [[figure]]
-value = "2,076"
-label = "tests pass in just check"
-detail = "2,072 Python, 4 Rust; 99% line and branch coverage"
-source = "just check on main at 0aae217 plus the README figure tests of #56, Apple M6, macOS 27.2.1, Python 3.12.16, Rust 1.100.1, 2026-12-23"
+value = "99%"
+label = "line and branch coverage"
+detail = "Python: the pipeline and the contract suite, in just check"
+source = "just check on main at cf8f0d6 (v0.3.0) plus the README changes of #56, Apple M6, macOS 27.2.1, Python 3.12.16, 2026-12-23"
+cite = "Coverage: `just check` on `main` at `cf8f0d6` (`v0.3.0`) plus this README's changes, on an Apple M6, macOS 27.2.1, Python 3.12.16, 2026-12-23."
 
 [[figure]]
 value = "143 MB"
 label = "layout runtime installed"
 detail = "ONNX Runtime, against 902 MB for PyTorch and transformers"
 source = "ADR 0007: du -sh of the environment, Docker linux/arm64"
+cite = "Install size and time per page: [ADR 0007](docs/adr/0007-layout-detection-on-onnx-runtime.md), which gives the hardware, versions and runs."
 
 [[figure]]
 value = "0.57–1.16 s"
@@ -133,6 +153,64 @@ detail = "on CPU, pre-processing included, 4-vCPU CI runners"
 source = "ADR 0007: ubuntu-24.04, AMD EPYC 9V45 and 9V74, onnxruntime 1.32.0"
 
 # The fourth tile counts the rows of docs/deviations.md; it is not typed here.
+
+# The table of section 05, one row each. "Where it stands" is read from the
+# Status cells of the rows of docs/deviations.md named in `deviations`, so write
+# `ours` so that it reads true whether or not it is built. `evidence` backs the
+# claim about the reference; "ref:" stands for its repository at commit 3271469.
+[[comparison]]
+aspect = "Delivery"
+reference = "Job IDs go on a Redis list (`LPUSH`) and are popped off it (`BRPOP`), so a worker that dies mid-batch loses its jobs, and one exception marks the whole batch `failed`"
+evidence = "[`main.rs` 151](ref:client_rt_producer/src/main.rs#L151), [`worker.py` 105](ref:client_rt_consumer/worker.py#L105), [86–90](ref:client_rt_consumer/worker.py#L86-L90)"
+defects = ["R1", "R2"]
+ours = "Redis Streams with a consumer group: acknowledgement on completion, reclaim from dead workers, a dead-letter stream after repeated failure"
+deviations = ["V6"]
+
+[[comparison]]
+aspect = "Failures"
+reference = "A region whose request fails comes back as empty text, and the document is still `done`"
+evidence = "in the SDK it calls: [analysis §2.3](plans/00-reference-analysis.md#23-what-the-glm-ocr-sdk-actually-does-inside-parse-sdk)"
+defects = ["R8"]
+ours = "A failed element carries an error and no text, and a result with one is `partial` or `failed`"
+deviations = ["V5"]
+
+[[comparison]]
+aspect = "Storage"
+reference = "Each document is stored base64-encoded in a Redis hash that never expires; a status poll fetches the whole hash, payload included, until the job succeeds"
+evidence = "[`main.rs` 128–144](ref:client_rt_producer/src/main.rs#L128-L144), [188](ref:client_rt_producer/src/main.rs#L188), [`worker.py` 79–83](ref:client_rt_consumer/worker.py#L79-L83)"
+defects = ["R3", "R5"]
+ours = "Raw bytes behind a storage interface, an expiry on every key, and a status read that never touches the payload"
+deviations = ["V7"]
+
+[[comparison]]
+aspect = "Input"
+reference = "The file type is taken from the file name"
+evidence = "[`main.rs` 119](ref:client_rt_producer/src/main.rs#L119)"
+defects = ["R7"]
+ours = "The type judged by file signature (PDF, PNG or JPEG), within 10 MiB: the contract states it and the pipeline does it; the targets are to serve it"
+deviations = ["V18"]
+
+[[comparison]]
+aspect = "Layout"
+reference = "PP-DocLayoutV3 on PyTorch and `transformers`, on a GPU"
+evidence = "[`config.yaml` 194](ref:client_rt_consumer/config.yaml#L194), [`Dockerfile` 16–22](ref:client_rt_consumer/Dockerfile#L16-L22)"
+ours = "The model's ONNX export on ONNX Runtime, on CPU: about a sixth of the install size and two thirds of the memory"
+deviations = ["V19"]
+
+[[comparison]]
+aspect = "Checks"
+reference = "No tests, CI or lint configuration"
+evidence = "none in [the tree](https://github.com/neural-maze/production-ocr-course/tree/3271469)"
+defects = ["Q1", "Q2"]
+ours = "A protected `main`, with lint, strict types and tests required on every change, and a budget guard in front of GPU runs"
+deviations = ["V16"]
+
+[[comparison]]
+aspect = "Figures"
+reference = "The README's throughput figure is one published for a different model, GLM-OCR, not a measurement of its own stack"
+evidence = "[`README.md` 147](ref:README.md#L147), [analysis §4](plans/00-reference-analysis.md#4-claims-versus-what-the-code-does)"
+ours = "Each published figure measured, with its hardware, versions and command, and charts generated from committed result files"
+deviations = ["V11"]
 
 # The tech stack figure. `icon` names a file in logos/ (Simple Icons); without
 # one, the card shows a monogram of ours. `status` is "in use" or "planned",
@@ -253,14 +331,14 @@ status = "in use"
 group = "Toolchain"
 name = "Rust"
 icon = "rust"
-role = "Kubernetes API"
+role = "the API, a skeleton"
 status = "in use"
 
 [[stack]]
 group = "Toolchain"
 name = "Axum"
 monogram = "Ax"
-role = "HTTP framework"
+role = "/healthz so far"
 status = "in use"
 
 [[stack]]
@@ -362,9 +440,3 @@ icon = "envoyproxy"
 role = "keys, rate limits"
 status = "planned"
 milestones = [12]
-
-# Tapes in tapes/ whose GIF is not recorded yet, with the reason. The README
-# shows a placeholder for each until its GIF is committed.
-[[pending_tape]]
-tape = "parse.tape"
-reason = "records `slm-ocr parse`, which task 3.7 (#47) adds"
