@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: slm-ocr-pipeline
-  version: 1.0.0
+  version: 1.1.0
   summary: Submit a document, read its job, read its result.
   description: |
     The HTTP side of the contract that both targets satisfy. A document is a PDF
@@ -28,7 +28,8 @@ info:
     **Versioning.** `info.version` is a semantic version, and its major version
     is the `/v1` path prefix. A new optional response member, a new optional
     request field or header, a new operation and a new error `code` are
-    additive: each raises the minor version. Removing or renaming anything, a
+    additive: each raises the minor version. So does a new limit that refuses
+    documents an earlier version accepted. Removing or renaming anything, a
     new job `status` and a new major version of the result (`result.v2`) are
     breaking: they need a new `/vN` prefix. A new minor version of
     `result.v1` raises the minor version here.
@@ -57,13 +58,22 @@ paths:
         The checks run in this order, and the first that fails decides the
         answer: there is exactly one document (400), it is within the limit
         (413), its signature is of an accepted type (415), it can be opened
-        (422). A refused document gets no job. The one exception to the order:
-        a target may answer 413 to a request body over 10 MiB + 64 KiB
-        (10,551,296 bytes) before it reads the fields.
+        and is within the limits on its pages and pixels (422). A refused
+        document gets no job. The one exception to the order: a target may
+        answer 413 to a request body over 10 MiB + 64 KiB (10,551,296 bytes)
+        before it reads the fields.
 
         A PDF that needs a password to open cannot be opened. A PDF encrypted
         with only an owner password, which restricts printing or copying, opens
         without one and is accepted like any other PDF.
+
+        An image of more than 89,478,485 pixels, its width times its height, is
+        `unreadable_document`, however small it is as a file. A target may also
+        answer it for an image within that limit that has a side too long to
+        decode: a PNG more than 33,554,424 pixels wide, or a JPEG more than
+        65,500 pixels wide or high. A target may have a page limit, and then
+        refuses a PDF with more pages as `too_many_pages`. The value of that
+        limit is the target's configuration; the contract does not fix it.
       requestBody:
         required: true
         content:
@@ -225,10 +235,11 @@ components:
     UnreadableDocument:
       description: >-
         `unreadable_document`: the signature is that of an accepted type, but
-        the document cannot be opened. It does not parse (a truncated PNG or
-        JPEG, a PDF whose structure cannot be read), or it is a PDF that needs
-        a password to open. `too_many_pages` is reserved for a page limit that is not set
-        yet: no target returns it in this version.
+        the document cannot be opened, for example because it does not parse (a
+        truncated PNG or JPEG, a PDF whose structure cannot be read), because
+        it is a PDF that needs a password to open, or because it is an image of
+        more than 89,478,485 pixels. `too_many_pages`: the document is a PDF
+        with more pages than the target's page limit.
       content:
         application/problem+json:
           schema:
@@ -239,6 +250,7 @@ components:
                   code: {enum: [unreadable_document, too_many_pages]}
           examples:
             unreadable_document: {externalValue: examples/http/problem-unreadable-document.json}
+            too_many_pages: {externalValue: examples/http/problem-too-many-pages.json}
     JobNotFound:
       description: >-
         `job_not_found`: no job has this ID. Either there never was one, or it

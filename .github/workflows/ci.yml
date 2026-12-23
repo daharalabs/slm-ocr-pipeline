@@ -212,17 +212,17 @@ jobs:
       - name: just contract, expecting succeeded
         run: >-
           just contract http://127.0.0.1:18010 --expect-outcome succeeded
-          --poll-interval 0.2 --require-unfinished
+          --poll-interval 0.2 --require-unfinished --page-limit 500
 
       - name: just contract, expecting partial
         run: >-
           just contract http://127.0.0.1:18011 --expect-outcome partial
-          --poll-interval 0.2 --require-unfinished
+          --poll-interval 0.2 --require-unfinished --page-limit 500
 
       - name: just contract, expecting failed
         run: >-
           just contract http://127.0.0.1:18012 --expect-outcome failed
-          --poll-interval 0.2 --require-unfinished
+          --poll-interval 0.2 --require-unfinished --page-limit 500
 
       # Instances with no delays, so that the generated requests reach
       # results, which the delayed ones mostly answer with "not finished".

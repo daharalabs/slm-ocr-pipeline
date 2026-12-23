@@ -1,0 +1,6 @@
+{
+  "title": "Unprocessable Content",
+  "status": 422,
+  "detail": "The document has 501 pages, more than the limit of 500.",
+  "code": "too_many_pages"
+}
