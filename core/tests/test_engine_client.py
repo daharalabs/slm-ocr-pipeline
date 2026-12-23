@@ -537,6 +537,23 @@ async def test_the_overall_timeout_counts_the_attempts_before_it() -> None:
     assert raised.value.attempts == 3
 
 
+async def test_the_overall_timeout_covers_the_redirects_followed() -> None:
+    async def engine(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0.05)
+        return redirect()
+
+    async with EngineClient(
+        "http://engine:8000",
+        "test/recogniser",
+        transport=httpx.MockTransport(engine),
+        timeouts=Timeouts(overall=0.2),
+    ) as client:
+        with pytest.raises(EngineTimeoutError, match="overall timeout") as raised:
+            await read_page(client)
+
+    assert raised.value.attempts == 1
+
+
 @pytest.mark.parametrize(
     "failure",
     [httpx.ReadTimeout("slow"), httpx.WriteTimeout("slow"), httpx.PoolTimeout("busy")],
@@ -699,7 +716,7 @@ async def test_the_readiness_check_waits_out_a_cold_start() -> None:
     ] * 4
 
 
-@pytest.mark.parametrize("status", [303, 408, 429, 500, 502, 503, 504])
+@pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504])
 async def test_the_readiness_check_keeps_waiting_through(status: int) -> None:
     engine, time = ScriptedEngine(error(status), httpx.Response(200)), FakeTime()
 
@@ -805,3 +822,401 @@ async def test_a_readiness_request_that_hangs_is_abandoned_at_the_timeout() -> N
             await client.wait_until_ready(timeout=0.05)
 
     assert raised.value.attempts == 1
+
+
+# Modal answers a request that has run for 150 s with a 303 to the URL it was
+# sent to, with a query that names the running call (C61).
+FOLLOW_UP = "?__modal_function_call_id=fc-1"
+
+
+def redirect(location: str = FOLLOW_UP) -> httpx.Response:
+    return error(303, Location=location)
+
+
+async def test_a_303_is_followed_with_a_get_of_its_location() -> None:
+    engine, time = ScriptedEngine(redirect(), ok()), FakeTime()
+
+    async with EngineClient(
+        "http://engine:8000",
+        "test/recogniser",
+        headers={"Modal-Key": "wk-1", "Modal-Secret": "ws-2"},
+        transport=httpx.MockTransport(engine),
+        sleep=time.sleep,
+    ) as client:
+        completion = await read_page(client)
+
+    assert completion.text == "Total due: 42 EUR"
+    assert completion.attempts == 1  # A redirect followed is not another send.
+    assert time.sleeps == []
+    [sent, followed] = engine.requests
+    assert sent.method == "POST"
+    assert followed.method == "GET"
+    assert str(followed.url) == (
+        "http://engine:8000/v1/chat/completions?__modal_function_call_id=fc-1"
+    )
+    assert followed.headers["Modal-Key"] == "wk-1"
+    assert followed.headers["Modal-Secret"] == "ws-2"
+    assert followed.content == b""
+    assert "Content-Type" not in followed.headers
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [error(429), error(502), error(503), error(504), *CONNECTION_ERRORS],
+    ids=lambda failure: getattr(failure, "status_code", type(failure).__name__),
+)
+async def test_a_retry_after_a_redirect_repeats_the_get(
+    failure: httpx.Response | Exception,
+) -> None:
+    # Sending the POST again would start a second generation.
+    engine, time = ScriptedEngine(redirect(), failure, ok()), FakeTime()
+
+    async with client_for(engine, time) as client:
+        completion = await read_page(client)
+
+    assert completion.attempts == 2
+    assert [(request.method, request.url.query) for request in engine.requests] == [
+        ("POST", b""),
+        ("GET", b"__modal_function_call_id=fc-1"),
+        ("GET", b"__modal_function_call_id=fc-1"),
+    ]
+
+
+async def test_the_retries_of_a_redirected_request_are_counted_with_its_others() -> (
+    None
+):
+    engine = ScriptedEngine(error(503), redirect(), error(503))
+    time = FakeTime()
+
+    async with client_for(engine, time, RetryPolicy(max_attempts=3)) as client:
+        with pytest.raises(EngineUnavailableError) as raised:
+            await read_page(client)
+
+    assert raised.value.attempts == 3
+    assert [request.method for request in engine.requests] == [
+        "POST",
+        "POST",
+        "GET",
+        "GET",
+    ]
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://engine:8000/v1/chat/completions?id=1",
+        "http://elsewhere:8000/v1/chat/completions?id=1",
+        "http://engine:8001/v1/chat/completions?id=1",
+        "http://engine/v1/chat/completions?id=1",
+        "//elsewhere/v1/chat/completions?id=1",
+    ],
+    ids=["scheme", "host", "port", "default port", "no scheme"],
+)
+async def test_a_redirect_to_another_origin_is_an_error_and_sends_nothing_there(
+    location: str,
+) -> None:
+    engine, time = ScriptedEngine(redirect(location), ok()), FakeTime()
+
+    async with client_for(engine, time) as client:
+        with pytest.raises(EngineRejectedError, match=r"303.*another origin") as raised:
+            await read_page(client)
+
+    assert raised.value.status == 303
+    assert raised.value.attempts == 1
+    assert "elsewhere" not in str(raised.value)  # An answer is not quoted.
+    assert len(engine.requests) == 1
+    assert time.sleeps == []
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "?id=1",
+        "/v1/chat/completions?id=1",
+        "http://ENGINE:8000/v1/chat/completions?id=1",
+        "//engine:8000/v1/chat/completions?id=1",
+    ],
+)
+async def test_a_redirect_that_names_the_same_origin_another_way_is_followed(
+    location: str,
+) -> None:
+    engine, time = ScriptedEngine(redirect(location), ok()), FakeTime()
+
+    async with client_for(engine, time) as client:
+        await read_page(client)
+
+    assert str(engine.requests[1].url) == (
+        "http://engine:8000/v1/chat/completions?id=1"
+    )
+
+
+async def test_the_engines_own_credentials_in_its_url_go_with_a_followed_get() -> None:
+    engine = ScriptedEngine(
+        redirect("http://other:pw@engine:8000/v1/chat/completions?id=1"), ok()
+    )
+
+    async with EngineClient(
+        "http://someone:hunter2@engine:8000",
+        "test/recogniser",
+        transport=httpx.MockTransport(engine),
+    ) as client:
+        await read_page(client)
+
+    [sent, followed] = engine.requests
+    assert followed.headers["Authorization"] == sent.headers["Authorization"]
+
+
+async def test_credentials_in_a_location_do_not_replace_an_authorization_header() -> (
+    None
+):
+    # `httpx` would send the user and password of a URL as `Authorization`.
+    engine = ScriptedEngine(
+        redirect("http://a:b@engine:8000/v1/chat/completions?id=1"), ok()
+    )
+
+    async with EngineClient(
+        "http://engine:8000",
+        "test/recogniser",
+        headers={"Authorization": "Bearer ws-1"},
+        transport=httpx.MockTransport(engine),
+    ) as client:
+        await read_page(client)
+
+    [_, followed] = engine.requests
+    assert followed.headers["Authorization"] == "Bearer ws-1"
+
+
+async def test_a_call_follows_as_many_as_20_redirects() -> None:
+    engine, time = ScriptedEngine(*[redirect()] * 20, ok()), FakeTime()
+
+    async with client_for(engine, time) as client:
+        completion = await read_page(client)
+
+    assert completion.attempts == 1
+    assert len(engine.requests) == 21
+
+
+async def test_a_21st_redirect_of_one_call_is_an_error() -> None:
+    # Counted over the whole call, its retries included.
+    engine = ScriptedEngine(*[redirect()] * 15, error(503), *[redirect()] * 6, ok())
+    time = FakeTime()
+
+    async with client_for(engine, time) as client:
+        with pytest.raises(EngineRejectedError, match=r"more than 20.*303") as raised:
+            await read_page(client)
+
+    assert raised.value.status == 303
+    assert len(engine.requests) == 22
+
+
+async def test_each_call_has_its_own_20_redirects() -> None:
+    engine = ScriptedEngine(*[redirect()] * 20, ok(), *[redirect()] * 20, ok())
+    time = FakeTime()
+
+    async with client_for(engine, time) as client:
+        await read_page(client)
+        await read_page(client)
+
+    assert len(engine.requests) == 42
+
+
+async def test_a_redirect_to_what_is_not_a_url_does_not_send_the_post_again() -> None:
+    engine, time = ScriptedEngine(redirect("http://engine:port/x"), ok()), FakeTime()
+
+    async with client_for(engine, time) as client:
+        with pytest.raises(EngineError, match="not a URL") as raised:
+            await read_page(client)
+
+    assert raised.value.attempts == 1
+    assert len(engine.requests) == 1
+    assert "port" not in printed(raised.value)
+
+
+# Locations that `httpx` fails on with an exception of another kind: a host that
+# is not IDNA, and a scheme with no authority.
+UNREADABLE_LOCATIONS = [
+    "http://xn--a/x",
+    "//xn--a/x",
+    "http://xn--/x",
+    "mailto:x",
+    "http:elsewhere",
+]
+
+
+@pytest.mark.parametrize("location", UNREADABLE_LOCATIONS)
+@pytest.mark.parametrize("call", [read_page, EngineClient.wait_until_ready])
+async def test_a_location_that_httpx_cannot_read_is_an_engine_error(
+    call: Callable[[EngineClient], Awaitable[object]], location: str
+) -> None:
+    engine, time = ScriptedEngine(redirect(location), ok()), FakeTime()
+
+    async with client_for(engine, time) as client:
+        with pytest.raises(EngineError, match="not a URL") as raised:
+            await call(client)
+
+    assert raised.value.attempts == 1
+    assert len(engine.requests) == 1
+    assert time.sleeps == []
+    shown = printed(raised.value)
+    assert all(part not in shown for part in ("xn--", "mailto", "elsewhere"))
+
+
+@pytest.mark.parametrize("call", [read_page, EngineClient.wait_until_ready])
+async def test_an_engine_url_that_cannot_be_read_is_not_blamed_on_a_redirect(
+    call: Callable[[EngineClient], Awaitable[object]],
+) -> None:
+    engine = ScriptedEngine(ok())
+
+    async with EngineClient(
+        "http://xn--a", "test/recogniser", transport=httpx.MockTransport(engine)
+    ) as client:
+        with pytest.raises(UnicodeError):
+            await call(client)
+
+    assert engine.requests == []
+
+
+HEALTH_FOLLOW_UP = f"http://engine:8000/health{FOLLOW_UP}"
+
+
+async def test_the_readiness_check_does_not_wait_out_a_location_that_is_not_a_url() -> (
+    None
+):
+    location = "http://engine:secret-from-engine/x"
+    engine, time = ScriptedEngine(redirect(location), httpx.Response(200)), FakeTime()
+
+    async with client_for(engine, time) as client:
+        with pytest.raises(EngineError, match="not a URL") as raised:
+            await client.wait_until_ready()
+
+    assert raised.value.attempts == 1
+    assert len(engine.requests) == 1
+    assert time.sleeps == []
+    assert "secret-from-engine" not in printed(raised.value)
+
+
+async def test_the_readiness_check_follows_a_303_with_the_extra_headers() -> None:
+    engine = ScriptedEngine(redirect(), httpx.Response(200))
+
+    async with EngineClient(
+        "http://engine:8000",
+        "test/recogniser",
+        headers={"Modal-Key": "wk-1"},
+        transport=httpx.MockTransport(engine),
+    ) as client:
+        await client.wait_until_ready()
+
+    assert [(request.method, str(request.url)) for request in engine.requests] == [
+        ("GET", "http://engine:8000/health"),
+        ("GET", HEALTH_FOLLOW_UP),
+    ]
+    assert engine.requests[1].headers["Modal-Key"] == "wk-1"
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+async def test_the_readiness_check_does_not_wait_out_a_refusal_after_a_redirect(
+    status: int,
+) -> None:
+    engine, time = ScriptedEngine(redirect(), error(status)), FakeTime()
+
+    async with client_for(engine, time) as client:
+        with pytest.raises(EngineRejectedError) as raised:
+            await client.wait_until_ready()
+
+    assert raised.value.status == status
+    assert raised.value.attempts == 1
+    assert time.sleeps == []
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [error(503), httpx.ConnectError("refused"), httpx.ReadTimeout("slow")],
+    ids=["503", "ConnectError", "ReadTimeout"],
+)
+async def test_the_readiness_check_asks_again_after_a_redirect_that_failed(
+    failure: httpx.Response | Exception,
+) -> None:
+    engine = ScriptedEngine(redirect(), failure, httpx.Response(200))
+    time = FakeTime()
+
+    async with client_for(engine, time) as client:
+        await client.wait_until_ready(timeout=60, interval=2)
+
+    assert time.sleeps == [2]
+    assert [str(request.url) for request in engine.requests] == [
+        "http://engine:8000/health",
+        HEALTH_FOLLOW_UP,
+        "http://engine:8000/health",
+    ]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        error(300),
+        error(301, Location="/secret-from-engine"),
+        error(302, Location="/secret-from-engine"),
+        error(303),
+        error(304),
+        error(307, Location="/secret-from-engine"),
+        error(308, Location="http://secret-from-engine:8000/health"),
+    ],
+    ids=["300", "301", "302", "303 without Location", "304", "307", "308"],
+)
+async def test_the_readiness_check_does_not_wait_out_a_redirect_it_does_not_follow(
+    answer: httpx.Response,
+) -> None:
+    engine, time = ScriptedEngine(answer, httpx.Response(200)), FakeTime()
+
+    async with client_for(engine, time) as client:
+        with pytest.raises(EngineRejectedError) as raised:
+            await client.wait_until_ready()
+
+    assert str(raised.value).endswith(f"status {answer.status_code}")
+    assert raised.value.status == answer.status_code
+    assert raised.value.attempts == 1
+    assert len(engine.requests) == 1
+    assert time.sleeps == []
+    assert "secret-from-engine" not in printed(raised.value)
+
+
+async def test_the_readiness_check_sends_nothing_to_another_origin() -> None:
+    engine = ScriptedEngine(redirect("http://elsewhere:8000/health"), ok())
+    time = FakeTime()
+
+    async with client_for(engine, time) as client:
+        with pytest.raises(EngineRejectedError, match=r"303.*another origin") as raised:
+            await client.wait_until_ready()
+
+    assert "elsewhere" not in printed(raised.value)
+    assert len(engine.requests) == 1
+    assert time.sleeps == []
+
+
+async def test_each_readiness_question_follows_as_many_as_20_redirects() -> None:
+    engine = ScriptedEngine(
+        *[redirect()] * 20, error(503), *[redirect()] * 20, httpx.Response(200)
+    )
+    time = FakeTime()
+
+    async with client_for(engine, time) as client:
+        await client.wait_until_ready()
+
+    assert len(engine.requests) == 42
+
+
+async def test_a_21st_redirect_of_one_readiness_question_is_an_error() -> None:
+    engine = ScriptedEngine(*[redirect()] * 21, httpx.Response(200))
+    time = FakeTime()
+
+    async with client_for(engine, time) as client:
+        with pytest.raises(EngineRejectedError, match=r"more than 20.*303") as raised:
+            await client.wait_until_ready()
+
+    assert "__modal" not in printed(raised.value)
+    assert len(engine.requests) == 21
+    assert time.sleeps == []
+
+
+def test_the_read_timeout_is_longer_than_modals_150_s_and_the_overall_300_s() -> None:
+    assert Timeouts() == Timeouts(connect=10, read=180, overall=300)

@@ -41,7 +41,7 @@ from typing import Self, cast
 
 import httpx
 
-from slm_ocr.engine import EngineClient
+from slm_ocr.engine import EngineClient, Timeouts
 from slm_ocr.pipeline import layout_onnx, models
 from slm_ocr.pipeline.assembly import ReadPage, ReadRegion, assemble, element_id
 from slm_ocr.pipeline.config import PipelineConfig, Shape
@@ -244,6 +244,10 @@ class Pipeline:
                     name: value.get_secret_value()
                     for name, value in config.engine.headers.items()
                 },
+                timeouts=Timeouts(
+                    read=config.engine.read_timeout,
+                    overall=config.engine.overall_timeout,
+                ),
                 transport=transport,
             )
             recogniser = EngineRecogniser(

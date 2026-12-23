@@ -25,7 +25,12 @@ from typing import TYPE_CHECKING, NoReturn, TextIO, cast
 import httpx
 from pydantic import SecretStr, ValidationError
 
-from slm_ocr.engine import EngineError, EngineTimeoutError, check_headers
+from slm_ocr.engine import (
+    EngineError,
+    EngineTimeoutError,
+    Timeouts,
+    check_headers,
+)
 from slm_ocr.pipeline import models
 from slm_ocr.pipeline.config import PipelineConfig, Shape
 from slm_ocr.pipeline.documents import MAX_DOCUMENT_BYTES, DocumentConfig
@@ -212,6 +217,23 @@ _SETTINGS = (
         "the token limit of a response, in place of the profile's",
     ),
     _WAIT_READY,
+    _Setting(
+        "--read-timeout",
+        "SLM_OCR_READ_TIMEOUT",
+        _seconds,
+        ("engine", "read_timeout"),
+        "SECONDS",
+        f"how long to wait for the engine to send more (default: {Timeouts.read:g})",
+    ),
+    _Setting(
+        "--overall-timeout",
+        "SLM_OCR_OVERALL_TIMEOUT",
+        _seconds,
+        ("engine", "overall_timeout"),
+        "SECONDS",
+        "how long one recognition request may take, its retries and redirects "
+        f"included (default: {Timeouts.overall:g})",
+    ),
 )
 
 _HEADER_FLAG = "--engine-header"

@@ -82,6 +82,8 @@ CASES: dict[str, tuple[object, str]] = {
     "engine.base_url": ("http://elsewhere:8000", "requests"),
     "engine.model": ("another/recogniser", "requests"),
     "engine.headers": ({"X-Tag": SecretStr("tag")}, "requests"),
+    "engine.read_timeout": (30, "requests"),
+    "engine.overall_timeout": (0.05, "outcome"),  # The engine takes 0.1 s.
     "recognition.profile": ("qwen3.5-4b", "requests"),
     "recognition.crop_margin": (5, "requests"),
     "recognition.max_tokens": (99, "requests"),
@@ -203,6 +205,7 @@ async def observed(
         sent = {
             "url": str(request.url),
             "tag": request.headers.get("X-Tag"),
+            "timeouts": request.extensions["timeout"],
             "image": image_size(image["image_url"]["url"]),
             "media": image["image_url"]["url"].partition(";")[0],
             "prompt": prompt["text"],
