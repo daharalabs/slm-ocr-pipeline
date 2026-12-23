@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use redis::AsyncCommands;
 use serde_json::Value;
 use slm_ocr_api::problem::Problem;
-use slm_ocr_api::store::{JobId, JobStore, RecordTime};
+use slm_ocr_api::store::{JobId, JobStore, RecordTime, StoreError};
 use support::{Valkey, config};
 
 #[derive(Clone, Default)]
@@ -44,7 +44,7 @@ async fn a_line_about_a_job_is_one_json_object_holding_its_id() {
         tracing::subscriber::set_default(slm_ocr_api::logging::subscriber(move || writer.clone()));
 
     store.enqueue(&queued, RecordTime::now()).await.unwrap();
-    let _ = Problem::from(store.record(&broken).await.unwrap_err());
+    let _ = Problem::for_job(&broken, &store.record(&broken).await.unwrap_err());
     drop(logs);
 
     let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
@@ -57,4 +57,31 @@ async fn a_line_about_a_job_is_one_json_object_holding_its_id() {
     assert_eq!(lines[0]["level"], "INFO");
     assert_eq!(lines[1]["job_id"], broken.as_str());
     assert_eq!(lines[1]["level"], "ERROR");
+}
+
+#[test]
+fn every_store_failure_is_logged_with_the_job_it_was_for() {
+    let failures = [
+        StoreError::PoolTimeout,
+        StoreError::Pool("closed".to_owned()),
+        StoreError::Server(redis::RedisError::from(std::io::Error::other("reset"))),
+    ];
+    for failure in failures {
+        let job_id = JobId::random();
+        let shown = failure.to_string();
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let logs = tracing::subscriber::set_default(slm_ocr_api::logging::subscriber(move || {
+            writer.clone()
+        }));
+
+        let problem = Problem::for_job(&job_id, &failure);
+        drop(logs);
+
+        assert_eq!(problem.code(), Some("service_unavailable"), "{shown}");
+        let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        let line: Value = serde_json::from_str(text.trim_end()).unwrap();
+        assert_eq!(line["job_id"], job_id.as_str(), "{text}");
+        assert_eq!(line["error"], shown, "{text}");
+    }
 }

@@ -37,9 +37,14 @@ impl Api {
     /// Start the API on a free port against the server at `url`, and wait until
     /// it listens.
     fn start(url: &str) -> Self {
-        let mut process = command(&[("API_LISTEN_ADDR", "127.0.0.1:0"), ("API_REDIS_URL", url)])
-            .spawn()
-            .unwrap();
+        Self::start_with(url, &[])
+    }
+
+    /// [`Api::start`] with the variables of `vars` too.
+    fn start_with(url: &str, vars: &[(&str, &str)]) -> Self {
+        let mut all = vec![("API_LISTEN_ADDR", "127.0.0.1:0"), ("API_REDIS_URL", url)];
+        all.extend_from_slice(vars);
+        let mut process = command(&all).spawn().unwrap();
         let output = BufReader::new(process.stdout.take().unwrap());
         let (sender, address) = mpsc::channel();
         // Keeps reading, so that the process is never held up by a full pipe.
@@ -62,6 +67,16 @@ impl Api {
     /// The status and body of `GET path`.
     fn get(&self, path: &str) -> (u16, String) {
         get(self.address, path)
+    }
+
+    /// Send SIGTERM, as a cluster does to stop a container.
+    #[cfg(unix)]
+    fn terminate(&self) {
+        let killed = Command::new("kill")
+            .args(["-TERM", &self.process.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(killed.success());
     }
 
     fn exit_status(&mut self, within: Duration) -> ExitStatus {
@@ -288,11 +303,7 @@ fn sigterm_lets_the_request_in_flight_finish_and_exits_0() {
         .expect("the request did not reach the job store");
 
     let asked = Instant::now();
-    let killed = Command::new("kill")
-        .args(["-TERM", &api.process.id().to_string()])
-        .status()
-        .unwrap();
-    assert!(killed.success());
+    api.terminate();
 
     let (status, body) = request.join().unwrap();
     assert_eq!(status, 503, "{body}");
@@ -302,6 +313,26 @@ fn sigterm_lets_the_request_in_flight_finish_and_exits_0() {
         "the request was not in flight"
     );
     assert_eq!(api.exit_status(Duration::from_secs(10)).code(), Some(0));
+}
+
+#[cfg(unix)]
+#[test]
+fn sigterm_does_not_wait_for_a_request_that_stalls_past_the_drain_deadline() {
+    let url = format!("redis://127.0.0.1:{}", support::free_port());
+    let mut api = Api::start_with(&url, &[("API_SHUTDOWN_TIMEOUT", "1")]);
+    // A request whose head never ends.
+    let mut stalled = TcpStream::connect(api.address).unwrap();
+    write!(stalled, "GET /healthz HTTP/1.1\r\nHost: api\r\n").unwrap();
+    // Connections are accepted in turn, so the stalled one is being read once
+    // a later one has been answered.
+    assert_eq!(api.get("/healthz").0, 200);
+
+    let asked = Instant::now();
+    api.terminate();
+
+    assert_eq!(api.exit_status(Duration::from_secs(10)).code(), Some(0));
+    let took = asked.elapsed();
+    assert!(took >= Duration::from_secs(1), "{took:?}");
 }
 
 /// The log of an API that is expected to stop by itself.
@@ -317,6 +348,7 @@ fn stopped_by(vars: &[(&str, &str)]) -> Value {
 fn an_invalid_value_of_any_variable_stops_the_api_naming_it() {
     for (variable, value) in [
         ("API_LISTEN_ADDR", "localhost"),
+        ("API_SHUTDOWN_TIMEOUT", "0"),
         ("API_REDIS_URL", "http://localhost"),
         ("API_REDIS_POOL_SIZE", "0"),
         ("API_REDIS_POOL_TIMEOUT", "soon"),

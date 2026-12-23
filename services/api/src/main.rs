@@ -1,11 +1,13 @@
 //! Serve the API, configured by the `API_*` variables, until SIGTERM.
 
+use std::future::IntoFuture;
 use std::process::ExitCode;
 
 use slm_ocr_api::config::Config;
 use slm_ocr_api::store::JobStore;
 use slm_ocr_api::{health, logging};
 use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -44,10 +46,25 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(address = %listener.local_addr()?, "listening");
 
     // On the signal, no more connections are taken, and the requests in flight
-    // are finished.
-    axum::serve(listener, slm_ocr_api::router(store))
-        .with_graceful_shutdown(stop)
-        .await?;
+    // are finished, but not past the drain's deadline: one that stalls would
+    // otherwise hold the process until it is killed.
+    let (signalled, signal) = oneshot::channel();
+    let serving =
+        axum::serve(listener, slm_ocr_api::router(store)).with_graceful_shutdown(async move {
+            stop.await;
+            let _ = signalled.send(());
+        });
+    let deadline = async {
+        if signal.await.is_ok() {
+            tokio::time::sleep(config.shutdown_timeout).await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::select! {
+        served = serving.into_future() => served?,
+        () = deadline => tracing::warn!("requests were still open at the drain deadline"),
+    }
     tracing::info!("stopped");
     Ok(())
 }

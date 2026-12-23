@@ -81,7 +81,10 @@ async fn a_document_over_10_mib_is_refused_and_nothing_is_stored() {
     let mut server = valkey.connection().await;
     let keys: Vec<String> = server.keys("*").await.unwrap();
     assert!(keys.is_empty(), "{keys:?}");
-    assert_eq!(Problem::from(error).status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        Problem::for_job(&job_id, &error).status(),
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
 }
 
 #[tokio::test]
@@ -399,7 +402,7 @@ async fn a_record_that_cannot_be_read_is_an_error_and_not_a_job() {
         );
         assert!(error.to_string().contains(&job_id.to_string()), "{error}");
         assert_eq!(
-            Problem::from(error).status(),
+            Problem::for_job(&job_id, &error).status(),
             StatusCode::INTERNAL_SERVER_ERROR
         );
     }
@@ -484,7 +487,7 @@ async fn a_full_server_refuses_the_write_and_keeps_what_it_has() {
     }
     let error = refused.expect("16 MiB were written to a server limited to 8 MiB");
     assert!(error.to_string().contains("OOM"), "{error}");
-    let problem = Problem::from(error);
+    let problem = Problem::for_job(&JobId::random(), &error);
     assert_eq!(problem.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(problem.code(), Some("service_unavailable"));
 
@@ -501,7 +504,7 @@ async fn a_full_server_refuses_the_write_and_keeps_what_it_has() {
     let late = JobId::random();
     let error = store.enqueue(&late, RecordTime::now()).await.unwrap_err();
     assert_eq!(
-        Problem::from(error).status(),
+        Problem::for_job(&late, &error).status(),
         StatusCode::SERVICE_UNAVAILABLE
     );
     assert_eq!(store.record(&late).await.unwrap(), None);
@@ -572,7 +575,7 @@ async fn an_operation_that_gets_no_connection_in_time_fails_as_unavailable() {
         .unwrap_err();
 
     assert!(matches!(error, StoreError::PoolTimeout), "{error:?}");
-    let problem = Problem::from(error);
+    let problem = Problem::for_job(&JobId::random(), &error);
     assert_eq!(problem.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(problem.code(), Some("service_unavailable"));
 }
@@ -616,10 +619,11 @@ async fn an_unreachable_server_is_unavailable() {
     let url = format!("redis://127.0.0.1:{}", support::free_port());
     let store = JobStore::new(&config(&url, &[])).unwrap();
 
-    let error = store.record(&JobId::random()).await.unwrap_err();
+    let job_id = JobId::random();
+    let error = store.record(&job_id).await.unwrap_err();
 
     assert_eq!(
-        Problem::from(error).status(),
+        Problem::for_job(&job_id, &error).status(),
         StatusCode::SERVICE_UNAVAILABLE
     );
 }

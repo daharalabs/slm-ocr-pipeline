@@ -16,7 +16,7 @@ curl -i http://127.0.0.1:8080/readyz
 
 `just valkey` runs the `valkey` service of [`compose.yaml`](../compose.yaml) on `127.0.0.1:16379`, which is where the API looks by default. `SLM_OCR_VALKEY_PORT` changes the port and `SLM_OCR_VALKEY_MAXMEMORY` the memory limit (512 MiB). The server has no password, so it listens on the loopback interface only. Ctrl-C stops it, and `docker compose --profile valkey down --volumes` removes it and its data.
 
-On SIGTERM the API takes no more connections, finishes the requests in flight and exits with status 0. Windows, a development platform only, has no SIGTERM, and there Ctrl-C does the same.
+On SIGTERM the API takes no more connections, finishes the requests in flight and exits with status 0. It waits for them `API_SHUTDOWN_TIMEOUT` seconds at most, 25 by default: what is still open then is dropped, the log says so, and the status is still 0. While it serves, no time limit applies to the head of a request, so a client that never ends one keeps its connection open. Windows, a development platform only, has no SIGTERM, and there Ctrl-C does the same.
 
 ## Health
 
@@ -36,6 +36,7 @@ The API starts whether or not the job store is there. Until it is, `/readyz` ans
 | Variable | Default | What it sets |
 |---|---|---|
 | `API_LISTEN_ADDR` | `127.0.0.1:8080` | Where the API listens, as `host:port` |
+| `API_SHUTDOWN_TIMEOUT` | 25 | The longest, in seconds, the requests in flight may take to finish after SIGTERM |
 | `API_REDIS_URL` | `redis://127.0.0.1:16379` | The job store's server: `redis://`, `valkey://` or `redis+unix://`. A password in the URL is used, and the URL is never logged. TLS is not built in, so `rediss://` is refused. |
 | `API_REDIS_POOL_SIZE` | 16 | The most connections to the job store |
 | `API_REDIS_POOL_TIMEOUT` | 5 | The longest wait, in seconds, for a connection from the pool; then 503 |

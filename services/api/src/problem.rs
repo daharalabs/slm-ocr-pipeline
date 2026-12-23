@@ -5,7 +5,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
-use crate::store::StoreError;
+use crate::store::{JobId, StoreError};
 
 const CONTENT_TYPE: &str = "application/problem+json";
 
@@ -102,6 +102,24 @@ impl Problem {
         )
     }
 
+    /// What the client is told when the job store fails on job `job_id`. The
+    /// cause goes to the log only, on a line that names the job. There is no
+    /// conversion without the job, so that none can be left out.
+    #[must_use]
+    pub fn for_job(job_id: &JobId, error: &StoreError) -> Self {
+        match error {
+            StoreError::CorruptRecord { .. } => {
+                tracing::error!(job_id = %job_id, error = %error, "the job record cannot be read");
+                Self::internal_error()
+            }
+            StoreError::DocumentTooLarge { .. } => Self::document_too_large(),
+            StoreError::PoolTimeout | StoreError::Pool(_) | StoreError::Server(_) => {
+                tracing::warn!(job_id = %job_id, error = %error, "the job store is unavailable");
+                Self::service_unavailable("Job storage cannot be reached. Try again later.")
+            }
+        }
+    }
+
     /// 404 for a path the contract does not have.
     #[must_use]
     pub fn not_found() -> Self {
@@ -137,24 +155,6 @@ fn title(status: StatusCode) -> &'static str {
         StatusCode::PAYLOAD_TOO_LARGE => "Content Too Large",
         StatusCode::UNPROCESSABLE_ENTITY => "Unprocessable Content",
         _ => status.canonical_reason().unwrap_or("Error"),
-    }
-}
-
-/// What the client is told about a store failure. The cause goes to the log
-/// only.
-impl From<StoreError> for Problem {
-    fn from(error: StoreError) -> Self {
-        match &error {
-            StoreError::CorruptRecord { job_id, .. } => {
-                tracing::error!(job_id = %job_id, error = %error, "the job record cannot be read");
-                Self::internal_error()
-            }
-            StoreError::DocumentTooLarge { .. } => Self::document_too_large(),
-            StoreError::PoolTimeout | StoreError::Pool(_) | StoreError::Server(_) => {
-                tracing::warn!(error = %error, "the job store is unavailable");
-                Self::service_unavailable("Job storage cannot be reached. Try again later.")
-            }
-        }
     }
 }
 

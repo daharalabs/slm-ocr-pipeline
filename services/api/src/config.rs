@@ -16,6 +16,9 @@ const MAX_AT_ONCE: u32 = 10_000;
 pub struct Config {
     /// `API_LISTEN_ADDR`: where the API listens, as `host:port`.
     pub listen_addr: String,
+    /// `API_SHUTDOWN_TIMEOUT`: the longest the requests in flight may take to
+    /// finish once the API is told to stop.
+    pub shutdown_timeout: Duration,
     /// `API_REDIS_URL`: the job store's server.
     pub redis_url: RedisUrl,
     /// `API_REDIS_POOL_SIZE`: the most connections to the job store.
@@ -91,6 +94,8 @@ impl Config {
             listen_addr: vars.read("API_LISTEN_ADDR", listen_addr, || {
                 "127.0.0.1:8080".to_owned()
             })?,
+            shutdown_timeout: vars
+                .read("API_SHUTDOWN_TIMEOUT", seconds, || Duration::from_secs(25))?,
             redis_url: vars.read("API_REDIS_URL", redis_url, || {
                 RedisUrl("redis://127.0.0.1:16379".to_owned())
             })?,
