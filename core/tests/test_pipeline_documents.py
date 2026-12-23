@@ -294,6 +294,27 @@ def test_a_pdf_page_without_a_finite_size_is_unreadable() -> None:
     assert str(error) == "a page of the PDF has no finite size"
 
 
+# A page is what its crop box keeps of its media box, and these keep nothing: the
+# first misses the media box, the second only touches one of its edges. A result
+# cannot describe such a page, so the whole document is refused.
+@pytest.mark.parametrize(
+    "crop_box",
+    [
+        pytest.param(b"[200 200 300 300]", id="misses-the-media-box"),
+        pytest.param(b"[100 0 200 100]", id="touches-one-edge"),
+    ],
+)
+def test_a_pdf_with_a_page_of_no_area_is_unreadable(crop_box: bytes) -> None:
+    empty = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /CropBox %s >>"
+    tree = b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>"
+    document = pdf_of([CATALOGUE, tree, BLANK_PAGE, empty % crop_box])
+
+    error = refusal(document)
+
+    assert error.code == ErrorCode.UNREADABLE_DOCUMENT
+    assert str(error) == "a page of the PDF has no area"
+
+
 def palette_png(*chunks: bytes) -> bytes:
     """A palette PNG of four pixels of colour 0, with these chunks before them."""
     header = struct.pack(">IIBBBBB", 4, 1, 8, 3, 0, 0, 0)
@@ -742,17 +763,23 @@ def test_pdfium_reads_what_a_page_holds_only_under_its_lock(
 
     def watch(owner: type, name: str) -> None:
         call = getattr(owner, name)
+        # With the class, as three of them have a ``close``.
+        watched_as = f"{owner.__name__}.{name}"
 
         def watched(*args: Any, **kwargs: Any) -> Any:
-            calls.add((name, documents._PDFIUM_LOCK.locked()))
+            calls.add((watched_as, documents._PDFIUM_LOCK.locked()))
             return call(*args, **kwargs)
 
         monkeypatch.setattr(owner, name, watched)
 
+    watch(pdfium.PdfDocument, "__init__")
+    watch(pdfium.PdfDocument, "__getitem__")
+    watch(pdfium.PdfDocument, "close")
     watch(pdfium.PdfPage, "get_textpage")
     watch(pdfium.PdfTextPage, "count_chars")
     watch(pdfium.PdfTextPage, "close")
     watch(pdfium.PdfPage, "get_bbox")
+    watch(pdfium.PdfPage, "close")
     watch(pdfium.PdfObject, "get_bounds")
     watch(pdfium.PdfObject, "get_matrix")
     get_objects = pdfium.PdfPage.get_objects
@@ -760,23 +787,30 @@ def test_pdfium_reads_what_a_page_holds_only_under_its_lock(
     def objects(*args: Any, **kwargs: Any) -> Any:
         # A generator, which calls PDFium each time it is asked for the next.
         for item in get_objects(*args, **kwargs):
-            calls.add(("get_objects", documents._PDFIUM_LOCK.locked()))
+            calls.add(("PdfPage.get_objects", documents._PDFIUM_LOCK.locked()))
             yield item
 
     monkeypatch.setattr(pdfium.PdfPage, "get_objects", objects)
 
-    content_of(picture_in_forms())
+    document = open_document(picture_in_forms())
+    calls.clear()  # So that only the calls that read the page are judged.
+
+    document.page_content(1)
 
     assert calls == {
         (name, True)
         for name in (
-            "get_textpage",
-            "count_chars",
-            "close",
-            "get_bbox",
-            "get_objects",
-            "get_bounds",
-            "get_matrix",
+            "PdfDocument.__init__",
+            "PdfDocument.__getitem__",
+            "PdfDocument.close",
+            "PdfPage.get_textpage",
+            "PdfTextPage.count_chars",
+            "PdfTextPage.close",
+            "PdfPage.get_bbox",
+            "PdfPage.close",
+            "PdfPage.get_objects",
+            "PdfObject.get_bounds",
+            "PdfObject.get_matrix",
         )
     }
 
@@ -929,15 +963,6 @@ def test_the_coverage_is_of_the_part_of_the_page_that_shows(
     document = page_of(picture(0, 0, 50, 200), page)
 
     assert coverage(document) == pytest.approx(share, abs=0.01)
-
-
-def test_a_page_with_no_area_has_no_coverage() -> None:
-    # A crop box that misses the media box leaves a page of 0 x 0 points.
-    document = page_of(
-        picture(0, 0, 50, 50), b"/MediaBox [0 0 100 100] /CropBox [200 200 300 300]"
-    )
-
-    assert coverage(document) == 0
 
 
 # 10^38 twice over, which the 32-bit floats PDFium works in cannot hold.

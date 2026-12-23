@@ -132,7 +132,12 @@ class PageImage:
 
 @dataclass(frozen=True, kw_only=True)
 class PageContent:
-    """What a document's file says one of its pages holds."""
+    """What a document's file says one of its pages holds.
+
+    Neither field counts annotations or form fields, although ``render`` draws
+    them: the values of a filled form, or a picture in a stamp, can show on the
+    page image of a page for which both are 0.
+    """
 
     text_characters: int
     """In the text layer of a PDF page, as PDFium counts them: with the spaces
@@ -142,7 +147,12 @@ class PageContent:
     image_coverage: float
     """The share of the page as it shows (its crop box) that the bounding boxes
     of its image objects cover, in [0, 1], to the nearest 1/256 of each side.
-    An image document's page is all picture, so 1."""
+    An image document's page is all picture, so 1.
+
+    A clip path is not applied, so a clipped picture counts its whole box, and a
+    picture turned by other than a right angle counts its upright box. Pictures
+    in tiling patterns are not counted, nor are those inside more than 14 nested
+    forms (pypdfium2's default depth of 15)."""
 
 
 class _Type(StrEnum):
@@ -255,6 +265,10 @@ def _pdf_pages(data: bytes, config: DocumentConfig) -> tuple[DocumentPage, ...]:
             # and such a page can be neither described nor rendered.
             if not all(math.isfinite(side) for size in sizes for side in size):
                 raise UnreadableDocumentError("a page of the PDF has no finite size")
+            # A crop box that misses the media box, or only touches it, leaves
+            # nothing to render or to describe in a result.
+            if any(side <= 0 for size in sizes for side in size):
+                raise UnreadableDocumentError("a page of the PDF has no area")
     except pdfium.PdfiumError as error:
         raise _unreadable_pdf() from error
     return tuple(
@@ -324,9 +338,6 @@ def _box_on_page(item: pdfium.PdfObject) -> _Box:
 def _coverage(boxes: list[_Box], page: _Box) -> float:
     """The share of ``page`` that ``boxes`` cover, what overlaps counted once."""
     left, bottom, right, top = page
-    # A crop box that misses the media box leaves a page with no area.
-    if right <= left or top <= bottom:
-        return 0.0
     # Marked on a grid, so that the work a page can ask for grows only in step
     # with its boxes. Each edge goes to the nearest line, so that pictures that
     # share an edge leave no gap, however thin they are.
