@@ -31,16 +31,14 @@ MAX_IMAGE_PIXELS = 89_478_485
 """An image with more pixels is refused before they are decoded. It is Pillow's
 own limit, above which Pillow warns of a decompression bomb."""
 
-MAX_IMAGE_BYTES = 4 * MAX_IMAGE_PIXELS
-"""An image that decodes to more bytes is refused before it is decoded. It is
-what ``MAX_IMAGE_PIXELS`` pixels of 8 bits in four channels take, so only an
-image of 16-bit colour can be over it and not over that."""
-
-# The bytes a pixel takes between the file and 8-bit RGB, at its widest. For an
-# 8-bit image that is four, as RGBA. Of the raw modes of a PNG's 16-bit samples,
-# these two are wider. A JPEG's samples all have 8 bits.
-_PIXEL_BYTES = 4
-_WIDE_PIXEL_BYTES = {"RGB;16B": 6, "RGBA;16B": 8}
+# Pillow counts the bits of a row in a C int: for a row of more than
+# `_C_INT_MAX // bits - 7` pixels it raises `MemoryError`, however much memory
+# there is (`_setimage` in its `src/decode.c`). `bits` is what a pixel takes in the
+# raw mode that the file is decoded from. These are the raw modes of a PNG with
+# more than 16. No other can reach such a row within `MAX_IMAGE_PIXELS`, and nor
+# can a JPEG, which is at most 65,535 pixels wide.
+_C_INT_MAX = 2**31 - 1
+_ROW_BITS = {"RGB": 24, "RGBA": 32, "LA;16B": 32, "RGB;16B": 48, "RGBA;16B": 64}
 
 # PDFium renders `ceil(size * scale)` pixels, and floating point can put a whole
 # number of pixels a hair over. A scale this much smaller keeps it whole.
@@ -421,16 +419,16 @@ def _rescale_transparent_colour(image: Image.Image, bit_depth: int) -> None:
         image.info["transparency"] = tuple(sample >> 8 for sample in key)
 
 
-def _decoded_bytes(image: ImageFile.ImageFile) -> int:
-    """The bytes that the pixels of ``image``, opened but not yet decoded, can
-    take, as its header describes them."""
-    width, height = image.size
-    # The raw mode of each tile says how the file holds its samples.
-    widest = max(
-        (_WIDE_PIXEL_BYTES.get(str(tile.args), _PIXEL_BYTES) for tile in image.tile),
-        default=_PIXEL_BYTES,
-    )
-    return width * height * widest
+def _too_wide_to_decode(image: ImageFile.ImageFile) -> bool:
+    """Whether ``image``, opened but not yet decoded, has a row longer than
+    Pillow can decode."""
+    for tile in image.tile:
+        # A tile is what is decoded, and an animated PNG can make its first frame
+        # narrower than the image. Its raw mode says how the file holds it.
+        left, _, right, _ = tile.extents or (0, 0, *image.size)
+        if right - left > _C_INT_MAX // _ROW_BITS.get(str(tile.args), 16) - 7:
+            return True
+    return False
 
 
 def _load_image(data: bytes, document_type: _Type) -> Image.Image:
@@ -453,11 +451,9 @@ def _load_image(data: bytes, document_type: _Type) -> Image.Image:
         raise UnreadableDocumentError(
             f"the image is {width} x {height} pixels, more than {MAX_IMAGE_PIXELS}"
         )
-    size = _decoded_bytes(image)
-    if size > MAX_IMAGE_BYTES:
+    if _too_wide_to_decode(image):
         raise UnreadableDocumentError(
-            f"the image is {width} x {height} pixels, {size} bytes decoded, "
-            f"more than {MAX_IMAGE_BYTES}"
+            f"the image is {width} x {height} pixels, too wide to decode"
         )
     try:
         # Decodes the pixels: a truncated file has an intact header.
@@ -467,8 +463,8 @@ def _load_image(data: bytes, document_type: _Type) -> Image.Image:
         # Converted here, so when the document is opened: a palette that is
         # missing or does not fit its transparencies shows only now.
         return _to_rgb(_upright(image))
-    # `MemoryError` too: Pillow raises it for a row of more bits than a C int
-    # counts, which a document within every limit can have.
+    except MemoryError:
+        raise
     except Exception as error:
         raise UnreadableDocumentError(unreadable) from error
 

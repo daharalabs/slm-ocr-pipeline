@@ -270,86 +270,80 @@ def blank_png(width: int, height: int, depth: int, colour_type: int) -> bytes:
     )
 
 
-# At the pixel limit, in a file of 700 KB.
-def test_an_image_too_large_to_decode_is_unreadable() -> None:
+# The file of issue #86: at the pixel limit, in 700 KB.
+def test_a_very_wide_16_bit_image_is_unreadable() -> None:
     error = refusal(blank_png(89_478_485, 1, 16, 6))
 
     assert error.code == ErrorCode.UNREADABLE_DOCUMENT
-    assert str(error) == (
-        "the image is 89478485 x 1 pixels, 715827880 bytes decoded, more than 357913940"
+    assert str(error) == "the image is 89478485 x 1 pixels, too wide to decode"
+
+
+# The widest row Pillow decodes, 2,147,483,647 // bits a pixel - 7, for each kind
+# of PNG that can be wider than that within the pixel limit.
+WIDEST_ROWS = [
+    pytest.param(8, 2, 89_478_478, id="rgb"),
+    pytest.param(8, 6, 67_108_856, id="rgba"),
+    pytest.param(16, 4, 67_108_856, id="16-bit-grey-and-alpha"),
+    pytest.param(16, 2, 44_739_235, id="16-bit-rgb"),
+    pytest.param(16, 6, 33_554_424, id="16-bit-rgba"),
+]
+
+
+@pytest.mark.parametrize(("depth", "colour_type", "widest"), WIDEST_ROWS)
+def test_an_image_one_pixel_too_wide_to_decode_is_unreadable(
+    depth: int, colour_type: int, widest: int
+) -> None:
+    error = refusal(image_header(widest + 1, 1, depth, colour_type))
+
+    assert error.code == ErrorCode.UNREADABLE_DOCUMENT
+    assert str(error) == f"the image is {widest + 1} x 1 pixels, too wide to decode"
+
+
+@pytest.mark.parametrize(("depth", "colour_type", "widest"), WIDEST_ROWS)
+def test_an_image_as_wide_as_can_be_decoded_is_accepted(
+    depth: int, colour_type: int, widest: int
+) -> None:
+    document = open_document(blank_png(widest, 1, depth, colour_type))
+
+    assert (document.pages[0].width, document.pages[0].height) == (widest, 1)
+
+
+# An animated PNG's first frame may be narrower than the image, and it is the
+# frame's rows that are decoded.
+def test_a_wide_image_with_a_narrow_first_frame_is_accepted() -> None:
+    # 4 x 1 pixels at the left edge, shown for 1/1 s.
+    frame = struct.pack(">IIIIIHHBB", 0, 4, 1, 0, 0, 1, 1, 0, 0)
+    document = (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 89_478_479, 1, 8, 2, 0, 0, 0))
+        + png_chunk(b"acTL", struct.pack(">II", 1, 0))
+        + png_chunk(b"fcTL", frame)
+        + png_chunk(b"IDAT", zlib.compress(bytes(13)))
+        + png_chunk(b"IEND", b"")
     )
 
+    assert open_document(document).pages[0].width == 89_478_479
 
-# 357,913,940 bytes is the limit: 8 bytes a pixel as 16-bit RGBA, 6 as 16-bit RGB.
+
+# The 16-bit worst cases that task 7.3 of the milestone 7 breakdown has the API
+# accept.
 @pytest.mark.parametrize(
-    ("document", "decoded"),
+    ("width", "height"),
     [
-        pytest.param(
-            image_header(22_369_622, 2, 16, 6),
-            "22369622 x 2 pixels, 357913952 bytes",
-            id="rgba",
-        ),
-        pytest.param(
-            image_header(4_971_027, 12, 16, 2),
-            "4971027 x 12 pixels, 357913944 bytes",
-            id="rgb",
-        ),
+        pytest.param(9_459, 9_459, id="square"),
+        pytest.param(11_184_810, 8, id="wide"),
+        pytest.param(8, 11_184_810, id="tall"),
     ],
 )
-def test_a_16_bit_image_just_over_the_byte_limit_is_unreadable(
-    document: bytes, decoded: str
+def test_a_16_bit_rgba_image_at_the_pixel_limit_is_accepted(
+    width: int, height: int
 ) -> None:
-    error = refusal(document)
+    document = open_document(blank_png(width, height, 16, 6))
 
-    assert error.code == ErrorCode.UNREADABLE_DOCUMENT
-    assert str(error) == f"the image is {decoded} decoded, more than 357913940"
-
-
-def test_a_16_bit_image_just_under_the_byte_limit_is_accepted() -> None:
-    # 357,913,936 bytes, in rows short enough for Pillow to decode.
-    document = open_document(blank_png(22_369_621, 2, 16, 6))
-
-    assert (document.pages[0].width, document.pages[0].height) == (22_369_621, 2)
+    assert (document.pages[0].width, document.pages[0].height) == (width, height)
 
 
-# Each is at the pixel limit, 17,895,697 x 5, and takes at most 4 bytes a pixel.
-# The file then has no pixels to decode.
-@pytest.mark.parametrize(
-    ("depth", "colour_type"),
-    [
-        pytest.param(8, 2, id="rgb"),
-        pytest.param(8, 6, id="rgba"),
-        pytest.param(16, 0, id="16-bit-grey"),
-        pytest.param(16, 4, id="16-bit-grey-and-alpha"),
-    ],
-)
-def test_the_byte_limit_refuses_no_narrower_image_at_the_pixel_limit(
-    depth: int, colour_type: int
-) -> None:
-    error = refusal(image_header(17_895_697, 5, depth, colour_type))
-
-    assert str(error) == "the image cannot be decoded"
-
-
-# Within the byte limit, but Pillow counts the bits of a row in a C int, and raises
-# `MemoryError` for a longer one however much memory there is.
-@pytest.mark.parametrize(
-    "document",
-    [
-        pytest.param(image_header(89_478_485, 1, colour_type=2), id="rgb"),
-        pytest.param(image_header(89_478_485, 1, colour_type=6), id="rgba"),
-    ],
-)
-def test_an_image_with_rows_pillow_cannot_decode_is_unreadable(
-    document: bytes,
-) -> None:
-    error = refusal(document)
-
-    assert error.code == ErrorCode.UNREADABLE_DOCUMENT
-    assert str(error) == "the image cannot be decoded"
-
-
-def test_running_out_of_memory_while_decoding_is_unreadable(
+def test_running_out_of_memory_is_not_blamed_on_the_document(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def exhaust(image: PngImagePlugin.PngImageFile) -> None:
@@ -357,9 +351,8 @@ def test_running_out_of_memory_while_decoding_is_unreadable(
 
     monkeypatch.setattr(PngImagePlugin.PngImageFile, "load", exhaust)
 
-    error = refusal((CONTRACT_DOCUMENTS / "image.png").read_bytes())
-
-    assert error.code == ErrorCode.UNREADABLE_DOCUMENT
+    with pytest.raises(MemoryError):
+        open_document((CONTRACT_DOCUMENTS / "image.png").read_bytes())
 
 
 @pytest.mark.parametrize(

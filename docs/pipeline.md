@@ -19,9 +19,19 @@ Pages go through as a stream: at most two page images are held at once, and no f
 Both are judged from the image's header, before a pixel is decoded, and an image over either is `unreadable_document`.
 
 - **At most 89,478,485 pixels**, Pillow's own limit on a decompression bomb.
-- **At most 357,913,940 bytes decoded**, which is four bytes for each of those pixels. The size is width × height × the bytes a pixel takes at its widest on the way to 8-bit RGB: 8 for 16-bit RGBA, 6 for 16-bit RGB, and no more than 4 for anything else. So the limit refuses no 8-bit image and no 16-bit greyscale one that is within the pixel limit. A 16-bit RGBA image can have 44,739,242 pixels and a 16-bit RGB one 59,652,323; an A4 page scanned at 600 DPI has about 35 million. The bytes are those of the file's samples, not the memory a parse takes: Pillow keeps 16-bit colour in 8 bits.
+- **Rows no longer than Pillow can decode.** It counts the bits of a row in a C `int`, and refuses a width over 2,147,483,647 ÷ *bits a pixel* (rounded down) − 7, however much memory there is. Within the pixel limit only these PNGs can have such a row, and only when very wide and very flat:
 
-Pillow also cannot decode a row of more than 2,147,483,647 bits, however much memory there is: about 89 million pixels of 8-bit RGB, 67 million of 8-bit RGBA or 33 million of 16-bit RGBA. Only an image that is very wide and very flat has such a row, and it too is `unreadable_document`, as is any image whose decoding runs out of memory.
+  | PNG | Bits a pixel | Widest accepted |
+  |---|---|---|
+  | 8-bit RGB | 24 | 89,478,478 |
+  | 8-bit RGBA | 32 | 67,108,856 |
+  | 16-bit grey with alpha | 32 | 67,108,856 |
+  | 16-bit RGB | 48 | 44,739,235 |
+  | 16-bit RGBA | 64 | 33,554,424 |
+
+  An animated PNG whose first frame is narrower than the image is judged on the frame.
+
+A real shortage of memory while the pixels are decoded is not blamed on the document: the `MemoryError` propagates as a fault.
 
 ## Running it
 
