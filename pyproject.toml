@@ -56,7 +56,7 @@ select = [
 "contract-suite/src/slm_ocr_contract/suite/**" = ["S101"]
 
 [tool.pyright]
-include = ["core", "contract-suite"]
+include = ["core", "contract-suite", "scripts"]
 # Resolve slm_ocr from the project environment even when pyright is started
 # outside `uv run`, for example by an editor.
 venvPath = "."
@@ -66,7 +66,7 @@ typeCheckingMode = "strict"
 
 [tool.pytest.ini_options]
 minversion = "9.2"
-testpaths = ["core/tests", "contract-suite/tests"]
+testpaths = ["core/tests", "contract-suite/tests", "scripts/tests"]
 # Lets tests import the shared support modules that sit beside them.
 pythonpath = ["core/tests"]
 markers = [
