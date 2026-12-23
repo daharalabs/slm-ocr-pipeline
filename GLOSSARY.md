@@ -82,6 +82,14 @@ _Avoid_: environment, platform, adapter, deployment
 The HTTP interface and output schema that every target must satisfy.
 _Avoid_: API spec, interface
 
+**Contract suite**:
+The tests that hold a running target to the contract, over HTTP alone.
+_Avoid_: conformance tests, acceptance tests
+
+**In-memory implementation**:
+An implementation of the contract with no engine and no storage, for the contract suite to run against.
+_Avoid_: mock server, stub API, fake target
+
 ### How we judge it
 
 **Reference**:

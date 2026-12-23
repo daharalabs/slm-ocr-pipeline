@@ -1,12 +1,14 @@
 # Contracts
 
-The files both **targets** are held to. They are language-neutral and written by hand; nothing here is generated.
+The files both **targets** are held to. They are language-neutral, and none is generated from an implementation: the interface and the schema are written by hand.
 
 - [`openapi.yaml`](openapi.yaml): the HTTP interface, as an OpenAPI 3.1 document. See [the HTTP contract](#the-http-contract).
 - [`result.v1.schema.json`](result.v1.schema.json): the result of one **job**, as JSON Schema draft 2020-12.
 - [`examples/valid/`](examples/valid/): results that satisfy version 1.
 - [`examples/invalid/`](examples/invalid/): results that each break one rule. [`core/tests/test_result.py`](../core/tests/test_result.py) names the rule each one breaks.
 - [`examples/http/`](examples/http/): the other bodies of the HTTP interface, one for each job state and each error code in use. `openapi.yaml` points at each as an example of the response it illustrates, and [`core/tests/test_openapi.py`](../core/tests/test_openapi.py) checks it against that response's schema.
+
+- [`examples/documents/`](examples/documents/): small **documents** that the contract suite submits, some to be accepted and some to be refused, written by [`contract-suite/scripts/make_documents.py`](../contract-suite/scripts/make_documents.py).
 
 `valid/` and `invalid/` hold results only.
 
@@ -21,7 +23,9 @@ The document is written by hand and implementations are tested against it ([ADR 
 - **One document.** A submission has exactly one part named `document`. More than one is 400 `multiple_documents`.
 - **Signature.** The type is judged by the first bytes of the document, at offset 0: `%PDF-`, the 8-byte PNG signature, or `FF D8 FF`. A PDF has no wider window.
 - **Size.** The 10 MiB limit is on the document. A target accepts a request body of at least 10 MiB + 64 KiB (10,551,296 bytes); above that it may answer 413 `document_too_large` before reading the fields.
-- **Timestamps** are RFC 3339 date-times in UTC, ending in `Z`. In JSON Schema `format` is only an annotation unless the validator is told to check it, so a validator must enable format checking for `date-time`, as the contract test suite (task 2.5 of the milestone 2 breakdown) will.
+- **Timestamps** are RFC 3339 date-times in UTC, ending in `Z`. In JSON Schema `format` is only an annotation unless the validator is told to check it, so a validator must enable format checking for `date-time`, as the contract suite does. In JSON Schema the `$` of a pattern means the very end of the string; a validator whose `$` also matches before a final newline, as Python's does, has to anchor it.
+
+The contract suite, in [`contract-suite/`](../contract-suite/), checks a running target over HTTP: `just contract <base-url>` ([`CONTRIBUTING.md`](../CONTRIBUTING.md#running-the-checks-locally)). So far it covers submitting a document.
 
 ## The result
 

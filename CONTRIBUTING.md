@@ -58,7 +58,7 @@ Install three tools: [uv](https://docs.astral.sh/uv/), which manages Python, the
 
 [Docker](https://docs.docker.com/get-started/get-docker/) with Compose is optional. The tests that need the [engine simulator](docs/simulator.md) start it in Docker, and are skipped, with the reason, when Docker is not available.
 
-From the repository root, `uv sync` creates `.venv` with the `core/` package (`slm_ocr`, installed editable) and the development tools pinned in `uv.lock`. Cargo fetches the Rust dependencies pinned in `Cargo.lock` on first use and builds into `target/`. `just check` and `just hooks` are then the local gate: they are what step 3 asks for. `just check` changes no tracked files (gitignored caches such as `.venv/`, `target/`, `.coverage` and the tool caches may appear); `just hooks` can rewrite them, because some hooks fix what they find. The recipes work the same from a POSIX shell and from PowerShell.
+From the repository root, `uv sync` creates `.venv` with the `core/` package (`slm_ocr`) and the `contract-suite/` package (`slm_ocr_contract`), both installed editable, and the development tools pinned in `uv.lock`. Cargo fetches the Rust dependencies pinned in `Cargo.lock` on first use and builds into `target/`. `just check` and `just hooks` are then the local gate: they are what step 3 asks for. `just check` changes no tracked files (gitignored caches such as `.venv/`, `target/`, `.coverage` and the tool caches may appear); `just hooks` can rewrite them, because some hooks fix what they find. The recipes work the same from a POSIX shell and from PowerShell.
 
 The development tools include [pre-commit](https://pre-commit.com/). Run `uv run pre-commit install` once to run its hooks on every `git commit`: they fix whitespace and line endings, check JSON, YAML and TOML, lint workflows with actionlint, run ruff and `cargo fmt`, and scan the staged changes for secrets with gitleaks. Hooks that need Go fetch it themselves on first use.
 
@@ -68,12 +68,16 @@ actionlint also checks the shell in workflow `run:` steps with shellcheck, but o
 | --- | --- |
 | `just fmt` | Sorts imports and formats Python with ruff, and formats Rust with `cargo fmt`. It and `hooks` are the only recipes that rewrite files. |
 | `just lint` | Runs the ruff linter and checks formatting in both languages, then runs clippy with every warning treated as an error. Fixes nothing. |
-| `just typecheck` | Runs pyright in strict mode over `core/`. Rust is type-checked as part of `lint` and `test`. |
+| `just typecheck` | Runs pyright in strict mode over `core/` and `contract-suite/`. Rust is type-checked as part of `lint` and `test`. |
 | `just test` | Runs pytest with a coverage report of the lines and branches not covered, then `cargo test`. |
 | `just check` | Runs every check, Python first (`check-python`: lint, type-check, tests), then Rust (`check-rust`: format check, clippy, tests), stopping at the first failure. Does not run the pre-commit hooks. |
 | `just hooks` | Runs every pre-commit hook on every file, then scans the history of the checked-out commit for secrets. Like `fmt`, it can rewrite files: a hook that fixes a file changes it and fails the recipe. |
 | `just sim` | Runs the [engine simulator](docs/simulator.md) in the foreground, on `127.0.0.1:18000`, with a second, strict one on `127.0.0.1:18001`. Needs Docker. |
+| `just serve-memory` | Runs the in-memory implementation of the [contract](contracts/README.md) in the foreground, on `127.0.0.1:18010`. |
+| `just contract <base-url>` | Runs the contract suite against the target served at `<base-url>`. Not part of `check`: it needs a running target, such as `just serve-memory` in another terminal. |
 | `just release-notes` | Prints the release notes that the commits since the last tag would produce. |
+
+A target behind a perimeter may ask for headers: give each as `--header NAME:VALUE` after the base URL. `just` joins the arguments into one shell line, so a value with a space needs its own quotes inside the argument: `just contract <base-url> "--header 'Authorization: Bearer <token>'"`.
 
 `lint`, `test` and `check` each split into a `-python` and a `-rust` recipe, such as `just check-rust`, to run one language on its own.
 
@@ -81,7 +85,7 @@ Every recipe runs Python tools through `uv run --locked` and runs each Cargo com
 
 ### Continuous integration
 
-Every pull request and every push to `main` runs the workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml). It runs the recipes you run locally: one job each for `just check-python` and `just check-rust`, the two halves of `just check`, and one for `just hooks`, all on Ubuntu, with uv and `just` at versions pinned in the workflow and Rust from `rust-toolchain.toml`. The Python job also runs the [simulator](docs/simulator.md): it sets `SLM_OCR_REQUIRE_SIMULATOR=1`, so the simulator tests fail there instead of being skipped. A final job, `ci-ok`, passes only if every other job passed, so it is the one check that stands for this workflow and the one the ruleset requires. A newer push to a pull request cancels its run still in progress, while every commit on `main` keeps its run.
+Every pull request and every push to `main` runs the workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml). It runs the recipes you run locally: one job each for `just check-python` and `just check-rust`, the two halves of `just check`, and one for `just hooks`, all on Ubuntu, with uv and `just` at versions pinned in the workflow and Rust from `rust-toolchain.toml`. The Python job also runs the [simulator](docs/simulator.md): it sets `SLM_OCR_REQUIRE_SIMULATOR=1`, so the simulator tests fail there instead of being skipped. The `contract` job starts the in-memory implementation on a port and runs the contract suite against it over HTTP, with `just serve-memory` and `just contract`. A final job, `ci-ok`, passes only if every other job passed, so it is the one check that stands for this workflow and the one the ruleset requires. A newer push to a pull request cancels its run still in progress, while every commit on `main` keeps its run.
 
 A second workflow, [`.github/workflows/pr-title.yml`](.github/workflows/pr-title.yml), runs the `PR title` check described in step 4. It is separate so that editing a title re-runs only that check.
 

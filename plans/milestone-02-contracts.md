@@ -269,6 +269,10 @@ A simulator at zero replicas reports nothing, exactly like vLLM. That is defect 
 - Breaking one rule in the in-memory implementation, for example taking the type from the file name, makes the suite fail (state what you tried, link the red run).
 - The suite has no import from the in-memory implementation.
 - `just check` lints `contract-suite/` and type-checks it in strict mode.
+- Two `document` parts (two files, or a file and a plain field) answer 400 `multiple_documents` (C13).
+- A PDF with bytes before `%PDF-` answers 415 `unsupported_document_type`: the signature must be at offset 0 (C15).
+- A request body of exactly 10 MiB + 64 KiB (10,551,296 bytes) carrying a 10 MiB document is judged on the document, not refused early (C14).
+- Job timestamps are checked with format checking on (`date-time`), and a value with a trailing newline after `Z` is rejected.
 
 ## 2.6 Contract suite and in-memory implementation: reading a job
 

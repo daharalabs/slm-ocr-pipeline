@@ -62,6 +62,14 @@ hooks:
 sim:
     docker compose up
 
+# Run the in-memory implementation of the contract in the foreground
+serve-memory *options:
+    uv run --locked python -m slm_ocr_contract.memory {{options}}
+
+# Run the contract suite against the target at base-url
+contract base-url *options:
+    @uv run --locked pytest contract-suite/src/slm_ocr_contract/suite --no-cov --base-url {{base-url}} {{options}}
+
 # Preview the release notes for the commits since the last tag
 release-notes:
     uv run --locked git-cliff --unreleased --strip all

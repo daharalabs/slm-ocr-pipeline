@@ -2,7 +2,7 @@
 # development tools and carries the configuration every member shares.
 
 [tool.uv.workspace]
-members = ["core"]
+members = ["core", "contract-suite"]
 
 [dependency-groups]
 dev = [
@@ -21,7 +21,7 @@ dev = [
 
 [tool.ruff]
 target-version = "py312"
-src = ["core/src", "core/tests"]
+src = ["core/src", "core/tests", "contract-suite/src", "contract-suite/tests"]
 # Ruff also formats Python code blocks in Markdown by default. The documents
 # quote code verbatim, so keep them out of the Python checks.
 extend-exclude = ["*.md"]
@@ -51,9 +51,10 @@ select = [
 [tool.ruff.lint.per-file-ignores]
 # pytest asserts are how tests state their expectations.
 "**/tests/**" = ["S101"]
+"contract-suite/src/slm_ocr_contract/suite/**" = ["S101"]
 
 [tool.pyright]
-include = ["core"]
+include = ["core", "contract-suite"]
 # Resolve slm_ocr from the project environment even when pyright is started
 # outside `uv run`, for example by an editor.
 venvPath = "."
@@ -63,7 +64,7 @@ typeCheckingMode = "strict"
 
 [tool.pytest.ini_options]
 minversion = "9.2"
-testpaths = ["core/tests"]
+testpaths = ["core/tests", "contract-suite/tests"]
 # Lets tests import the shared support modules that sit beside them.
 pythonpath = ["core/tests"]
 markers = [
@@ -83,7 +84,9 @@ filterwarnings = ["error"]
 
 [tool.coverage.run]
 branch = true
-source = ["slm_ocr"]
+source = ["slm_ocr", "slm_ocr_contract"]
+# The contract suite runs only against a target, under `just contract`.
+omit = ["*/slm_ocr_contract/suite/test_*.py", "*/slm_ocr_contract/suite/conftest.py"]
 
 [tool.coverage.report]
 show_missing = true
