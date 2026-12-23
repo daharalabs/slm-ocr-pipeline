@@ -304,10 +304,11 @@ The plans, decisions and working rules are kept in the repository.
 | Document | What it holds |
 |---|---|
 | [Milestone plan](plans/02-milestones.md) | The thirteen milestones: their order, scope and the evidence that ends each one |
+| [Pipeline](docs/pipeline.md) | What `slm-ocr parse` does to a document, and how to run and configure it |
 | [Contracts](contracts/) | The HTTP contract (OpenAPI 3.1), the versioned output schema, and examples |
 | [Contract suite](docs/contract.md) | How to check any target against the contract |
 | [Simulator](docs/simulator.md) | The engine stand-in that the tests and CI use instead of a GPU |
-| [Milestone 3 task breakdown](plans/milestone-03-pipeline.md) | The current milestone's tasks and their acceptance criteria |
+| [Milestone 3 task breakdown](plans/milestone-03-pipeline.md) | The completed pipeline milestone, released as `v0.3.0` |
 | [Milestone 2 task breakdown](plans/milestone-02-contracts.md) | The completed contracts milestone, released as `v0.2.0` |
 | [Milestone 1 task breakdown](plans/milestone-01-foundation.md) | The completed foundation milestone, released as `v0.1.0` |
 | [Settled decisions](plans/01-decisions.md) | Every design decision agreed so far, by ID |

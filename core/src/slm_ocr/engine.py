@@ -49,6 +49,14 @@ _RESERVED_FIELDS = frozenset({"model", "messages", "stream"})
 _HEADER_VALUE = re.compile(r"(?:[!-~]+(?:[ \t]+[!-~]+)*)?")
 
 
+def check_headers(headers: Mapping[str, str]) -> None:
+    """Raise ``ValueError`` for a header whose value HTTP does not allow, naming
+    the header and leaving the value out, as it can be a secret."""
+    for name, value in headers.items():
+        if not _HEADER_VALUE.fullmatch(value):
+            raise ValueError(f"the value of header {name!r} is not legal in HTTP")
+
+
 class EngineError(Exception):
     """A request to the engine failed.
 
@@ -307,10 +315,7 @@ class EngineClient:
         random: Callable[[], float] = random_module.random,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        for name, value in (headers or {}).items():
-            if not _HEADER_VALUE.fullmatch(value):
-                # The value is left out, as it can be a secret.
-                raise ValueError(f"the value of header {name!r} is not legal in HTTP")
+        check_headers(headers or {})
         self._model = model
         self._timeouts = timeouts or Timeouts()
         self._retry = retry or RetryPolicy()

@@ -52,6 +52,7 @@ from slm_ocr.pipeline.documents import (
     ErrorCode,
     PageImage,
     open_document,
+    too_large,
 )
 from slm_ocr.pipeline.engine_recogniser import EngineRecogniser
 from slm_ocr.pipeline.layout import LayoutDetector, Region, postprocess
@@ -256,6 +257,17 @@ class Pipeline:
         # Recognition requests in flight, over every parse of this pipeline.
         self._slots = asyncio.Semaphore(config.concurrency)
 
+    async def wait_until_ready(self, *, timeout: float) -> None:
+        """Return once the engine answers, for a **cold start**.
+
+        It asks as ``EngineClient.wait_until_ready`` does, and raises its
+        ``EngineError`` if the engine is not ready within ``timeout`` seconds or
+        refuses the question. A pipeline given a recogniser of the caller's has
+        no engine to wait for, and returns at once.
+        """
+        if self._client is not None:
+            await self._client.wait_until_ready(timeout=timeout)
+
     async def aclose(self) -> None:
         if self._client is not None:
             await self._client.aclose()
@@ -306,6 +318,13 @@ class Pipeline:
             f"recognition failed for all {len(failed)} elements{sent}; "
             f"the first: {failed[0].message}",
         )
+
+    def refuse_size(self, size: int) -> ParseOutcome:
+        """What ``parse`` gives for a document of ``size`` bytes, which has to
+        be more than ``MAX_DOCUMENT_BYTES``, for a caller that has not read it.
+        """
+        error = too_large(size)
+        return self._failed(_Tally(), error.code, str(error))
 
     def _failed(self, tally: _Tally, code: ErrorCode, message: str) -> ParseOutcome:
         error = ParseError(code=code, message=message)

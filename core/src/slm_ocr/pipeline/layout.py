@@ -33,7 +33,7 @@ class LabelMapping(ConfigModel):
 
     The element of a region that is not sent is ``succeeded`` with empty
     ``text``. It claims nothing to read, whatever the region holds: the result
-    has no way to say "not read". ``docs/pipeline.md`` will say so."""
+    has no way to say "not read". ``docs/pipeline.md`` says so."""
 
     @field_validator("kind")
     @classmethod

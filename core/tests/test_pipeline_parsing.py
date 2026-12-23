@@ -431,3 +431,13 @@ async def test_closing_a_pipeline_leaves_a_recogniser_it_was_given_alone() -> No
         pass
 
     assert (await pipeline.parse(TWO_PAGES)).outcome is Outcome.SUCCEEDED
+
+
+async def test_a_pipeline_given_a_recogniser_has_no_engine_to_wait_for() -> None:
+    pipeline = Pipeline(
+        pipeline_config(), layout=StandInLayout({}), recogniser=scripted()
+    )
+
+    # The configured engine does not exist, so asking it would not return.
+    async with asyncio.timeout(5):
+        await pipeline.wait_until_ready(timeout=60)
