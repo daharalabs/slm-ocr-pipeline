@@ -24,13 +24,16 @@ from jsonschema.protocols import Validator
 
 from golden_support import check_golden
 from markdown_support import PARSERS, check_safe, comments, tokens
-from pipeline_support import ScriptedRecogniser, StandInLayout, load_json
-from slm_ocr.pipeline.assembly import ReadPage, ReadRegion, assemble
+from pipeline_support import (
+    ScriptedRecogniser,
+    StandInLayout,
+    load_json,
+    pipeline_config,
+)
 from slm_ocr.pipeline.config import Shape
-from slm_ocr.pipeline.documents import Document, open_document
-from slm_ocr.pipeline.layout import LABEL_TABLE, LayoutDetector, Region
+from slm_ocr.pipeline.documents import open_document
 from slm_ocr.pipeline.markdown import page_markdown, to_markdown
-from slm_ocr.pipeline.recognition import RecognitionKind, RegionRef
+from slm_ocr.pipeline.parsing import Pipeline
 from slm_ocr.result import ElementStatus, ElementType, PageUnit, Result
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -43,55 +46,26 @@ SCHEMA: Validator = Draft202012Validator(
 )
 
 
-async def read_pages(
-    document: Document,
-    layout: LayoutDetector | None,
-    recogniser: ScriptedRecogniser,
-) -> list[ReadPage]:
-    """What is read on each page: by region, or, with no ``layout``, the whole
-    page. The stand-ins look at no pixels, so no region is cropped."""
-    pages: list[ReadPage] = []
-    for page in document.pages:
-        page_image = document.render(page.number)
-        regions = (
-            [Region.whole_page(page_image)]
-            if layout is None
-            else layout.detect(page_image)
-        )
-        read: list[ReadRegion] = []
-        for region in regions:
-            if region.label is None:
-                element_type, kind = ElementType.OTHER, RecognitionKind.PAGE
-            else:
-                mapping = LABEL_TABLE[region.label]
-                element_type, kind = mapping.element_type, mapping.kind
-            assert kind is not None  # Every label of the table is read.
-            recognition = await recogniser.recognise(
-                page_image.image,
-                kind=kind,
-                element_type=element_type,
-                ref=RegionRef(page.number, region.order),
-            )
-            read.append(ReadRegion(region=region, recognition=recognition))
-        pages.append(ReadPage(page=page, size=page_image.image.size, regions=read))
-    return pages
-
-
 def run_case(name: str) -> Result:
+    """What ``parse`` makes of the case's document, in the shape it was written
+    for, with the stand-ins in place of the layout model and the recogniser."""
     case = GOLDEN / name
     spec = load_json(case / "case.json")
-    document = open_document((ROOT / spec["document"]).read_bytes())
+    data = (ROOT / spec["document"]).read_bytes()
     recogniser = ScriptedRecogniser.from_file(case / "recognitions.json")
+    shape = Shape(spec["shape"])
     layout = None
-    if Shape(spec["shape"]) is Shape.TWO_STAGE:
+    if shape is Shape.TWO_STAGE:
         layout = StandInLayout.from_file(case / "layout.json")
-        numbers = {str(page.number) for page in document.pages}
+        numbers = {str(page.number) for page in open_document(data).pages}
         assert set(load_json(case / "layout.json")) <= numbers
-    pages = asyncio.run(read_pages(document, layout, recogniser))
-    result = assemble(pages, LABEL_TABLE)
+    config = pipeline_config(shape=shape)
+    pipeline = Pipeline(config, layout=layout, recogniser=recogniser)
+    outcome = asyncio.run(pipeline.parse(data))
     # An answer that no region asked for would be a mistake in the case.
     assert len(recogniser.calls) == len(load_json(case / "recognitions.json"))
-    return result
+    assert outcome.result is not None
+    return outcome.result
 
 
 def expected(name: str) -> Result:
