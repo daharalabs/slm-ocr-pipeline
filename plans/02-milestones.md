@@ -9,7 +9,7 @@ The order keeps GPU spend late and produces measured results early. Each milesto
 
 **How milestones are broken down.** A milestone's task breakdown, `plans/milestone-NN-<slug>.md`, is written when the milestone becomes current, and not before. The first task of every milestone is to write that breakdown and get the owner's sign-off, so that it reflects what the previous milestones actually taught us. Each task is one GitHub issue and one pull request, sized for a single working session.
 
-**Two tracks.** After milestone 3 the work runs as two tracks that do not depend on each other, as the owner agreed on 2026-12-23: track A, milestones 7 → 8 → 9 → 12, with no GPU, and track B, milestones 4 → 5 → 6 → 10 → 11, on Modal. Each track takes its milestones in that order, so two milestones may be current at once, one on each track, each with its own breakdown signed off by the owner. Milestone 13 comes after both tracks.
+**Two tracks.** After milestone 3 the work runs as two tracks that do not depend on each other until milestone 12, whose exit evidence also needs milestone 6, as the owner agreed on 2026-12-23: track A, milestones 7 → 8 → 9 → 12, with no GPU, and track B, milestones 4 → 5 → 6 → 10 → 11, on Modal. Each track takes its milestones in that order, so two milestones may be current at once, one on each track, each with its own breakdown signed off by the owner. Milestone 13 comes after both tracks.
 
 Terms in **bold** are defined in `GLOSSARY.md`. "Ref. week" is the reference course week a milestone corresponds to. Defect IDs refer to `plans/00-reference-analysis.md`, section 5.
 
@@ -157,6 +157,6 @@ Terms in **bold** are defined in `GLOSSARY.md`. "Ref. week" is the reference cou
 
 ---
 
-## Optional tracks
+## Optional work
 
 Decided after milestone 10: a niche fine-tune, and a real-GPU run of the Kubernetes target on a hyperscaler.
