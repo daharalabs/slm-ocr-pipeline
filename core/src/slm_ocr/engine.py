@@ -11,6 +11,8 @@ A request is sent again after a connection error or a 429, 502, 503 or 504, as
 import asyncio
 import base64
 import random as random_module
+import re
+import ssl
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -40,9 +42,26 @@ _CONNECTION_ERRORS = (
 # `stream` changes the form of the answer, which the client could then not read.
 _RESERVED_FIELDS = frozenset({"model", "messages", "stream"})
 
+# Visible ASCII, with spaces and tabs only between. Left to `httpx`, a value of
+# another form, such as a secret with the newline of its file, fails only when a
+# request is sent, with an error that quotes it.
+_HEADER_VALUE = re.compile(r"(?:[!-~]+(?:[ \t]+[!-~]+)*)?")
+
 
 class EngineError(Exception):
     """A request to the engine failed."""
+
+    def __reduce__(
+        self,
+    ) -> tuple[Callable[..., "EngineError"], tuple[object, ...], dict[str, object]]:
+        # For pickle. An exception's own way calls `__init__` with `args`, which
+        # is the message alone and too little for most of these.
+        return _restore, (type(self), *self.args), self.__dict__
+
+
+def _restore(kind: type[EngineError], *args: object) -> EngineError:
+    """An error of ``kind`` with ``args``, made without calling ``__init__``."""
+    return kind.__new__(kind, *args)
 
 
 class EngineTimeoutError(EngineError):
@@ -215,17 +234,37 @@ def _retry_after(response: httpx.Response) -> float | None:
 def _http_date(value: str) -> datetime | None:
     try:
         date = parsedate_to_datetime(value)
-    except ValueError:
+    except (ValueError, OverflowError):  # The latter for a field out of range.
         return None
     return date if date.tzinfo else date.replace(tzinfo=UTC)
+
+
+def _not_sent(error: httpx.HTTPError, attempts: int) -> EngineUnavailableError:
+    """The error for a request that another attempt would not get through."""
+    return EngineUnavailableError(
+        f"the request could not be sent: {type(error).__name__}",
+        attempts=attempts,
+        status=None,
+    )
+
+
+def _cause(error: httpx.HTTPError) -> httpx.HTTPError | None:
+    """``error``, unless a traceback must not show it."""
+    # A `LocalProtocolError` quotes what it refused, such as a header's value.
+    return None if isinstance(error, httpx.LocalProtocolError) else error
 
 
 class EngineClient:
     """Sends requests to one engine, for one served model.
 
     ``base_url`` is where the engine is, without ``/v1``. ``headers`` go with
-    every request. Close the client with ``aclose``, or use it with
-    ``async with``.
+    every request; a value that HTTP does not allow is a ``ValueError``. Close
+    the client with ``aclose``, or use it with ``async with``.
+
+    An engine's certificate is checked against ``certifi``'s bundle: the system
+    store and ``SSL_CERT_FILE`` are not read. To trust a private CA, pass
+    ``ssl_context``, such as ``ssl.create_default_context(cafile=...)``, which
+    then takes the bundle's place.
 
     ``transport``, ``sleep``, ``random`` and ``clock`` are for tests: how a
     request is sent, how the client waits, the jitter in [0, 1] and the time in
@@ -240,11 +279,16 @@ class EngineClient:
         headers: Mapping[str, str] | None = None,
         timeouts: Timeouts | None = None,
         retry: RetryPolicy | None = None,
+        ssl_context: ssl.SSLContext | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
         random: Callable[[], float] = random_module.random,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        for name, value in (headers or {}).items():
+            if not _HEADER_VALUE.fullmatch(value):
+                # The value is left out, as it can be a secret.
+                raise ValueError(f"the value of header {name!r} is not legal in HTTP")
         self._model = model
         self._timeouts = timeouts or Timeouts()
         self._retry = retry or RetryPolicy()
@@ -255,6 +299,8 @@ class EngineClient:
             base_url=base_url,
             headers=headers,
             transport=transport,
+            # `True` is the certificates of `certifi`'s bundle.
+            verify=True if ssl_context is None else ssl_context,
             timeout=httpx.Timeout(
                 connect=self._timeouts.connect,
                 read=self._timeouts.read,
@@ -327,9 +373,10 @@ class EngineClient:
         For a **cold start**: asks every ``interval`` seconds for up to
         ``timeout`` seconds, through connection errors, timeouts and error
         statuses. A 4xx other than 408 and 429 is raised at once, since waiting
-        does not mend the request.
+        does not mend the request. The timeout error names the last failure, and
+        has its exception as the cause if it raised one.
         """
-        last = "no answer yet"
+        last, cause = "no answer yet", None
         try:
             async with asyncio.timeout(timeout):
                 started = self._clock()
@@ -339,20 +386,18 @@ class EngineClient:
                     try:
                         response = await self._http.get(_HEALTH)
                     except (*_CONNECTION_ERRORS, httpx.TimeoutException) as error:
-                        last = type(error).__name__
+                        last, cause = type(error).__name__, error
+                        if message := str(error):
+                            last = f"{last}: {message}"
                     except httpx.HTTPError as error:
-                        raise EngineUnavailableError(
-                            f"the request could not be sent: {type(error).__name__}",
-                            attempts=attempts,
-                            status=None,
-                        ) from error
+                        raise _not_sent(error, attempts) from _cause(error)
                     else:
                         if response.is_success:
                             return
                         status = response.status_code
                         if response.is_client_error and status not in {408, 429}:
                             raise EngineRejectedError(status, response.text)
-                        last = f"status {status}"
+                        last, cause = f"status {status}", None
                     if self._clock() - started + interval >= timeout:
                         break
                     await self._sleep(interval)
@@ -360,7 +405,7 @@ class EngineClient:
             pass  # A request was still running at the deadline.
         raise EngineTimeoutError(
             f"the engine was not ready within {timeout:g} s: {last}"
-        )
+        ) from cause
 
     async def _send(self, body: Mapping[str, object]) -> httpx.Response:
         """The first successful response to ``body``, retrying as the policy says."""
@@ -380,11 +425,7 @@ class EngineClient:
             except httpx.DecodingError as error:
                 raise MalformedResponseError(type(error).__name__, "") from error
             except httpx.HTTPError as error:
-                raise EngineUnavailableError(
-                    f"the request could not be sent: {type(error).__name__}",
-                    attempts=attempts,
-                    status=None,
-                ) from error
+                raise _not_sent(error, attempts) from _cause(error)
             else:
                 if response.is_success:
                     return response

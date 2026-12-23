@@ -3,7 +3,12 @@ returns, what it retries and which error each failure raises."""
 
 import asyncio
 import json
+import pickle
+import socket
+import ssl
 import traceback
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 import httpx
 import pytest
@@ -11,6 +16,7 @@ import pytest
 from slm_ocr.engine import (
     Completion,
     EngineClient,
+    EngineError,
     EngineRejectedError,
     EngineTimeoutError,
     EngineUnavailableError,
@@ -196,8 +202,28 @@ async def test_an_error_message_does_not_quote_the_answer() -> None:
         with pytest.raises(MalformedResponseError) as raised:
             await read_page(client)
 
-    assert "90000" not in "".join(traceback.format_exception(raised.value))
+    assert "90000" not in printed(raised.value)
     assert "90000" in raised.value.body
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        EngineTimeoutError("the engine did not answer in time"),
+        EngineUnavailableError("unavailable", attempts=4, status=503),
+        EngineRejectedError(400, "bad request"),
+        MalformedResponseError("usage: Field required", "{}"),
+    ],
+    ids=lambda failure: type(failure).__name__,
+)
+def test_an_error_survives_pickling(failure: EngineError) -> None:
+    # As it must to be raised in another process.
+    restored = pickle.loads(pickle.dumps(failure))  # noqa: S301 - our own bytes
+
+    assert type(restored) is type(failure)
+    assert str(restored) == str(failure)
+    assert restored.args == failure.args
+    assert vars(restored) == vars(failure)
 
 
 class FakeTime:
@@ -354,6 +380,16 @@ async def test_the_wait_doubles_up_to_a_limit_with_jitter(
         # Neither form, so the usual backoff applies.
         ({"Retry-After": "soon"}, 1.0),
         ({"Retry-After": "-5"}, 1.0),
+        # A date with a field too large for the parser is neither form as well.
+        ({"Retry-After": "Wed, 23 Dec 99999999999999999999 06:00:00 GMT"}, 1.0),
+        # Such a `Date` is no clock to count from, so ours is used.
+        (
+            {
+                "Date": "Wed, 23 Dec 99999999999999999999 06:00:00 GMT",
+                "Retry-After": "Wed, 23 Dec 2020 06:00:00 GMT",
+            },
+            0.0,
+        ),
     ],
 )
 async def test_the_wait_the_engine_asks_for_is_honoured(
@@ -380,6 +416,18 @@ async def test_any_other_error_status_is_raised_at_once(status: int) -> None:
     assert f"error {status}" not in str(raised.value)
     assert len(engine.requests) == 1
     assert time.sleeps == []
+
+
+async def test_a_redirect_is_not_followed() -> None:
+    # Following it would send the document to whatever host the answer names.
+    elsewhere = error(307, Location="http://elsewhere:8000/v1/chat/completions")
+    engine, time = ScriptedEngine(elsewhere, ok()), FakeTime()
+
+    async with client_for(engine, time) as client:
+        with pytest.raises(EngineRejectedError, match="307"):
+            await read_page(client)
+
+    assert len(engine.requests) == 1
 
 
 async def test_a_wait_longer_than_the_overall_timeout_leaves_is_not_started() -> None:
@@ -482,6 +530,91 @@ def test_a_policy_without_an_attempt_is_refused() -> None:
         RetryPolicy(max_attempts=0)
 
 
+def printed(error: BaseException) -> str:
+    """What a log shows of ``error``, its causes included."""
+    return "".join(traceback.format_exception(error))
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # As of a secret read from a file.
+        "ws-SECRET123\n",
+        "ws-SECRET123\r\nX-Injected: 1",
+        "ws-SECRET123\x00",
+        " ws-SECRET123",
+        "ws-SECRET123\t",
+        "ws-SECRET123-é",
+    ],
+)
+def test_an_illegal_header_value_is_refused_without_quoting_it(value: str) -> None:
+    with pytest.raises(ValueError, match="Modal-Secret") as raised:
+        EngineClient(
+            "http://engine:8000",
+            "test/recogniser",
+            headers={"Modal-Key": "wk-1", "Modal-Secret": value},
+        )
+
+    assert "SECRET123" not in printed(raised.value)
+
+
+@pytest.mark.parametrize("value", ["", "Bearer ws-1", "a \t b", "!~"])
+async def test_a_legal_header_value_is_accepted(value: str) -> None:
+    engine = ScriptedEngine(ok())
+
+    async with EngineClient(
+        "http://engine:8000",
+        "test/recogniser",
+        headers={"X-Extra": value},
+        transport=httpx.MockTransport(engine),
+    ) as client:
+        await read_page(client)
+
+    assert engine.requests[0].headers["X-Extra"] == value
+
+
+@pytest.mark.parametrize("call", [read_page, EngineClient.wait_until_ready])
+async def test_a_header_refused_while_sending_is_not_in_the_traceback(
+    call: Callable[[EngineClient], Awaitable[object]],
+) -> None:
+    # The transport's message quotes the value it refuses.
+    refusal = httpx.LocalProtocolError("Illegal header value b'ws-SECRET123'")
+
+    async with client_for(ScriptedEngine(refusal), FakeTime()) as client:
+        with pytest.raises(EngineUnavailableError, match="LocalProtocol") as raised:
+            await call(client)
+
+    assert "SECRET123" not in printed(raised.value)
+
+
+class RefusingContext(ssl.SSLContext):
+    """Counts the TLS handshakes asked of it, and refuses each."""
+
+    handshakes = 0
+
+    def wrap_bio(self, *args: Any, **kwargs: Any) -> ssl.SSLObject:
+        self.handshakes += 1
+        raise ssl.SSLError("refused by the context")
+
+
+async def test_the_given_ssl_context_is_the_one_used_for_tls() -> None:
+    context = RefusingContext(ssl.PROTOCOL_TLS_CLIENT)
+
+    # It only has to accept the connection that the handshake would run over.
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        url = f"https://127.0.0.1:{server.getsockname()[1]}"
+        async with EngineClient(
+            url,
+            "test/recogniser",
+            ssl_context=context,
+            retry=RetryPolicy(max_attempts=1),
+        ) as client:
+            with pytest.raises(EngineUnavailableError, match="ConnectError"):
+                await read_page(client)
+
+    assert context.handshakes == 1
+
+
 async def test_the_readiness_check_waits_out_a_cold_start() -> None:
     engine = ScriptedEngine(
         httpx.ConnectError("refused"),
@@ -554,7 +687,15 @@ async def test_the_readiness_check_does_not_wait_out_a_wrong_protocol() -> None:
 
 @pytest.mark.parametrize(
     ("outcome", "last"),
-    [(error(503), "status 503"), (httpx.ConnectError("refused"), "ConnectError")],
+    [
+        (error(503), "status 503"),
+        (
+            httpx.ConnectError("certificate verify failed"),
+            "ConnectError: certificate verify failed",
+        ),
+        # An `httpx` timeout often has no message of its own.
+        (httpx.ReadTimeout(""), "ReadTimeout"),
+    ],
 )
 async def test_an_engine_that_is_not_ready_in_time_is_a_timeout(
     outcome: httpx.Response | Exception, last: str
@@ -562,10 +703,23 @@ async def test_an_engine_that_is_not_ready_in_time_is_a_timeout(
     engine, time = ScriptedEngine(outcome), FakeTime()
 
     async with client_for(engine, time) as client:
-        with pytest.raises(EngineTimeoutError, match=f"within 10 s: {last}"):
+        with pytest.raises(EngineTimeoutError) as raised:
             await client.wait_until_ready(timeout=10, interval=1)
 
+    assert str(raised.value) == f"the engine was not ready within 10 s: {last}"
+    cause = outcome if isinstance(outcome, Exception) else None
+    assert raised.value.__cause__ is cause
     assert time.sleeps == [1] * 9
+
+
+async def test_a_readiness_timeout_blames_the_last_attempt_alone() -> None:
+    engine, time = ScriptedEngine(httpx.ConnectError("refused"), error(503)), FakeTime()
+
+    async with client_for(engine, time) as client:
+        with pytest.raises(EngineTimeoutError, match="status 503") as raised:
+            await client.wait_until_ready(timeout=10, interval=1)
+
+    assert raised.value.__cause__ is None
 
 
 async def test_a_readiness_request_that_hangs_is_abandoned_at_the_timeout() -> None:

@@ -46,6 +46,15 @@ async def read_page(
     )
 
 
+def closed_port() -> int:
+    """A port that was free a moment ago and has no listener."""
+    # It is closed rather than held, as macOS leaves a connection to a bound,
+    # silent port unanswered.
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        return unused.getsockname()[1]
+
+
 async def test_an_image_request_returns_the_engine_answer(
     simulator: Simulator,
 ) -> None:
@@ -58,6 +67,23 @@ async def test_an_image_request_returns_the_engine_answer(
     assert not completion.cut_off
     assert completion.prompt_tokens > 0
     assert completion.completion_tokens > 0
+
+
+async def test_a_proxy_in_the_environment_is_not_used(
+    simulator: Simulator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Nothing listens on the proxy's port, so a request sent through it fails.
+    proxy = f"http://127.0.0.1:{closed_port()}"
+    for variable in ("HTTP_PROXY", "HTTPS_PROXY"):
+        monkeypatch.setenv(variable, proxy)
+        monkeypatch.setenv(variable.lower(), proxy)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+
+    async with EngineClient(simulator.url, MODEL) as client:
+        completion = await read_page(client)
+
+    assert completion.text == ECHO
 
 
 async def test_the_engine_request_schema_accepts_what_the_client_sends(
@@ -150,14 +176,9 @@ async def test_an_engine_slower_than_the_read_timeout_is_a_timeout(
 
 async def test_nothing_listening_on_the_port_is_unavailable() -> None:
     waits = Waits()
+    url = f"http://127.0.0.1:{closed_port()}"
 
-    # A port that was free a moment ago and has no listener. It is closed rather
-    # than held, as macOS leaves a connection to a bound, silent port unanswered.
-    with socket.socket() as unused:
-        unused.bind(("127.0.0.1", 0))
-        port = unused.getsockname()[1]
-
-    async with EngineClient(f"http://127.0.0.1:{port}", MODEL, sleep=waits) as client:
+    async with EngineClient(url, MODEL, sleep=waits) as client:
         with pytest.raises(EngineUnavailableError, match="ConnectError") as raised:
             await read_page(client)
 
