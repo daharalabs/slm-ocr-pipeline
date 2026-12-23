@@ -19,7 +19,11 @@ FILES = {
     "contract-suite/pyproject.toml": '[project]\nname = "suite"\nversion = "0.0.0"\n',
 }
 
+# Without the caller's `GIT_*` variables. Git exports `GIT_DIR` to hooks and to
+# `git rebase --exec`, and it overrides `cwd`: these tests would commit to, and
+# tag, the repository they are run from.
 GIT_ENVIRONMENT = {
+    **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_NOSYSTEM": "1",
     "GIT_AUTHOR_NAME": "A",
@@ -32,16 +36,18 @@ GIT_ENVIRONMENT = {
 class Repository:
     def __init__(self, root: Path) -> None:
         self.root = root
+        root.mkdir(exist_ok=True)
         self.git("init", "--quiet")
 
-    def git(self, *arguments: str) -> None:
-        subprocess.run(  # noqa: S603 - git, on arguments from these tests
+    def git(self, *arguments: str) -> str:
+        return subprocess.run(  # noqa: S603 - git, on arguments from these tests
             ["git", *arguments],  # noqa: S607 - whichever git is installed
             cwd=self.root,
-            env=os.environ | GIT_ENVIRONMENT,
+            env=GIT_ENVIRONMENT,
             check=True,
             capture_output=True,
-        )
+            encoding="utf-8",
+        ).stdout
 
     def commit(self, files: dict[str, str]) -> None:
         for name, text in files.items():
@@ -58,7 +64,7 @@ class Repository:
         return subprocess.run(  # noqa: S603 - this interpreter, on our script
             [sys.executable, str(SCRIPT), tag],
             cwd=self.root,
-            env=os.environ | GIT_ENVIRONMENT,
+            env=GIT_ENVIRONMENT,
             check=False,
             capture_output=True,
             encoding="utf-8",
@@ -182,3 +188,46 @@ def test_a_version_in_the_workspace_table_is_checked(repository: Repository) -> 
 
     assert_refused(result, "::error file=Cargo.toml::version is 0.3.0")
     assert "services/api/Cargo.toml" not in result.stderr
+
+
+def test_a_git_dir_inherited_from_the_caller_is_left_alone(tmp_path: Path) -> None:
+    other = Repository(tmp_path / "other")
+    other.commit({"kept.txt": "kept\n"})
+
+    def state() -> list[str]:
+        return [
+            other.git("log", "--all", "--format=%H %s"),
+            other.git("tag", "--list"),
+            other.git("ls-files", "--stage"),
+        ]
+
+    before = state()
+
+    # The other tests of this file, as a hook or `git rebase --exec` in `other`
+    # would run them.
+    result = subprocess.run(  # noqa: S603 - this interpreter, on this file
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            __file__,
+            "-k",
+            "not inherited",
+            "--no-cov",
+            "-p",
+            "no:cacheprovider",
+            f"--basetemp={tmp_path / 'run'}",
+        ],
+        cwd=SCRIPT.parents[1],
+        env=os.environ
+        | {
+            "GIT_DIR": str(other.root / ".git"),
+            "GIT_INDEX_FILE": str(other.root / ".git" / "index"),
+        },
+        check=False,
+        capture_output=True,
+        encoding="utf-8",
+    )
+
+    assert state() == before
+    assert result.returncode == 0, result.stdout
