@@ -20,7 +20,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from slm_ocr_contract.memory.documents import DocumentType, can_be_opened
+from slm_ocr_contract.memory.documents import can_be_opened, document_type
 
 # The limit on a document (C5).
 DOCUMENT_LIMIT = 10 * 1024 * 1024
@@ -106,7 +106,7 @@ async def _parse_multipart(headers: Headers, body: bytes) -> FormData:
     return form
 
 
-async def _read_document(request: Request) -> tuple[bytes, str]:
+async def _read_document(request: Request) -> bytes:
     """The content of the one file part named ``document``."""
     form = await _parse_multipart(request.headers, await _read_body(request))
     try:
@@ -119,18 +119,16 @@ async def _read_document(request: Request) -> tuple[bytes, str]:
             )
         if not parts or not isinstance(parts[0], UploadFile):
             raise _missing_document()
-        return await parts[0].read(), parts[0].filename or ""
+        return await parts[0].read()
     finally:
         await form.close()
 
 
-def _check(document: bytes, filename: str) -> None:
+def _check(document: bytes) -> None:
     """Refuse a document that gets no job, in the order the contract gives."""
     if len(document) > DOCUMENT_LIMIT:
         raise _too_large()
-    # MUTATION: the type is taken from the file name (R7). To be reverted.
-    types: dict[str, DocumentType] = {"pdf": "PDF", "png": "PNG", "jpg": "JPEG"}
-    kind = types.get(filename.rpartition(".")[2])
+    kind = document_type(document)
     if kind is None:
         raise RefusalError(
             415,
@@ -146,7 +144,7 @@ def _check(document: bytes, filename: str) -> None:
 
 
 async def submit(request: Request) -> Response:
-    _check(*await _read_document(request))
+    _check(await _read_document(request))
     job = Job(job_id=str(uuid.uuid4()), created_at=datetime.now(UTC))
     jobs: dict[str, Job] = request.app.state.jobs
     jobs[job.job_id] = job
