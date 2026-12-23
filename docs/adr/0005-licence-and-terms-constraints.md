@@ -18,3 +18,10 @@ The rule above stands, with one allowance. A dependency under a file-level copyl
 - `certifi`, the Mozilla CA bundle that `httpx` and `httpcore` require, is the first such case.
 - Strong and library-level copyleft (GPL, AGPL, LGPL) stays excluded from what the project ships.
 - A dependency that is modified falls back to the rule.
+
+## Amendment, 2026-12-23: GPL with the GCC Runtime Library Exception
+
+The rule above stands, with one further allowance. Code under GPL-3.0 with the GCC Runtime Library Exception is allowed, because the exception releases the combined work from the GPL's terms.
+
+- `libgfortran`, which NumPy's wheels carry inside their OpenBLAS library, is the first such case.
+- GPL without the exception, AGPL and LGPL stay excluded from what the project ships.
