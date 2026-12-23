@@ -195,16 +195,17 @@ class Workers(ThreadPoolExecutor):
         super().submit(work)
         return done
 
-    async def at_rest(self) -> None:
+    async def at_rest(self, held: Callable[[], int] = lambda: 0) -> None:
         """Return once nothing more happens until the test makes it: no call is
-        in a thread or waits for one, and the event loop has run what the end of
-        each woke. It counts turns of the loop, not time, so it holds for a
-        pipeline that waits on no timer and no socket."""
+        in a thread or waits for one, but for the ``held()`` that the test holds
+        there, and the event loop has run what the end of each woke. It counts
+        turns of the loop, not time, so it serves a pipeline that waits on no
+        timer and no socket."""
         async with asyncio.timeout(30):
             turns = 0
             while turns < 100:
-                await asyncio.sleep(0.001 if self._busy else 0)
-                turns = 0 if self._busy else turns + 1
+                await asyncio.sleep(0.001 if self._busy > held() else 0)
+                turns = 0 if self._busy > held() else turns + 1
 
 
 @pytest.fixture
@@ -311,6 +312,40 @@ async def test_while_recognition_is_blocked_few_pages_are_rasterised(
     assert crops.most <= 2
     assert recogniser.payloads.most <= 15
     assert (page_images.now, crops.now, recogniser.payloads.now) == (0, 0, 0)
+
+
+class HeldLayout(StandInLayout):
+    """Holds every detection until the gate opens, and counts those started."""
+
+    def __init__(self) -> None:
+        super().__init__(every_page(3))
+        self.gate = threading.Event()
+        self.started = 0
+        self._lock = threading.Lock()
+
+    def detect(self, page_image: PageImage) -> list[Region]:
+        with self._lock:
+            self.started += 1
+        assert self.gate.wait(30), "the gate was not opened"
+        return super().detect(page_image)
+
+
+async def test_while_pages_are_being_cut_no_more_than_page_images_are_held(
+    page_images: Alive, workers: Workers
+) -> None:
+    layout = HeldLayout()
+    recogniser = GatedRecogniser()
+    recogniser.gate.set()
+    pipeline = Pipeline(config(page_images=2), layout=layout, recogniser=recogniser)
+
+    parse = asyncio.create_task(pipeline.parse(FIFTY_PAGES))
+    try:
+        await workers.at_rest(held=lambda: layout.started)
+        assert (page_images.made, page_images.now) == (2, 2)
+    finally:
+        layout.gate.set()
+
+    assert (await parse).outcome is Outcome.SUCCEEDED
 
 
 class HoldsTheFirstRegion(GatedRecogniser):
