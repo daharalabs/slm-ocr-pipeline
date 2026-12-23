@@ -1,7 +1,6 @@
 """Pins down the behaviour of the engine **simulator** that later tasks rely on."""
 
 import base64
-import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -68,19 +67,10 @@ def test_a_request_body_over_the_default_limit_is_echoed_whole(
     )
 
 
-def waiting_requests(simulator: Simulator) -> float:
-    metrics = send(f"{simulator.url}/metrics").body.decode()
-    found = re.search(
-        r"^vllm:num_requests_waiting\{[^}]*\} (\S+)$", metrics, re.MULTILINE
-    )
-    assert found is not None, metrics
-    return float(found[1])
-
-
 def test_requests_beyond_the_free_slots_show_as_waiting_in_the_metrics(
     simulator: Simulator,
 ) -> None:
-    assert waiting_requests(simulator) == 0
+    assert simulator.gauge("num_requests_waiting") == 0
 
     # Two more requests than the two that `max-num-seqs` lets run at once.
     with simulator.time_to_first_token("2s"), ThreadPoolExecutor(max_workers=4) as pool:
@@ -90,7 +80,7 @@ def test_requests_beyond_the_free_slots_show_as_waiting_in_the_metrics(
         ]
         deadline = time.monotonic() + 2
         while (
-            waiting := waiting_requests(simulator)
+            waiting := simulator.gauge("num_requests_waiting")
         ) == 0 and time.monotonic() < deadline:
             time.sleep(0.05)
 
@@ -106,14 +96,36 @@ def test_a_raised_time_to_first_token_is_back_at_zero_afterwards(
         return configuration["latencies"]["time-to-first-token"]
 
     def fail_while_raised() -> None:
-        with simulator.time_to_first_token("3s"):
-            assert time_to_first_token() == "3s"
+        with simulator.time_to_first_token("300ms"):
+            assert time_to_first_token() == "300ms"
             raise RuntimeError("the test body fails")
 
     with pytest.raises(RuntimeError, match="the test body fails"):
         fail_while_raised()
 
     assert time_to_first_token() == "0s"
+
+
+def test_abandoned_requests_are_gone_once_the_latency_block_is_left(
+    simulator: Simulator,
+) -> None:
+    completions = f"{simulator.url}/v1/chat/completions"
+    running = simulator.gauge("num_requests_running")
+
+    def give_up_on_a_request(_: int) -> None:
+        with pytest.raises(TimeoutError):
+            send(completions, chat("hi"), timeout=0.5)
+
+    # Two hold the two slots of `max-num-seqs` and one waits behind them.
+    with simulator.time_to_first_token("2s"), ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(give_up_on_a_request, range(3)))
+
+    assert simulator.gauge("num_requests_waiting") == 0
+    # Compared with before, as the simulator can lose an update to this gauge.
+    assert simulator.gauge("num_requests_running") == running
+    started = time.monotonic()
+    assert send(completions, chat("hi")).status == 200
+    assert time.monotonic() - started < 1
 
 
 @pytest.mark.parametrize("status", [429, 500, 503])

@@ -34,11 +34,13 @@ def test_something(simulator: Simulator) -> None:
         ...  # Requests to simulator.url are slow here, and only here.
 ```
 
-The services start once per test session, on free ports and under a Compose project of their own, so a run does not disturb `just sim`; they are removed when the session ends. The first run downloads the image.
+The services start once per test session, on free ports and under a Compose project of their own, so a run does not disturb `just sim`; they are removed when the session ends. The first run downloads the image. If the services fail to start, the error ends with their last log lines.
+
+A run that is killed, by SIGTERM for example, removes nothing and can leave a project named `slm-ocr-sim-test-<id>`. `docker compose ls --all` lists it, and `docker compose -p <name> down` removes it.
 
 Without Docker, the marked tests are skipped and the summary says why. With `SLM_OCR_REQUIRE_SIMULATOR=1`, as in CI, they fail instead. `uv run pytest -m "not simulator"` leaves them out.
 
-A test that changes a setting through `POST /admin/config` puts it back, because all tests share the running services. `Simulator.time_to_first_token` does that for the latency.
+A test that changes a setting through `POST /admin/config` puts it back, because all tests share the running services. `Simulator.time_to_first_token` does that for the latency. It also waits for the requests that met the delay, abandoned ones included (see [Limits](#limits)), so leaving the block takes as long as the delay. A test of a client's timeout therefore sets the delay only a little above that timeout.
 
 ## Settings
 
@@ -65,3 +67,5 @@ These are where the simulator differs from what one might assume. The figures co
 - **The default context window cuts echo.** `max-model-len` defaults to 1,024 tokens, and echo is cut to what is left of it, with `finish_reason: "length"`. At the default, a 5,000-byte image was echoed whole and a 20,000-byte image was cut (16,904 of 26,706 characters); where the cut falls depends on the content. A text prompt that alone exceeds the window gets 400. A small `max_tokens` cuts a response the same way, at any window.
 - **Over the body limit, the answer is not an error status.** The default limit is 4 MB. A 6 MB request got status 200 with an empty body and a closed connection, and a client still sending may see a broken pipe instead. A client has to treat an empty body as a failure.
 - **Strict validation is fixed at startup.** `POST /admin/config` refuses `strict`, which is why there are two services. Strict validation checks requests against vLLM 0.21.0's request schema.
+- **A request is not cancelled when its client disconnects.** An abandoned request holds its slot until its delay ends, and later requests queue behind it.
+- **`vllm:num_requests_running` can be wrong after many requests at once.** The simulator adds to and subtracts from this gauge through a channel that holds twice `max-num-seqs` updates, and drops an update when the channel is full, so the error stays until a restart. After a few hundred requests sent 50 at a time, it read well above zero with nothing running; it can also read below zero. A test does not rely on its being zero. The channel behind `vllm:num_requests_waiting` holds 2,000 updates.

@@ -12,11 +12,11 @@ from simulator_support import (
 
 
 @pytest.fixture(scope="session")
-def simulator() -> Iterator[Simulator]:
-    """The running simulator, started once for the session.
+def docker() -> None:
+    """Docker, to run the simulator with.
 
-    Without Docker, the tests that use it are skipped, or fail where the
-    simulator is required.
+    Without it, the tests that use this are skipped, or fail where the simulator
+    is required.
     """
     reason = why_docker_is_unavailable()
     if reason is not None:
@@ -24,13 +24,19 @@ def simulator() -> Iterator[Simulator]:
         if os.environ.get(REQUIRE_VARIABLE) == "1":
             pytest.fail(f"{message} ({REQUIRE_VARIABLE}=1)", pytrace=False)
         pytest.skip(message)
+
+
+@pytest.fixture(scope="session")
+def simulator(docker: None) -> Iterator[Simulator]:
+    """The running simulator, started once for the session."""
     with running_simulator() as running:
         yield running
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    # Before `-m` deselects anything, mark every test that uses the fixture.
+    # Before `-m` deselects anything, mark every test that needs Docker to run the
+    # simulator, directly or through the `simulator` fixture.
     for item in items:
-        if isinstance(item, pytest.Function) and "simulator" in item.fixturenames:
+        if isinstance(item, pytest.Function) and "docker" in item.fixturenames:
             item.add_marker(pytest.mark.simulator)

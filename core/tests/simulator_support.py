@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -36,7 +37,10 @@ class Response:
 
 
 def send(
-    url: str, body: object | None = None, headers: Mapping[str, str] | None = None
+    url: str,
+    body: object | None = None,
+    headers: Mapping[str, str] | None = None,
+    timeout: float = 30,
 ) -> Response:
     """GET ``url``, or POST ``body`` to it as JSON.
 
@@ -47,7 +51,7 @@ def send(
         url, data=data, headers={"Content-Type": "application/json", **(headers or {})}
     )
     try:
-        with _opener.open(request, timeout=30) as response:
+        with _opener.open(request, timeout=timeout) as response:
             return Response(response.status, response.read())
     except urllib.error.HTTPError as error:
         with error:
@@ -65,17 +69,43 @@ class Simulator:
     url: str
     strict_url: str
 
+    def gauge(self, name: str) -> float:
+        """The value of the gauge ``vllm:<name>`` of ``url``."""
+        metrics = send(f"{self.url}/metrics").body.decode()
+        found = re.search(rf"^vllm:{name}\{{[^}}]*\}} (\S+)$", metrics, re.MULTILINE)
+        assert found is not None, metrics
+        return float(found[1])
+
     @contextmanager
     def time_to_first_token(self, duration: str) -> Generator[None]:
         """Delay the first token of later requests to ``url``, by ``2s`` for example.
 
-        The delay goes back to zero on the way out, so that no later test meets it.
+        On the way out the delay goes back to zero, and the requests that met it
+        are waited for. That includes those a client gave up on, which the
+        simulator does not cancel. So leaving takes as long as the delay, and no
+        later test meets it.
         """
+        seconds = _seconds(duration)
         self._set_time_to_first_token(duration)
         try:
             yield
         finally:
             self._set_time_to_first_token("0s")
+            self._wait_for_delayed_requests(seconds)
+
+    def _wait_for_delayed_requests(self, delay: float) -> None:
+        # A request running at the reset ends within `delay`, and those queued
+        # behind it then start without one. `num_requests_running` cannot say when
+        # that is: the simulator can lose updates to it, and it then stays wrong.
+        time.sleep(delay + 0.2)
+        deadline = time.monotonic() + 5
+        while (waiting := self.gauge("num_requests_waiting")) > 0:
+            if time.monotonic() > deadline:
+                raise RuntimeError(
+                    f"{waiting:g} requests are still waiting for a slot, more than "
+                    f"{delay + 5:g} s after the {delay:g} s delay was reset"
+                )
+            time.sleep(0.05)
 
     def _set_time_to_first_token(self, duration: str) -> None:
         response = send(
@@ -85,6 +115,14 @@ class Simulator:
             raise RuntimeError(
                 f"/admin/config answered {response.status}: {response.body!r}"
             )
+
+
+def _seconds(duration: str) -> float:
+    """A duration such as ``2s`` or ``500ms``, in seconds."""
+    found = re.fullmatch(r"(\d+(?:\.\d+)?)(ms|s)", duration)
+    if found is None:
+        raise ValueError(f"give the duration in s or ms, not as {duration!r}")
+    return float(found[1]) / (1000 if found[2] == "ms" else 1)
 
 
 def why_docker_is_unavailable() -> str | None:
@@ -107,10 +145,11 @@ def why_docker_is_unavailable() -> str | None:
 
 
 @contextmanager
-def running_simulator() -> Generator[Simulator]:
+def running_simulator(*overrides: Path) -> Generator[Simulator]:
     """Start the services on free ports and remove them afterwards.
 
-    Yields once both answer ``/health/ready``.
+    ``overrides`` are Compose files applied on top of ``compose.yaml``. Yields once
+    both services answer ``/health/ready``.
     """
     docker = shutil.which("docker")
     assert docker is not None
@@ -120,13 +159,16 @@ def running_simulator() -> Generator[Simulator]:
     # Empty ports are free ports.
     environment = {**os.environ, "SLM_OCR_SIM_PORT": "", "SLM_OCR_SIM_STRICT_PORT": ""}
 
+    files = [
+        part for path in (COMPOSE_FILE, *overrides) for part in ("--file", str(path))
+    ]
+
     def compose(*arguments: str) -> str:
         result = subprocess.run(  # noqa: S603 - fixed arguments, no shell
             [
                 docker,
                 "compose",
-                "--file",
-                str(COMPOSE_FILE),
+                *files,
                 "--project-name",
                 project,
                 *arguments,
@@ -153,20 +195,30 @@ def running_simulator() -> Generator[Simulator]:
                     return
             except OSError:
                 pass  # Not listening yet.
+            if exited := compose("ps", "--status", "exited", "--services").split():
+                raise RuntimeError(f"exited at startup: {', '.join(exited)}")
             if time.monotonic() > deadline:
-                logs = compose("logs", "--tail", "50")
-                raise RuntimeError(
-                    f"the simulator at {url} was not ready in 60 s:\n{logs}"
-                )
+                raise RuntimeError(f"the simulator at {url} was not ready in 60 s")
             time.sleep(0.1)
 
+    def last_logs() -> str:
+        try:
+            return compose("logs", "--tail", "50")
+        except RuntimeError as error:
+            return str(error)  # Reported below the failure that led here.
+
     try:
-        compose("up", "--detach")
-        simulator = Simulator(
-            url=base_url("simulator"), strict_url=base_url("simulator-strict")
-        )
-        wait_until_ready(simulator.url)
-        wait_until_ready(simulator.strict_url)
+        # A failed start has its reason only in the container logs, which `down`
+        # removes, so they go into the error.
+        try:
+            compose("up", "--detach")
+            simulator = Simulator(
+                url=base_url("simulator"), strict_url=base_url("simulator-strict")
+            )
+            wait_until_ready(simulator.url)
+            wait_until_ready(simulator.strict_url)
+        except RuntimeError as error:
+            raise RuntimeError(f"{error}\n{last_logs()}") from error
         yield simulator
     finally:
         compose("down", "--remove-orphans", "--timeout", "5")
