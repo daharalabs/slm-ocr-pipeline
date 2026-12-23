@@ -2,6 +2,7 @@
 //! storage of documents. `docs/job-store.md` lays it out; the worker follows the
 //! same page.
 
+mod admission;
 mod documents;
 mod keys;
 mod record;
@@ -13,6 +14,7 @@ use deadpool_redis::{Connection, Manager, Pool, PoolError, Runtime};
 use redis::AsyncConnectionConfig;
 use redis::streams::StreamInfoGroupsReply;
 
+use admission::Admission;
 pub use documents::{DocumentStore, MAX_DOCUMENT_BYTES, RedisDocuments};
 use keys::{GROUP, Keys};
 pub use record::{JobId, JobRecord, JobState, RecordTime};
@@ -46,6 +48,17 @@ pub enum StoreError {
     /// as a full server refuses a write.
     #[error("the job store did not do it: {0}")]
     Server(#[from] redis::RedisError),
+    /// The server's memory is at or over the mark for new documents.
+    #[error("the job store uses {used} of its {max} bytes, at or over the mark for new documents")]
+    MemoryShort {
+        /// The bytes in use, with those admitted since they were read.
+        used: u64,
+        /// The server's `maxmemory`.
+        max: u64,
+    },
+    /// The server's memory could not be read, so no document is admitted.
+    #[error("the job store's memory could not be read: {0}")]
+    MemoryUnread(String),
     /// A job's record is not one the layout allows.
     #[error("the record of job {job_id} cannot be read: {reason}")]
     CorruptRecord {
@@ -97,6 +110,7 @@ pub struct JobStore {
     connections: Connections,
     keys: Keys,
     job_ttl: Duration,
+    admission: Admission,
 }
 
 impl JobStore {
@@ -127,6 +141,7 @@ impl JobStore {
             },
             keys: Keys::new(config.key_prefix.clone()),
             job_ttl: config.job_ttl,
+            admission: Admission::new(config.redis_high_water),
         })
     }
 
@@ -145,6 +160,7 @@ impl JobStore {
         RedisDocuments {
             connections: self.connections.clone(),
             keys: self.keys.clone(),
+            admission: self.admission.clone(),
         }
     }
 
@@ -157,7 +173,8 @@ impl JobStore {
 
     /// Queue a job: write its record, with its expiry, and add it to the job
     /// stream, in one transaction. The document is written first, through
-    /// [`DocumentStore::put`], so that a job in the stream has one.
+    /// [`DocumentStore::put`], so that a job in the stream has one. Memory is
+    /// not checked here: the submission was admitted with its document.
     ///
     /// # Errors
     ///

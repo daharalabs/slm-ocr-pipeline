@@ -113,7 +113,14 @@ impl Problem {
                 Self::internal_error()
             }
             StoreError::DocumentTooLarge { .. } => Self::document_too_large(),
-            StoreError::PoolTimeout | StoreError::Pool(_) | StoreError::Server(_) => {
+            StoreError::MemoryShort { .. } => {
+                tracing::warn!(job_id = %job_id, error = %error, "the job store is full");
+                Self::service_unavailable("Job storage is full. Try again later.")
+            }
+            StoreError::PoolTimeout
+            | StoreError::Pool(_)
+            | StoreError::Server(_)
+            | StoreError::MemoryUnread(_) => {
                 tracing::warn!(job_id = %job_id, error = %error, "the job store is unavailable");
                 Self::service_unavailable("Job storage cannot be reached. Try again later.")
             }

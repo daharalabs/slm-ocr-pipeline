@@ -25,6 +25,9 @@ pub struct Config {
     pub redis_pool_size: usize,
     /// `API_REDIS_POOL_TIMEOUT`: the longest wait for a connection.
     pub redis_pool_timeout: Duration,
+    /// `API_REDIS_HIGH_WATER`: the share of the job store's `maxmemory` at
+    /// which new documents are refused, over 0 and at most 1.
+    pub redis_high_water: f64,
     /// `API_MAX_SUBMISSIONS`: the most submissions read at once.
     pub max_submissions: usize,
     /// `API_BODY_TIMEOUT`: the longest a submission's body may take to arrive.
@@ -102,6 +105,7 @@ impl Config {
             redis_pool_size: vars.read("API_REDIS_POOL_SIZE", at_once, || 16)?,
             redis_pool_timeout: vars
                 .read("API_REDIS_POOL_TIMEOUT", seconds, || Duration::from_secs(5))?,
+            redis_high_water: vars.read("API_REDIS_HIGH_WATER", share, || 0.8)?,
             max_submissions: vars.read("API_MAX_SUBMISSIONS", at_once, || 32)?,
             body_timeout: vars.read("API_BODY_TIMEOUT", seconds, || Duration::from_secs(60))?,
             key_prefix: vars.read("API_KEY_PREFIX", key_prefix, || "slm-ocr".to_owned())?,
@@ -173,6 +177,15 @@ fn seconds(value: &str) -> Result<Duration, String> {
         Ok(seconds) if seconds > 0 => Ok(Duration::from_secs(seconds.into())),
         _ => Err(format!(
             "{value:?} is not a whole number of seconds, 1 or more"
+        )),
+    }
+}
+
+fn share(value: &str) -> Result<f64, String> {
+    match value.parse::<f64>() {
+        Ok(share) if share > 0.0 && share <= 1.0 => Ok(share),
+        _ => Err(format!(
+            "{value:?} is not a number over 0 and at most 1, as in 0.8"
         )),
     }
 }

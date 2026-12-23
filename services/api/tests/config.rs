@@ -36,6 +36,10 @@ const INVALID: &[(&str, &[&str])] = &[
     ),
     ("API_REDIS_POOL_SIZE", &["", "0", "-1", "four", "10001"]),
     ("API_REDIS_POOL_TIMEOUT", &["", "0", "-5", "1.5", "5s"]),
+    (
+        "API_REDIS_HIGH_WATER",
+        &["", "0", "-0.5", "1.01", "80%", "nan", "inf"],
+    ),
     ("API_MAX_SUBMISSIONS", &["", "0", "many", "10001"]),
     ("API_BODY_TIMEOUT", &["", "0", "1m"]),
     ("API_KEY_PREFIX", &["", "slm ocr", "slm\n", "préfixe"]),
@@ -84,6 +88,7 @@ fn unset_variables_select_the_defaults() {
     assert_eq!(config.redis_url.expose(), "redis://127.0.0.1:16379");
     assert_eq!(config.redis_pool_size, 16);
     assert_eq!(config.redis_pool_timeout, Duration::from_secs(5));
+    assert!((config.redis_high_water - 0.8).abs() < f64::EPSILON);
     assert_eq!(config.max_submissions, 32);
     assert_eq!(config.body_timeout, Duration::from_secs(60));
     assert_eq!(config.key_prefix, "slm-ocr");
@@ -103,6 +108,7 @@ fn set_variables_are_used() {
         ("API_REDIS_URL", "redis://:secret@jobs.internal:6380/2"),
         ("API_REDIS_POOL_SIZE", "4"),
         ("API_REDIS_POOL_TIMEOUT", "1"),
+        ("API_REDIS_HIGH_WATER", "1"),
         ("API_MAX_SUBMISSIONS", "8"),
         ("API_BODY_TIMEOUT", "30"),
         ("API_KEY_PREFIX", "test:ocr_2.a-b"),
@@ -122,6 +128,7 @@ fn set_variables_are_used() {
     );
     assert_eq!(config.redis_pool_size, 4);
     assert_eq!(config.redis_pool_timeout, Duration::from_secs(1));
+    assert!((config.redis_high_water - 1.0).abs() < f64::EPSILON);
     assert_eq!(config.max_submissions, 8);
     assert_eq!(config.body_timeout, Duration::from_secs(30));
     assert_eq!(config.key_prefix, "test:ocr_2.a-b");

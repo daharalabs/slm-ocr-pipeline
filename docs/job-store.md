@@ -4,7 +4,9 @@ The **job store** is where the Kubernetes **target** keeps each **document** and
 
 Two programs follow this page: the [API](api.md), in Rust, and the worker, in Python (milestone 8). A change to the layout changes this page and both of them in the same pull request, as a change to the HTTP interface changes [`contracts/`](../contracts/) first. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
-The store is one server. Its transactions span several keys, which Redis Cluster would put in different slots.
+The store is one server. Its transactions and scripts span several keys, which Redis Cluster would put in different slots.
+
+The server of [`compose.yaml`](../compose.yaml), for local work and tests, has no password. Only the host's loopback interface has its port published, but it is on Docker's default bridge, so any other container on that bridge can reach it at the container's address. Authentication on the cluster's server comes in milestone 9.
 
 ## Keys
 
@@ -45,7 +47,7 @@ A hash is not a job record if its `status` is unknown, if `created_at` or anothe
 
 The API writes a job in two steps:
 
-1. `SET` the document, with its expiry.
+1. `SET` the document, with its expiry, unless the server is [short of memory](#memory), which refuses the submission before anything is written.
 2. In one `MULTI`/`EXEC` transaction: `HSET` the record with `status` `queued` and `created_at`, `EXPIRE` the record, and `XADD` the job stream with `job_id`.
 
 So an entry in the stream never exists without its record and its document. A failure between the two steps, or a transaction refused while its commands are queued, as a full server refuses it, leaves only a document, which expires.
@@ -65,32 +67,45 @@ In both cases the client never receives the `job_id`, and the job's keys expire.
 
 The API and the worker each create the group at startup, so neither has to start first. A server that comes back empty has no group: the API's `/readyz` creates it again when it finds it missing. It looks first, with `XINFO GROUPS`, because a full server refuses `XGROUP CREATE` even when the group exists.
 
-The job stream has no `MAXLEN`: trimming removes entries that no worker has read, and those jobs would be lost. Instead the worker deletes an entry when it acknowledges it, with `XACK` and `XDEL` in one transaction. The stream therefore holds only unfinished jobs, and the group's lag is the number of jobs waiting, which autoscaling reads (milestone 9).
+The job stream has no `MAXLEN`: trimming removes entries that no worker has read, and those jobs would be lost. Instead an entry is deleted when it is acknowledged, with `XACK` and `XDEL` in one of the worker's [scripts](#what-a-worker-does). The stream therefore holds only unfinished jobs: `XLEN` is the number of jobs unfinished, and `XLEN` less the group's pending count is the number waiting.
+
+The group's `lag` is **not** that number. When an entry is deleted while an older one is still pending, as when a second worker finishes before the first, the server can report `lag` as null, and it stays null until a consumer reads past the deleted entry. Which signal the autoscaler of milestone 9 reads is an open question for the owner ([finding 2 of the review of #89](https://github.com/daharalabs/slm-ocr-pipeline/pull/89#discussion_r5037905083)).
 
 The **dead-letter stream** `slm-ocr:jobs:dead` arrives with the worker's retries (milestone 8). Each entry holds at least the `job_id`, and the stream is trimmed with `MAXLEN ~`.
 
 ## What a worker does
 
-Delivery is at least once ([ADR 0003](adr/0003-redis-streams-for-job-delivery.md)): an entry may be delivered again, to the same worker or another. A worker handed a job that has finished acknowledges and deletes the entry and writes nothing else.
+Delivery is at least once ([ADR 0003](adr/0003-redis-streams-for-job-delivery.md)): an entry may be delivered again, to the same worker or another.
+
+A worker writes a job's record only through two Lua scripts:
+
+| Script | When | Keys | Arguments |
+|---|---|---|---|
+| [`start_job.lua`](../services/api/lua/start_job.lua) | It has been handed an entry | record, job stream | group, entry ID, `started_at` |
+| [`finish_job.lua`](../services/api/lua/finish_job.lua) | It has an outcome | record, document, result, job stream | group, entry ID, job TTL in seconds, status, `finished_at`, and the result's JSON or, for `failed`, the error message |
+
+A script runs as one step, so it reads the status and writes by it, with no `WATCH`. It writes only an allowed transition, and it never creates a record, because a record written after the old one expired would have no `created_at` and no expiry. `HSET` on a record leaves its expiry as it is.
+
+Both scripts are flagged `allow-oom`, so that they run on a full server. Without the flag a job could not finish there: the server refuses `SET` and `HSET`, inside `MULTI` too, and `EXEC` then discards the whole transaction, the `DEL` of the document with it. Nothing would free memory until the keys expired. Whatever else a worker comes to write that takes memory, such as a dead-letter entry (milestone 8), needs the flag too.
+
+`start_job.lua` answers `running` when the job is to be processed. Any other answer, `gone` or a finished status, means there is nothing to do: the script has acknowledged and deleted the entry.
 
 ### Transitions
 
 The allowed transitions are the contract's (`x-transitions` in [`openapi.yaml`](../contracts/openapi.yaml)):
 
-| From | To | The worker writes |
+| From | To | The script writes |
 |---|---|---|
 | `queued` | `running` | `status`, `started_at` |
 | `queued` | `failed` | `status`, `finished_at`, `error_code`, `error_message` |
 | `running` | `succeeded` or `partial` | `status`, `finished_at` |
 | `running` | `failed` | `status`, `finished_at`, `error_code`, `error_message` |
 
-A finished job (`succeeded`, `partial` or `failed`) never changes. A job handed over again while it is `running`, as after its worker died, stays `running` and keeps its `started_at`.
-
-A worker changes a record only if the record is still as it read it: it `WATCH`es the record's key, reads the status, and writes inside `MULTI`/`EXEC`. It never creates a record, because a record written after the old one expired would have no `created_at` and no expiry. `HSET` on a record leaves its expiry as it is.
+A finished job (`succeeded`, `partial` or `failed`) never changes: handed one, either script only acknowledges and deletes the entry. A job handed over again while it is `running`, as after its worker died, stays `running` and keeps its `started_at`.
 
 ### Finishing a job
 
-One `MULTI`/`EXEC` transaction holds all of it, so that a result exists whenever the status says it does:
+`finish_job.lua` does all of it in one step, so that a result exists whenever the status says it does:
 
 1. for `succeeded` and `partial`, `SET` the result, with the job TTL;
 2. `HSET` the record;
@@ -98,14 +113,25 @@ One `MULTI`/`EXEC` transaction holds all of it, so that a result exists whenever
 4. `DEL` the document;
 5. `XACK` and `XDEL` the entry.
 
+It answers with the status the job now has, or `gone`. A transition it does not allow is an error reply, and then nothing is written.
+
 ### When a job's keys have expired
 
-- **No record:** the job is gone. The worker acknowledges and deletes the entry and writes nothing.
-- **A record, `queued` or `running`, but no document:** the worker ends the job as `failed`, with `error_code` `processing_failed` and a message saying that the document expired before it was processed.
+- **No record:** the job is gone. Both scripts acknowledge and delete the entry, write nothing and answer `gone`.
+- **A record, `queued` or `running`, but no document:** the worker ends the job as `failed` with `finish_job.lua`, whose `error_code` is `processing_failed`, and a message saying that the document expired before it was processed.
 
 ## Memory
 
 The server has a `maxmemory` limit and the `noeviction` policy, so that a full server refuses a write instead of dropping a job, a document or a result. The API answers a refused write with 503 `service_unavailable`. In [`compose.yaml`](../compose.yaml) the limit is 512 MiB, or `SLM_OCR_VALKEY_MAXMEMORY`; the cluster's server gets its limit in milestone 9.
+
+A server that is filling up must still be able to drain, which needs two things:
+
+- **New documents are refused early.** Before it writes a document, the API refuses the submission with 503 `service_unavailable` when the server's `used_memory` is at or over `API_REDIS_HIGH_WATER` of `maxmemory`, 0.8 by default. It reads `INFO memory` at most once a second, and between readings adds what it has admitted itself, counting each document as a quarter more than its length, the most the server's allocator takes for it.
+- **Workers are not refused.** Their scripts are `allow-oom`.
+
+The mark is a margin, not a guarantee. Between two readings the API does not see what other processes write, nor, at a reading, a document still on its way. Workers' results and connections' buffers take memory too.
+
+With a `maxmemory` of 0 the server has no limit, and the check is off. Compose always sets a limit, and so must the cluster's server (milestone 9).
 
 ## Reading a job
 

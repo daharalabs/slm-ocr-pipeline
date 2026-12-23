@@ -465,6 +465,146 @@ async fn the_compose_service_is_bounded_and_evicts_nothing() {
     assert_eq!(setting(&valkey, "maxmemory").await, "536870912");
 }
 
+/// Fields of `INFO memory`.
+async fn memory(server: &mut redis::aio::MultiplexedConnection, field: &str) -> u64 {
+    let info: redis::InfoDict = redis::cmd("INFO")
+        .arg("memory")
+        .query_async(server)
+        .await
+        .unwrap();
+    info.get(field).unwrap()
+}
+
+#[tokio::test]
+async fn new_documents_are_refused_while_the_server_still_takes_writes() {
+    let Some(valkey) = Valkey::start_with_maxmemory("16mb").await else {
+        return;
+    };
+    let store = store(&valkey, &[]);
+    let documents = store.documents();
+    let mut server = valkey.connection().await;
+
+    // One after another, well within the second a memory reading is kept.
+    let mut admitted = Vec::new();
+    let error = loop {
+        assert!(admitted.len() < 16, "16 MiB were taken by a 16 MiB server");
+        let job_id = JobId::random();
+        match documents.put(&job_id, &document(1 << 20), DAY).await {
+            Ok(()) => admitted.push(job_id),
+            Err(error) => break error,
+        }
+    };
+
+    assert!(matches!(error, StoreError::MemoryShort { .. }), "{error:?}");
+    let problem = Problem::for_job(&JobId::random(), &error);
+    assert_eq!(problem.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(problem.code(), Some("service_unavailable"));
+    // The server itself has room left: it takes a plain write, and the jobs
+    // whose documents it took can still be queued.
+    assert!(memory(&mut server, "used_memory").await < 16 << 20);
+    let () = server.set("probe", "x").await.unwrap();
+    assert!(admitted.len() >= 4, "{}", admitted.len());
+    for job_id in &admitted {
+        store.enqueue(job_id, RecordTime::now()).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn the_mark_is_the_configured_share_of_maxmemory_and_is_read_again() {
+    let Some(valkey) = Valkey::start_with_maxmemory("16mb").await else {
+        return;
+    };
+    let half = store(&valkey, &[("API_REDIS_HIGH_WATER", "0.5")]);
+    let most = store(&valkey, &[]);
+    let mut server = valkey.connection().await;
+    half.documents()
+        .put(&JobId::random(), b"%PDF-", DAY)
+        .await
+        .unwrap();
+
+    // Past half of the limit, under four fifths of it, in pieces small enough
+    // that the connection's own buffers stay small.
+    for piece in 0..6 {
+        let () = server
+            .set(format!("filler:{piece}"), document(1 << 20))
+            .await
+            .unwrap();
+    }
+    let used = memory(&mut server, "used_memory").await;
+    assert!((8 << 20..13 << 20).contains(&used), "{used}");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+
+    let error = half
+        .documents()
+        .put(&JobId::random(), b"%PDF-", DAY)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StoreError::MemoryShort { .. }), "{error:?}");
+    most.documents()
+        .put(&JobId::random(), b"%PDF-", DAY)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_server_without_a_memory_limit_is_not_checked() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let () = redis::cmd("CONFIG")
+        .arg("SET")
+        .arg("maxmemory")
+        .arg("0")
+        .query_async(&mut valkey.connection().await)
+        .await
+        .unwrap();
+    let store = store(&valkey, &[("API_REDIS_HIGH_WATER", "0.000001")]);
+
+    store
+        .documents()
+        .put(&JobId::random(), b"%PDF-", DAY)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_server_is_asked_for_its_memory_at_most_once_a_second() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let documents = store(&valkey, &[]).documents();
+    let mut server = valkey.connection().await;
+    let () = redis::cmd("CONFIG")
+        .arg("RESETSTAT")
+        .query_async(&mut server)
+        .await
+        .unwrap();
+
+    let started = Instant::now();
+    for _ in 0..50 {
+        documents
+            .put(&JobId::random(), b"%PDF-", DAY)
+            .await
+            .unwrap();
+    }
+    let seconds = started.elapsed().as_secs();
+
+    let stats: redis::InfoDict = redis::cmd("INFO")
+        .arg("commandstats")
+        .query_async(&mut server)
+        .await
+        .unwrap();
+    // As in `calls=1,usec=20,...`.
+    let line: String = stats.get("cmdstat_info").expect("INFO was never asked");
+    let calls: u64 = line
+        .strip_prefix("calls=")
+        .and_then(|rest| rest.split(',').next())
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((1..=1 + seconds).contains(&calls), "{calls} in {seconds} s");
+}
+
 #[tokio::test]
 async fn a_full_server_refuses_the_write_and_keeps_what_it_has() {
     let Some(valkey) = Valkey::start_with_maxmemory("8mb").await else {
@@ -473,27 +613,16 @@ async fn a_full_server_refuses_the_write_and_keeps_what_it_has() {
     assert_eq!(setting(&valkey, "maxmemory").await, "8388608");
     let store = store(&valkey, &[]);
     let documents = store.documents();
+    let mut server = valkey.connection().await;
     let kept = JobId::random();
     documents.put(&kept, &document(1024), DAY).await.unwrap();
     store.enqueue(&kept, RecordTime::now()).await.unwrap();
 
-    let mut refused = None;
-    for _ in 0..16 {
-        let job_id = JobId::random();
-        if let Err(error) = documents.put(&job_id, &document(1 << 20), DAY).await {
-            refused = Some(error);
-            break;
-        }
-    }
-    let error = refused.expect("16 MiB were written to a server limited to 8 MiB");
-    assert!(error.to_string().contains("OOM"), "{error}");
-    let problem = Problem::for_job(&JobId::random(), &error);
-    assert_eq!(problem.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(problem.code(), Some("service_unavailable"));
+    let over: redis::RedisResult<()> = server.set("over", document(16 << 20)).await;
+    assert_eq!(over.unwrap_err().code(), Some("OOM"));
 
-    // A smaller write may still fit under the limit, so fill the server for the
-    // next part. The transaction of an enqueued job is then refused whole.
-    let mut server = valkey.connection().await;
+    // The server is now over its limit. A queued job is not checked for memory,
+    // so this is the server's own refusal of the whole transaction.
     let () = redis::cmd("CONFIG")
         .arg("SET")
         .arg("maxmemory")
@@ -503,10 +632,10 @@ async fn a_full_server_refuses_the_write_and_keeps_what_it_has() {
         .unwrap();
     let late = JobId::random();
     let error = store.enqueue(&late, RecordTime::now()).await.unwrap_err();
-    assert_eq!(
-        Problem::for_job(&late, &error).status(),
-        StatusCode::SERVICE_UNAVAILABLE
-    );
+    assert!(error.to_string().contains("OOM"), "{error}");
+    let problem = Problem::for_job(&late, &error);
+    assert_eq!(problem.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(problem.code(), Some("service_unavailable"));
     assert_eq!(store.record(&late).await.unwrap(), None);
     let entries: usize = server.xlen("slm-ocr:jobs").await.unwrap();
     assert_eq!(entries, 1);

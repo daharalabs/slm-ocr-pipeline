@@ -3,6 +3,7 @@
 use std::future::Future;
 use std::time::Duration;
 
+use super::admission::Admission;
 use super::keys::Keys;
 use super::record::JobId;
 use super::{Connections, StoreError};
@@ -14,6 +15,8 @@ pub const MAX_DOCUMENT_BYTES: usize = 10 * 1024 * 1024;
 /// are given.
 pub trait DocumentStore {
     /// Keep `document` for the job, for `expiry`: whole seconds, at least one.
+    /// This is the first write of a submission, so a backend refuses it here
+    /// when there is no room for a new job.
     fn put(
         &self,
         job_id: &JobId,
@@ -36,6 +39,7 @@ pub trait DocumentStore {
 pub struct RedisDocuments {
     pub(super) connections: Connections,
     pub(super) keys: Keys,
+    pub(super) admission: Admission,
 }
 
 impl DocumentStore for RedisDocuments {
@@ -50,6 +54,9 @@ impl DocumentStore for RedisDocuments {
                 size: document.len(),
             });
         }
+        self.admission
+            .admit(&self.connections, document.len())
+            .await?;
         let mut connection = self.connections.get().await?;
         let () = redis::cmd("SET")
             .arg(self.keys.document(job_id))

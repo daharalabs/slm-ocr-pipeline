@@ -14,7 +14,7 @@ cargo run --locked -p slm-ocr-api        # in another: the API
 curl -i http://127.0.0.1:8080/readyz
 ```
 
-`just valkey` runs the `valkey` service of [`compose.yaml`](../compose.yaml) on `127.0.0.1:16379`, which is where the API looks by default. `SLM_OCR_VALKEY_PORT` changes the port and `SLM_OCR_VALKEY_MAXMEMORY` the memory limit (512 MiB). The server has no password, so it listens on the loopback interface only. Ctrl-C stops it, and `docker compose --profile valkey down --volumes` removes it and its data.
+`just valkey` runs the `valkey` service of [`compose.yaml`](../compose.yaml) on `127.0.0.1:16379`, which is where the API looks by default. `SLM_OCR_VALKEY_PORT` changes the port and `SLM_OCR_VALKEY_MAXMEMORY` the memory limit (512 MiB). The server has no password. Its port is published on the loopback interface only, but other containers on Docker's default bridge can reach it too. Ctrl-C stops it, and `docker compose --profile valkey rm --stop --force --volumes valkey` removes it and its data, and nothing else of the Compose project.
 
 On SIGTERM the API takes no more connections, finishes the requests in flight and exits with status 0. It waits for them `API_SHUTDOWN_TIMEOUT` seconds at most, 25 by default: what is still open then is dropped, the log says so, and the status is still 0. While it serves, no time limit applies to the head of a request, so a client that never ends one keeps its connection open. Windows, a development platform only, has no SIGTERM, and there Ctrl-C does the same.
 
@@ -39,7 +39,8 @@ The API starts whether or not the job store is there. Until it is, `/readyz` ans
 | `API_SHUTDOWN_TIMEOUT` | 25 | The longest, in seconds, the requests in flight may take to finish after SIGTERM |
 | `API_REDIS_URL` | `redis://127.0.0.1:16379` | The job store's server: `redis://`, `valkey://` or `redis+unix://`. A password in the URL is used, and the URL is never logged. TLS is not built in, so `rediss://` is refused. |
 | `API_REDIS_POOL_SIZE` | 16 | The most connections to the job store |
-| `API_REDIS_POOL_TIMEOUT` | 5 | The longest wait, in seconds, for a connection from the pool; then 503 |
+| `API_REDIS_POOL_TIMEOUT` | 5 | The longest, in seconds, getting a connection from the pool may take, waiting for a server that does not answer included; then 503 |
+| `API_REDIS_HIGH_WATER` | 0.8 | The share of the server's `maxmemory` at which new documents are refused with 503, over 0 and at most 1. [Memory](job-store.md#memory) says how. |
 | `API_KEY_PREFIX` | `slm-ocr` | The start of every [key](job-store.md#keys): letters A to Z, digits, `_`, `.`, `:` and `-` |
 | `API_JOB_TTL` | 86400 | How long, in seconds, a job's keys last |
 
@@ -56,11 +57,11 @@ These are read and checked too, and nothing uses them until the operations that 
 
 Times are whole numbers of seconds, at least 1. The pool size, the submissions and the checks are from 1 to 10,000.
 
-Three limits are fixed: a new connection to the job store may take 5 s, the server may take 30 s to answer a command, and readiness waits 1 s.
+Four limits are fixed: a new connection to the job store may take 5 s, the check of an idle connection before it is used again 1 s, the server may take 30 s to answer a command, and readiness waits 1 s.
 
 ## Errors
 
-Errors are Problem Details (RFC 9457) with the contract's `code`. A job store that cannot be reached, a wait for a connection that runs out and a write the server refuses are 503 `service_unavailable`. A job record the API cannot read is 500 `internal_error`. A path or method that does not exist is 404 or 405 with no `code`. The cause goes to the log, not to the client.
+Errors are Problem Details (RFC 9457) with the contract's `code`. A job store that cannot be reached, a connection that is not ready in time, a server too short of memory for a new document and a write the server refuses are 503 `service_unavailable`. A job record the API cannot read is 500 `internal_error`. A path or method that does not exist is 404 or 405 with no `code`. The cause goes to the log, not to the client.
 
 ## Logs
 

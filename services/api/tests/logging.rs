@@ -65,6 +65,8 @@ fn every_store_failure_is_logged_with_the_job_it_was_for() {
         StoreError::PoolTimeout,
         StoreError::Pool("closed".to_owned()),
         StoreError::Server(redis::RedisError::from(std::io::Error::other("reset"))),
+        StoreError::MemoryShort { used: 9, max: 10 },
+        StoreError::MemoryUnread("no answer".to_owned()),
     ];
     for failure in failures {
         let job_id = JobId::random();

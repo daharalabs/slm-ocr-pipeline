@@ -48,6 +48,8 @@ services:
       - ${SLM_OCR_VALKEY_MAXMEMORY:-512mb}
       - --maxmemory-policy
       - noeviction
-    # Loopback only: there is no password. An empty value is a free port.
+    # There is no password. The port is published on the host's loopback only,
+    # but on Docker's own bridge any other container can reach the server at
+    # this container's address. An empty value is a free port.
     ports:
       - "127.0.0.1:${SLM_OCR_VALKEY_PORT-16379}:6379"
