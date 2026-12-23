@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Result",
+  "description": "The result of one job: the pages of the document, its Markdown and its elements. Version 1. The versioning policy is in contracts/README.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "pages", "markdown", "elements"],
+  "properties": {
+    "schema_version": {
+      "description": "The version of this schema that the producer followed, written as MAJOR.MINOR.0; a consumer accepts any patch.",
+      "enum": ["1.0.0"]
+    },
+    "pages": {
+      "description": "Every page of the document, numbered 1 to n, in order.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/page" }
+    },
+    "markdown": {
+      "description": "The whole document as Markdown.",
+      "type": "string"
+    },
+    "elements": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/element" }
+    }
+  },
+  "$defs": {
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number", "width", "height", "unit"],
+      "properties": {
+        "number": { "description": "1 for the first page.", "type": "integer", "minimum": 1 },
+        "width": {
+          "description": "The width of the page as displayed, after PDF rotation and image orientation are applied.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "height": {
+          "description": "The height of the page as displayed, after PDF rotation and image orientation are applied.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "unit": {
+          "description": "The unit of width and height: point (1/72 inch, for a PDF) or pixel (for an image).",
+          "enum": ["point", "pixel"]
+        }
+      }
+    },
+    "element": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "page", "bounding_box", "reading_order", "status"],
+      "properties": {
+        "id": { "description": "Unique within the result.", "type": "string", "minLength": 1 },
+        "type": { "$ref": "#/$defs/element_type" },
+        "layout_label": {
+          "description": "The layout model's own label for the region, when layout detection ran.",
+          "type": "string",
+          "minLength": 1
+        },
+        "page": { "description": "The number of the page the element is on.", "type": "integer", "minimum": 1 },
+        "bounding_box": { "$ref": "#/$defs/bounding_box" },
+        "reading_order": {
+          "description": "The element's position in the reading order of the document. Unique; lower is read first.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": { "enum": ["succeeded", "failed"] },
+        "text": {
+          "description": "What was recognised. Empty for an element with no text, such as a figure. Without a text_format it is plain text with no markup. A formula's is LaTeX without math delimiters: no $$…$$, \\[…\\] or $…$.",
+          "type": "string"
+        },
+        "text_format": {
+          "description": "The markup of the text. A table and a formula have one, an element of type other may, and no other type does.",
+          "enum": ["html", "markdown", "latex"]
+        },
+        "confidence": {
+          "description": "Present only where the recogniser provides it.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "error": { "$ref": "#/$defs/element_error" }
+      },
+      "allOf": [
+        {
+          "$comment": "A failed element has an error and no text; a succeeded one has text and no error.",
+          "if": { "required": ["status"], "properties": { "status": { "const": "failed" } } },
+          "then": {
+            "required": ["error"],
+            "properties": { "text": { "not": {} }, "text_format": { "not": {} }, "confidence": { "not": {} } }
+          },
+          "else": { "required": ["text"], "properties": { "error": { "not": {} } } }
+        },
+        {
+          "$comment": "A table's text says it is HTML or Markdown.",
+          "if": {
+            "required": ["type", "status"],
+            "properties": { "type": { "const": "table" }, "status": { "const": "succeeded" } }
+          },
+          "then": {
+            "required": ["text_format"],
+            "properties": { "text_format": { "enum": ["html", "markdown"] } }
+          }
+        },
+        {
+          "$comment": "A formula's text is LaTeX.",
+          "if": {
+            "required": ["type", "status"],
+            "properties": { "type": { "const": "formula" }, "status": { "const": "succeeded" } }
+          },
+          "then": {
+            "required": ["text_format"],
+            "properties": { "text_format": { "const": "latex" } }
+          }
+        },
+        {
+          "$comment": "Besides tables and formulas, only other may have a text format.",
+          "if": { "properties": { "type": { "enum": ["table", "formula", "other"] } } },
+          "else": { "properties": { "text_format": { "not": {} } } }
+        }
+      ]
+    },
+    "element_type": {
+      "description": "What kind of content an element is. Closed for producers; see contracts/README.md.",
+      "enum": [
+        "title",
+        "section_heading",
+        "paragraph",
+        "list_item",
+        "table",
+        "formula",
+        "figure",
+        "caption",
+        "page_header",
+        "page_footer",
+        "page_number",
+        "footnote",
+        "code",
+        "other"
+      ]
+    },
+    "bounding_box": {
+      "description": "[x0, y0, x1, y1] as fractions of the page as displayed, after PDF rotation and image orientation are applied, origin top left, x0 < x1 and y0 < y1. An element from a single-stage recogniser that gives no box carries the whole page, [0, 0, 1, 1].",
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": { "type": "number", "minimum": 0, "maximum": 1 }
+    },
+    "element_error": {
+      "description": "Why an element failed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message"],
+      "properties": {
+        "message": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

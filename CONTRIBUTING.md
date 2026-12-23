@@ -60,7 +60,7 @@ Install three tools: [uv](https://docs.astral.sh/uv/), which manages Python, the
 
 From the repository root, `uv sync` creates `.venv` with the `core/` package (`slm_ocr`, installed editable) and the development tools pinned in `uv.lock`. Cargo fetches the Rust dependencies pinned in `Cargo.lock` on first use and builds into `target/`. `just check` and `just hooks` are then the local gate: they are what step 3 asks for. `just check` changes no tracked files (gitignored caches such as `.venv/`, `target/`, `.coverage` and the tool caches may appear); `just hooks` can rewrite them, because some hooks fix what they find. The recipes work the same from a POSIX shell and from PowerShell.
 
-The development tools include [pre-commit](https://pre-commit.com/). Run `uv run pre-commit install` once to run its hooks on every `git commit`: they fix whitespace and line endings, check YAML and TOML, lint workflows with actionlint, run ruff and `cargo fmt`, and scan the staged changes for secrets with gitleaks. Hooks that need Go fetch it themselves on first use.
+The development tools include [pre-commit](https://pre-commit.com/). Run `uv run pre-commit install` once to run its hooks on every `git commit`: they fix whitespace and line endings, check JSON, YAML and TOML, lint workflows with actionlint, run ruff and `cargo fmt`, and scan the staged changes for secrets with gitleaks. Hooks that need Go fetch it themselves on first use.
 
 actionlint also checks the shell in workflow `run:` steps with shellcheck, but only when `shellcheck` is on `PATH`, and skips those checks silently otherwise. The development tools include shellcheck (the `shellcheck-py` package), so `just hooks`, which runs through `uv run`, finds it. The git hook that `pre-commit install` writes does not run through `uv run`: on `git commit`, the shell checks happen only if `.venv` is activated or `shellcheck` is installed on the system.
 
@@ -112,6 +112,7 @@ A **milestone** is done when all of the following are true:
 ## Where things are written down
 
 - **GitHub issues and milestones** are the live record of what is open and what is done.
+- **[`contracts/`](contracts/)** holds the files both targets are held to, such as the output schema, and [its README](contracts/README.md) the versioning policy.
 - **[`plans/`](plans/)** holds the reference analysis, the settled decisions, the milestone plan and the current milestone's task breakdown.
 - **[`docs/deviations.md`](docs/deviations.md)** lists every deliberate deviation from the reference: what the reference does, what this project does instead, and why. A deviation gets its row in the same pull request that introduces it, or that settles it as a decision.
 - **[`docs/adr/`](docs/adr/)** holds the decision records. A new choice that is hard to reverse, surprising and a real trade-off gets a record in the same pull request. Changing a settled decision is the owner's call, so raise it before building around it.

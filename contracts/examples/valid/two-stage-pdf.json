@@ -1,0 +1,227 @@
+{
+  "schema_version": "1.0.0",
+  "pages": [
+    {
+      "number": 1,
+      "width": 612,
+      "height": 792,
+      "unit": "point"
+    },
+    {
+      "number": 2,
+      "width": 612,
+      "height": 792,
+      "unit": "point"
+    }
+  ],
+  "markdown": "# Quarterly report\n\n## Results\n\nOutput rose in every region.\n",
+  "elements": [
+    {
+      "id": "p1-1",
+      "type": "page_header",
+      "page": 1,
+      "bounding_box": [
+        0.1,
+        0.02,
+        0.9,
+        0.05
+      ],
+      "reading_order": 0,
+      "status": "succeeded",
+      "text": "Internal draft"
+    },
+    {
+      "id": "p1-2",
+      "type": "title",
+      "page": 1,
+      "bounding_box": [
+        0.1,
+        0.08,
+        0.9,
+        0.13
+      ],
+      "reading_order": 1,
+      "status": "succeeded",
+      "text": "Quarterly report",
+      "layout_label": "doc_title",
+      "confidence": 0.99
+    },
+    {
+      "id": "p1-3",
+      "type": "section_heading",
+      "page": 1,
+      "bounding_box": [
+        0.1,
+        0.16,
+        0.5,
+        0.19
+      ],
+      "reading_order": 2,
+      "status": "succeeded",
+      "text": "Results",
+      "layout_label": "paragraph_title",
+      "confidence": 0.97
+    },
+    {
+      "id": "p1-4",
+      "type": "paragraph",
+      "page": 1,
+      "bounding_box": [
+        0.1,
+        0.2,
+        0.9,
+        0.3
+      ],
+      "reading_order": 3,
+      "status": "succeeded",
+      "text": "Output rose in every region.",
+      "layout_label": "text",
+      "confidence": 0.95
+    },
+    {
+      "id": "p1-5",
+      "type": "list_item",
+      "page": 1,
+      "bounding_box": [
+        0.12,
+        0.31,
+        0.9,
+        0.34
+      ],
+      "reading_order": 4,
+      "status": "succeeded",
+      "text": "North: up 4%"
+    },
+    {
+      "id": "p1-6",
+      "type": "table",
+      "page": 1,
+      "bounding_box": [
+        0.1,
+        0.36,
+        0.9,
+        0.55
+      ],
+      "reading_order": 5,
+      "status": "succeeded",
+      "text": "<table><tr><th>Region</th></tr><tr><td>North</td></tr></table>",
+      "text_format": "html",
+      "confidence": 0
+    },
+    {
+      "id": "p1-7",
+      "type": "caption",
+      "page": 1,
+      "bounding_box": [
+        0.1,
+        0.56,
+        0.9,
+        0.58
+      ],
+      "reading_order": 6,
+      "status": "succeeded",
+      "text": "Table 1: output by region"
+    },
+    {
+      "id": "p1-8",
+      "type": "footnote",
+      "page": 1,
+      "bounding_box": [
+        0.1,
+        0.9,
+        0.9,
+        0.92
+      ],
+      "reading_order": 7,
+      "status": "succeeded",
+      "text": "Unaudited."
+    },
+    {
+      "id": "p1-9",
+      "type": "page_number",
+      "page": 1,
+      "bounding_box": [
+        0.48,
+        0.95,
+        0.52,
+        0.97
+      ],
+      "reading_order": 8,
+      "status": "succeeded",
+      "text": "1",
+      "confidence": 1
+    },
+    {
+      "id": "p2-1",
+      "type": "formula",
+      "page": 2,
+      "bounding_box": [
+        0.3,
+        0.1,
+        0.7,
+        0.16
+      ],
+      "reading_order": 9,
+      "status": "succeeded",
+      "text": "r = \\frac{a - b}{b}",
+      "text_format": "latex"
+    },
+    {
+      "id": "p2-2",
+      "type": "table",
+      "page": 2,
+      "bounding_box": [
+        0.1,
+        0.2,
+        0.9,
+        0.3
+      ],
+      "reading_order": 10,
+      "status": "succeeded",
+      "text": "| a |\n|---|\n| 1 |",
+      "text_format": "markdown"
+    },
+    {
+      "id": "p2-3",
+      "type": "figure",
+      "page": 2,
+      "bounding_box": [
+        0.1,
+        0.32,
+        0.9,
+        0.7
+      ],
+      "reading_order": 11,
+      "status": "succeeded",
+      "text": ""
+    },
+    {
+      "id": "p2-4",
+      "type": "code",
+      "page": 2,
+      "bounding_box": [
+        0.1,
+        0.72,
+        0.9,
+        0.8
+      ],
+      "reading_order": 12,
+      "status": "succeeded",
+      "text": "print(total)"
+    },
+    {
+      "id": "p2-5",
+      "type": "page_footer",
+      "page": 2,
+      "bounding_box": [
+        0.1,
+        0.94,
+        0.9,
+        0.97
+      ],
+      "reading_order": 13,
+      "status": "succeeded",
+      "text": "Example Ltd"
+    }
+  ]
+}
