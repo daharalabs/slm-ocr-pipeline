@@ -4,7 +4,9 @@
 mod support;
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
+use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
 use redis::AsyncCommands;
@@ -127,6 +129,131 @@ async fn an_enqueued_job_has_a_queued_record_and_a_stream_entry_that_expire_toge
             state: JobState::Queued,
         })
     );
+}
+
+#[tokio::test]
+async fn every_queued_job_stays_in_the_stream() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let store = store(&valkey, &[]);
+    let jobs: Vec<String> = (0..5).map(|_| JobId::random().to_string()).collect();
+
+    for job_id in &jobs {
+        let job_id = JobId::parse(job_id).unwrap();
+        store.enqueue(&job_id, RecordTime::now()).await.unwrap();
+    }
+
+    // Nothing trims the stream: a trimmed entry is a job that is never run.
+    let entries: redis::streams::StreamRangeReply = valkey
+        .connection()
+        .await
+        .xrange_all("slm-ocr:jobs")
+        .await
+        .unwrap();
+    let queued: Vec<String> = entries
+        .ids
+        .iter()
+        .map(|entry| entry.get("job_id").unwrap())
+        .collect();
+    assert_eq!(queued, jobs);
+}
+
+/// The commands the server runs, as `MONITOR` reports them.
+struct Monitor(BufReader<TcpStream>);
+
+impl Monitor {
+    fn start(valkey: &Valkey) -> Self {
+        let address = valkey.url().replace("redis://", "");
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        stream.write_all(b"MONITOR\r\n").unwrap();
+        let mut monitor = Self(BufReader::new(stream));
+        assert_eq!(monitor.line(), "+OK");
+        monitor
+    }
+
+    fn line(&mut self) -> String {
+        let mut line = String::new();
+        self.0.read_line(&mut line).unwrap();
+        line.trim_end().to_owned()
+    }
+
+    /// Each command seen before the one that holds `marker`, as the client that
+    /// sent it and the command's name.
+    fn commands_until(&mut self, marker: &str) -> Vec<(String, String)> {
+        let mut commands = Vec::new();
+        loop {
+            // As in `+1.5 [0 127.0.0.1:5000] "HSET" "key"`.
+            let line = self.line();
+            if line.contains(marker) {
+                return commands;
+            }
+            let (before, after) = line.split_once("] \"").unwrap();
+            let client = before.rsplit(' ').next().unwrap().to_owned();
+            let name = after.split('"').next().unwrap().to_uppercase();
+            commands.push((client, name));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_job_is_queued_in_one_transaction() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let store = store(&valkey, &[]);
+    let mut server = valkey.connection().await;
+    let mut monitor = Monitor::start(&valkey);
+
+    store
+        .enqueue(&JobId::random(), RecordTime::now())
+        .await
+        .unwrap();
+    let () = redis::cmd("ECHO")
+        .arg("enqueued")
+        .query_async(&mut server)
+        .await
+        .unwrap();
+
+    let commands = monitor.commands_until("enqueued");
+    let (client, _) = commands
+        .iter()
+        .find(|(_, name)| name == "XADD")
+        .expect("no XADD was seen");
+    let sent: Vec<&str> = commands
+        .iter()
+        .filter(|(sender, _)| sender == client)
+        .map(|(_, name)| name.as_str())
+        .collect();
+    let start = sent
+        .iter()
+        .position(|name| *name == "MULTI")
+        .unwrap_or_else(|| panic!("no MULTI: {sent:?}"));
+    assert_eq!(
+        sent[start..],
+        ["MULTI", "HSET", "EXPIRE", "XADD", "EXEC"],
+        "{sent:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_command_that_fails_inside_the_transaction_does_not_undo_the_others() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let store = store(&valkey, &[]);
+    let mut server = valkey.connection().await;
+    let _: () = server.set("slm-ocr:jobs", "not a stream").await.unwrap();
+    let job_id = JobId::random();
+
+    let error = store.enqueue(&job_id, RecordTime::now()).await.unwrap_err();
+
+    assert!(error.to_string().contains("WRONGTYPE"), "{error}");
+    let record = store.record(&job_id).await.unwrap().unwrap();
+    assert_eq!(record.state, JobState::Queued);
 }
 
 #[tokio::test]
@@ -448,6 +575,40 @@ async fn an_operation_that_gets_no_connection_in_time_fails_as_unavailable() {
     let problem = Problem::from(error);
     assert_eq!(problem.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(problem.code(), Some("service_unavailable"));
+}
+
+#[tokio::test]
+async fn a_server_that_stops_answering_is_waited_for_no_longer_than_the_pool_may() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let store = store(
+        &valkey,
+        &[
+            ("API_REDIS_POOL_SIZE", "4"),
+            ("API_REDIS_POOL_TIMEOUT", "2"),
+        ],
+    );
+    // Four connections, open and idle.
+    let mut warm = Vec::new();
+    for _ in 0..4 {
+        warm.push(store.connection().await.unwrap());
+    }
+    drop(warm);
+
+    let paused = valkey.pause();
+    let asked = Instant::now();
+    let error = tokio::time::timeout(Duration::from_secs(20), store.record(&JobId::random()))
+        .await
+        .expect("the wait for a connection is not bounded")
+        .unwrap_err();
+    let took = asked.elapsed();
+
+    assert!(matches!(error, StoreError::PoolTimeout), "{error:?}");
+    // The pool's 2 s, and slack for a busy machine.
+    assert!(took < Duration::from_secs(4), "{took:?}");
+    drop(paused);
+    assert_eq!(store.record(&JobId::random()).await.unwrap(), None);
 }
 
 #[tokio::test]

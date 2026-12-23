@@ -48,7 +48,14 @@ The API writes a job in two steps:
 1. `SET` the document, with its expiry.
 2. In one `MULTI`/`EXEC` transaction: `HSET` the record with `status` `queued` and `created_at`, `EXPIRE` the record, and `XADD` the job stream with `job_id`.
 
-So an entry in the stream never exists without its record and its document. A failure between the two steps, or a refused transaction, leaves only a document, which expires.
+So an entry in the stream never exists without its record and its document. A failure between the two steps, or a transaction refused while its commands are queued, as a full server refuses it, leaves only a document, which expires.
+
+Not every failed transaction is that clean, though the API answers 503 to all of them:
+
+- A command that fails while the transaction runs does not undo the others. With `slm-ocr:jobs` holding something that is not a stream, the record is written as `queued` and no entry is added.
+- A reply lost after `EXEC` ran (a timeout or a dropped connection) leaves the job queued in full, and a worker processes it.
+
+In both cases the client never receives the `job_id`, and the job's keys expire.
 
 ## The job stream
 

@@ -9,7 +9,7 @@ mod record;
 use std::collections::HashMap;
 use std::time::Duration;
 
-use deadpool_redis::{Connection, Manager, Pool, PoolError, Runtime, TimeoutType};
+use deadpool_redis::{Connection, Manager, Pool, PoolError, Runtime};
 use redis::AsyncConnectionConfig;
 use redis::streams::StreamInfoGroupsReply;
 
@@ -28,11 +28,16 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// readiness has a shorter limit of its own.
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The longest the check of an idle connection may take before it is handed out
+/// again. It is one `PING`; a connection that does not answer it is discarded.
+const RECYCLE_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// Why the job store could not do what was asked.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    /// Every connection stayed in use for as long as the pool may wait.
-    #[error("no connection to the job store became free in time")]
+    /// No connection was ready for as long as the pool may wait: every one
+    /// stayed in use, or the server did not answer.
+    #[error("no connection to the job store was ready in time")]
     PoolTimeout,
     /// The pool failed otherwise.
     #[error("the job store's pool failed: {0}")]
@@ -60,7 +65,7 @@ pub enum StoreError {
 impl From<PoolError> for StoreError {
     fn from(error: PoolError) -> Self {
         match error {
-            PoolError::Timeout(TimeoutType::Wait) => Self::PoolTimeout,
+            PoolError::Timeout(_) => Self::PoolTimeout,
             PoolError::Backend(error) => Self::Server(error),
             other => Self::Pool(other.to_string()),
         }
@@ -69,11 +74,20 @@ impl From<PoolError> for StoreError {
 
 /// The one pool of connections of the process (R6).
 #[derive(Debug, Clone)]
-struct Connections(Pool);
+struct Connections {
+    pool: Pool,
+    /// The longest getting a connection may take, all told. The pool's own wait
+    /// timeout covers only the wait for a free slot; after it come the check of
+    /// an idle connection and, where that fails, the next one or a new one.
+    limit: Duration,
+}
 
 impl Connections {
     async fn get(&self) -> Result<Connection, StoreError> {
-        Ok(self.0.get().await?)
+        match tokio::time::timeout(self.limit, self.pool.get()).await {
+            Ok(connection) => Ok(connection?),
+            Err(_) => Err(StoreError::PoolTimeout),
+        }
     }
 }
 
@@ -101,11 +115,16 @@ impl JobStore {
         let pool = Pool::builder(manager)
             .max_size(config.redis_pool_size)
             .wait_timeout(Some(config.redis_pool_timeout))
+            .create_timeout(Some(CONNECT_TIMEOUT))
+            .recycle_timeout(Some(RECYCLE_TIMEOUT))
             .runtime(Runtime::Tokio1)
             .build()
             .map_err(|error| StoreError::Pool(error.to_string()))?;
         Ok(Self {
-            connections: Connections(pool),
+            connections: Connections {
+                pool,
+                limit: config.redis_pool_timeout,
+            },
             keys: Keys::new(config.key_prefix.clone()),
             job_ttl: config.job_ttl,
         })
@@ -142,8 +161,11 @@ impl JobStore {
     ///
     /// # Errors
     ///
-    /// The server could not be reached or refused the write, and then there is
-    /// neither a record nor an entry.
+    /// The server could not be reached or refused the write. A refusal while the
+    /// commands are queued, as a full server's (`OOM`), discards the whole
+    /// transaction, and then there is neither a record nor an entry. Other
+    /// errors promise less: a command that fails while the transaction runs does
+    /// not undo the others, and a reply lost after `EXEC` leaves the job queued.
     pub async fn enqueue(&self, job_id: &JobId, created_at: RecordTime) -> Result<(), StoreError> {
         let record = JobRecord {
             created_at,

@@ -89,6 +89,13 @@ impl Valkey {
         self.wait_until_ready().await;
     }
 
+    /// Freeze the server's process: its connections stay open and nothing is
+    /// answered, until the guard is dropped.
+    pub fn pause(&self) -> Paused<'_> {
+        self.compose(&["pause", "valkey"]).unwrap();
+        Paused(self)
+    }
+
     async fn wait_until_ready(&self) {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
@@ -134,6 +141,17 @@ impl Valkey {
                 arguments.join(" "),
                 String::from_utf8_lossy(&output.stderr)
             ))
+        }
+    }
+}
+
+/// A server frozen by [`Valkey::pause`], unfrozen when dropped.
+pub struct Paused<'a>(&'a Valkey);
+
+impl Drop for Paused<'_> {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.compose(&["unpause", "valkey"]) {
+            let _ = writeln!(std::io::stderr(), "{error}");
         }
     }
 }
