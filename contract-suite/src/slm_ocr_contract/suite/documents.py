@@ -3,6 +3,9 @@
 import struct
 import zlib
 from dataclasses import dataclass
+from io import BytesIO
+
+from pypdf import PdfWriter
 
 from slm_ocr_contract.suite.checks import CONTRACTS
 
@@ -19,6 +22,41 @@ def fixture(name: str) -> bytes:
     return (_DOCUMENTS / name).read_bytes()
 
 
+def pdf_of_pages(pages: int) -> bytes:
+    """A PDF of this many blank pages."""
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(width=612, height=792)
+    buffer = BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+def _chunk(kind: bytes, data: bytes) -> bytes:
+    """A PNG chunk: its length, its name, its data and their checksum."""
+    name_and_data = kind + data
+    return (
+        struct.pack(">I", len(data))
+        + name_and_data
+        + struct.pack(">I", zlib.crc32(name_and_data))
+    )
+
+
+def png_of_pixels(width: int, height: int) -> bytes:
+    """A PNG of this width and height, black and of one bit a pixel, so that
+    even one of many millions of pixels is a few kilobytes."""
+    # Greyscale, not interlaced.
+    header = struct.pack(">IIBBBBB", width, height, 1, 0, 0, 0, 0)
+    # Each row is a filter type, none, and then its pixels.
+    rows = bytes(1 + (width + 7) // 8) * height
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", header)
+        + _chunk(b"IDAT", zlib.compress(rows))
+        + _chunk(b"IEND", b"")
+    )
+
+
 def png_of_size(size: int) -> bytes:
     """A PNG that opens and is exactly ``size`` bytes long.
 
@@ -28,13 +66,7 @@ def png_of_size(size: int) -> bytes:
     png = fixture("image.png")
     # The last 12 bytes are the IEND chunk; a chunk adds 12 to its own data.
     head, end = png[:-12], png[-12:]
-    name_and_data = b"paDd" + bytes(size - len(png) - 12)
-    chunk = (
-        struct.pack(">I", len(name_and_data) - 4)
-        + name_and_data
-        + struct.pack(">I", zlib.crc32(name_and_data))
-    )
-    return head + chunk + end
+    return head + _chunk(b"paDd", bytes(size - len(png) - 12)) + end
 
 
 @dataclass(frozen=True)

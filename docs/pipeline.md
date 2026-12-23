@@ -4,7 +4,7 @@ The **pipeline** turns a **document** (a PDF, PNG or JPEG) into `result.v1` JSON
 
 ## The steps
 
-1. **Check the document.** By its signature it is a PDF, PNG or JPEG. It is at most 10 MiB, it parses, it needs no user password, it has no more pages than the limit, and an image has at most 89,478,485 pixels.
+1. **Check the document.** By its signature it is a PDF, PNG or JPEG. It is at most 10 MiB, it parses, it needs no user password, it has no more pages than the limit, and an image is within [the limits on its size](#the-limits-on-an-image).
 2. **Page triage**, page by page. Today every page goes on to be recognised. The signals a later version will decide on go into the parse report.
 3. **Rasterise** the page: a PDF page at the configured DPI, an image at its own pixels, either scaled down until its long side is within the cap. Rotation and orientation are applied.
 4. **Layout detection** (**two-stage** only): PP-DocLayoutV3 finds and labels the **regions**, and boxes that repeat or nest are dropped.
@@ -13,6 +13,27 @@ The **pipeline** turns a **document** (a PDF, PNG or JPEG) into `result.v1` JSON
 7. **Assemble** the **elements** in reading order, and the Markdown.
 
 Pages go through as a stream: at most two page images are held at once, and no file is written. A parse contacts no host but the engine. No proxy is taken from the environment, and the engine's certificate is checked against `certifi`'s bundle only, so an engine behind a private certificate authority cannot be reached from the command.
+
+## The limits on an image
+
+Both are judged from the image's header, before a pixel is decoded, and an image over either is `unreadable_document`.
+
+- **At most 89,478,485 pixels**, Pillow's own limit on a decompression bomb.
+- **Rows no longer than Pillow can decode.** It counts the bits of a row in a C `int`, and refuses a width over 2,147,483,647 ÷ *bits a pixel* (rounded down) − 7, however much memory there is. Within the pixel limit only these PNGs can have such a row, and only when very wide and very flat:
+
+  | PNG | Bits a pixel | Widest accepted |
+  |---|---|---|
+  | 8-bit RGB | 24 | 89,478,478 |
+  | 8-bit RGBA | 32 | 67,108,856 |
+  | 16-bit grey with alpha | 32 | 67,108,856 |
+  | 16-bit RGB | 48 | 44,739,235 |
+  | 16-bit RGBA | 64 | 33,554,424 |
+
+  An animated PNG whose first frame is narrower than the image is judged on the frame.
+
+One more is met only while the pixels are decoded: libjpeg refuses a JPEG with a side over 65,500 pixels, although its header can say up to 65,535. Such a JPEG is `unreadable_document` too, with the message "the image cannot be decoded". Contract 1.1.0 states both side limits.
+
+A real shortage of memory while the pixels are decoded is not blamed on the document: the `MemoryError` propagates as a fault.
 
 ## Running it
 

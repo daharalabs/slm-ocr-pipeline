@@ -11,6 +11,8 @@ from slm_ocr_contract.suite.documents import (
     document_part,
     fixture,
     multipart,
+    pdf_of_pages,
+    png_of_pixels,
     png_of_size,
 )
 from slm_ocr_contract.suite.jobs import assert_accepted, assert_refused, post, submit
@@ -142,6 +144,35 @@ def test_a_document_that_cannot_be_opened_is_unreadable(
     response = submit(client, document_part(fixture(name), filename=name))
 
     assert_refused(response, "post", "/v1/jobs", 422, "unreadable_document")
+
+
+def test_an_image_at_the_pixel_limit_is_accepted(client: httpx.Client) -> None:
+    # 89,478,485 pixels, the most an image may have, in a few kilobytes.
+    assert_accepted(submit(client, document_part(png_of_pixels(16_385, 5_461))))
+
+
+def test_an_image_one_pixel_over_the_limit_is_unreadable(
+    client: httpx.Client,
+) -> None:
+    response = submit(client, document_part(png_of_pixels(1_026, 87_211)))
+
+    assert_refused(response, "post", "/v1/jobs", 422, "unreadable_document")
+
+
+class TestThePageLimit:
+    """A target's page limit is its own configuration, given as ``--page-limit``."""
+
+    def test_a_pdf_of_as_many_pages_is_accepted(
+        self, client: httpx.Client, page_limit: int
+    ) -> None:
+        assert_accepted(submit(client, document_part(pdf_of_pages(page_limit))))
+
+    def test_a_pdf_of_one_page_more_has_too_many(
+        self, client: httpx.Client, page_limit: int
+    ) -> None:
+        response = submit(client, document_part(pdf_of_pages(page_limit + 1)))
+
+        assert_refused(response, "post", "/v1/jobs", 422, "too_many_pages")
 
 
 PDF = fixture("one-page.pdf")

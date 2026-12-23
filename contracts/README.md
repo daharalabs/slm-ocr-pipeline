@@ -22,6 +22,8 @@ The document is written by hand and implementations are tested against it ([ADR 
 - **One document.** A submission has exactly one part named `document`. More than one is 400 `multiple_documents`.
 - **Signature.** The type is judged by the first bytes of the document, at offset 0: `%PDF-`, the 8-byte PNG signature, or `FF D8 FF`. A PDF has no wider window.
 - **Encrypted PDFs.** A PDF that needs a password to open is 422 `unreadable_document`. One encrypted with only an owner password, which restricts printing or copying, is accepted like any other PDF.
+- **Pixels.** An image of more than 89,478,485 pixels, its width times its height, is 422 `unreadable_document`, however small it is as a file. A target may also answer it for an image within that limit that has a side too long to decode: a PNG more than 33,554,424 pixels wide, or a JPEG more than 65,500 pixels wide or high.
+- **Pages.** A target may have a page limit, and then refuses a PDF with more pages as 422 `too_many_pages`. The value of the limit is the target's configuration; the contract does not fix it. Both this limit and the one on pixels are judged after the signature, where the check that the document can be opened stands in the order.
 - **Location.** It is a URI reference resolved against the request's URL, so a target served under a path prefix includes the prefix in it, or sends a relative reference.
 - **Size.** The 10 MiB limit is on the document. A target accepts a request body of at least 10 MiB + 64 KiB (10,551,296 bytes); above that it may answer 413 `document_too_large` before reading the fields.
 - **Timestamps** are RFC 3339 date-times in UTC, ending in `Z`. In JSON Schema `format` is only an annotation unless the validator is told to check it, so a validator must enable format checking for `date-time`, as the contract suite does. In JSON Schema the `$` of a pattern means the very end of the string; a validator whose `$` also matches before a final newline, as Python's does, has to anchor it.
@@ -75,6 +77,7 @@ The `info.version` of [`openapi.yaml`](openapi.yaml) is a semantic version too, 
 - **Additive**, raising the minor version: a new optional response member, a new optional request field or header, a new operation, and a new error `code`. A client treats a `code` it does not know by its HTTP status, and ignores a member it does not know.
 - **Breaking**, needing a new `/vN` prefix: removing or renaming anything, a new job `status`, or a new major version of the result (`result.v2`).
 - A new minor version of `result.v1` raises the minor `info.version`.
+- **A new limit** that refuses documents an earlier version accepted raises the minor `info.version`, as 1.1.0 did with the limits on pixels and pages.
 
 ## Element types
 

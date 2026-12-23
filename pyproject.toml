@@ -59,7 +59,7 @@ select = [
 "docs/assets/readme_assets.py" = ["E501"]
 
 [tool.pyright]
-include = ["core", "contract-suite", "docs/assets"]
+include = ["core", "contract-suite", "scripts", "docs/assets"]
 # Resolve slm_ocr from the project environment even when pyright is started
 # outside `uv run`, for example by an editor.
 venvPath = "."
@@ -69,7 +69,7 @@ typeCheckingMode = "strict"
 
 [tool.pytest.ini_options]
 minversion = "9.2"
-testpaths = ["core/tests", "contract-suite/tests", "docs/assets/tests"]
+testpaths = ["core/tests", "contract-suite/tests", "scripts/tests", "docs/assets/tests"]
 # Lets tests import the shared support modules that sit beside them, and the
 # README figure generator.
 pythonpath = ["core/tests", "docs/assets"]

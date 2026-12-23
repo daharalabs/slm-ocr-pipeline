@@ -20,7 +20,7 @@ A ruleset on `main` enforces the path: a pull request is required, the checks `c
 
 Work is tracked as GitHub issues grouped into milestones. One issue is one task: a single pull request, sized for one working session, with its acceptance criteria listed under "Accept when". New issues start from one of three forms: a task, a bug, or an experiment, which records its question, method and expected GPU cost before it runs. Labels give each issue a type (`type: feat`, `type: docs`, …) and, where one fits, an area (`area: pipeline`, `area: rust`, …).
 
-The [milestone plan](plans/02-milestones.md) gives the order of the milestones. The current milestone's tasks are in its breakdown in [`plans/`](plans/). You are ready to start a task when you can restate its acceptance criteria.
+The [milestone plan](plans/02-milestones.md) gives the order of the milestones, which run as two tracks after milestone 3, so two milestones can be current at once, one on each track. Each current milestone's tasks are in its breakdown in [`plans/`](plans/). You are ready to start a task when you can restate its acceptance criteria.
 
 ### 2. Branch
 
@@ -80,7 +80,7 @@ actionlint also checks the shell in workflow `run:` steps with shellcheck, but o
 | --- | --- |
 | `just fmt` | Sorts imports and formats Python with ruff, and formats Rust with `cargo fmt`. Besides it, `hooks`, `readme-figures`, `readme-gifs` and `readme-assets` rewrite files in the repository. |
 | `just lint` | Runs the ruff linter and checks formatting in both languages, then runs clippy with every warning treated as an error. Fixes nothing. |
-| `just typecheck` | Runs pyright in strict mode over `core/`, `contract-suite/` and `docs/assets/`. Rust is type-checked as part of `lint` and `test`. |
+| `just typecheck` | Runs pyright in strict mode over `core/`, `contract-suite/`, `scripts/` and `docs/assets/`. Rust is type-checked as part of `lint` and `test`. |
 | `just test` | Runs pytest with a coverage report of the lines and branches not covered, then `cargo test`. |
 | `just check` | Runs every check, Python first (`check-python`: lint, type-check, tests), then Rust (`check-rust`: format check, clippy, tests), stopping at the first failure. Does not run the pre-commit hooks. |
 | `just hooks` | Runs every pre-commit hook on every file, then scans the history of the checked-out commit for secrets. Like `fmt`, it can rewrite files: a hook that fixes a file changes it and fails the recipe. |
@@ -89,6 +89,7 @@ actionlint also checks the shell in workflow `run:` steps with shellcheck, but o
 | `just serve-memory` | Runs the in-memory implementation of the [contract](contracts/README.md) in the foreground, on `127.0.0.1:18010`. |
 | `just contract <base-url>` | Runs the contract suite against the target served at `<base-url>`. Not part of `check`: it needs a running target, such as `just serve-memory` in another terminal. |
 | `just schemathesis <base-url>` | Sends requests generated from the OpenAPI document to the target served at `<base-url>`, and checks the answers against it. Needs a running target, like `contract`. |
+| `just check-release <tag>` | Checks an annotated [release tag](#releases) on the checked-out commit and prints the release's title. |
 | `just release-notes` | Prints the release notes that the commits since the last tag would produce. |
 | `just readme-figures` | Rewrites the README's figures (SVG), and the alt text, counts and status the README repeats from them, from their sources. [`docs/assets/README.md`](docs/assets/README.md) says what each figure is drawn from. |
 | `just readme-gifs` | Records the README's terminal GIFs from their `vhs` tapes and shrinks them. Needs `vhs`, `gifsicle` and Docker. |
@@ -111,13 +112,16 @@ Dependabot ([`.github/dependabot.yml`](.github/dependabot.yml)) opens one groupe
 
 ### Releases
 
-A release is a version tag, `vX.Y.Z`, on a commit on `main`. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, a `feat` or a breaking change raises the minor version, and anything else the patch version.
+A release is a version tag, `vX.Y.Z`, on a commit on `main`. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, a `feat` or a breaking change raises the minor version, and anything else the patch version. A release that closes a milestone takes the next minor version, in the order the milestones close, so the version number need not match the milestone's number.
 
-1. Open a pull request that sets the new version in `core/pyproject.toml` and `services/api/Cargo.toml` and updates both lock files, and merge it as usual.
+The versioned files are `core/pyproject.toml` and every `Cargo.toml` that sets a version of its own: today `services/api/Cargo.toml`, then any Rust member added later, and the root `Cargo.toml` if the version moves to `[workspace.package]`. They all hold the same version. `contract-suite/` is not released and stays at `0.0.0`.
+
+1. Open a pull request that sets the new version in every versioned file and updates both lock files, and merge it as usual.
 2. Preview the notes with `just release-notes`.
-3. Tag the merged commit and push the tag: `git switch main && git pull`, then `git tag -a v0.2.0 -m v0.2.0` and `git push origin v0.2.0`. Pushing the tag publishes a release, which is an outward action, so this is the owner's step: the owner tags, or approves the exact tag.
+3. Tag the merged commit: `git switch main && git pull`, then `git tag -a vX.Y.Z -m "vX.Y.Z: milestone N, <name>"`, for example `git tag -a v0.4.0 -m "v0.4.0: milestone 7, Rust API"`. The first line of the message becomes the release title, so it must start with the tag's name; for a release that closes no milestone, say after the colon what it holds. Leave a blank line between the title and any body: git takes the whole first paragraph as the title, so the check refuses one that spans more than a line.
+4. Check the tag with `just check-release vX.Y.Z`, which prints the title, then push it with `git push origin vX.Y.Z`. Pushing the tag publishes a release, which is an outward action, so this is the owner's step: the owner tags, or approves the exact tag and message.
 
-The tag starts [`.github/workflows/release.yml`](.github/workflows/release.yml). It checks that the tag is on `main` and equals both package versions, builds the notes with [git-cliff](https://git-cliff.org/) from the Conventional Commit titles since the previous tag ([`cliff.toml`](cliff.toml)), and publishes the GitHub release. A failed check publishes nothing; delete the tag, fix the cause and tag again.
+The tag starts [`.github/workflows/release.yml`](.github/workflows/release.yml). It checks that the tag is on `main`, and runs [`scripts/release_check.py`](scripts/release_check.py), as `just check-release` does: the tag is annotated, its title is a single line that starts with its name, and every versioned file, as committed, equals it. It then builds the notes with [git-cliff](https://git-cliff.org/) from the Conventional Commit titles since the previous tag ([`cliff.toml`](cliff.toml)), and publishes the GitHub release. A failed check publishes nothing; delete the tag, fix the cause and tag again.
 
 ## What "done" means
 
@@ -135,7 +139,7 @@ A **milestone** is done when all of the following are true:
 
 - **GitHub issues and milestones** are the live record of what is open and what is done.
 - **[`contracts/`](contracts/)** holds the files both targets are held to, such as the output schema, and [its README](contracts/README.md) the versioning policy.
-- **[`plans/`](plans/)** holds the reference analysis, the settled decisions, the milestone plan and the current milestone's task breakdown.
+- **[`plans/`](plans/)** holds the reference analysis, the settled decisions, the milestone plan and the task breakdown of each current milestone.
 - **[`docs/deviations.md`](docs/deviations.md)** lists every deliberate deviation from the reference: what the reference does, what this project does instead, and why. A deviation gets its row in the same pull request that introduces it, or that settles it as a decision. The README's figures and part of its text are generated from this register, the milestone plan, the defect register, the example result `two-stage-pdf.json` and `slm_ocr`'s Markdown rendering, so a pull request that changes any of them runs `just readme-figures` and commits what it writes, or `just check` fails.
 - **[`docs/adr/`](docs/adr/)** holds the decision records. A new choice that is hard to reverse, surprising and a real trade-off gets a record in the same pull request. Changing a settled decision is the owner's call, so raise it before building around it.
 - **[`docs/assets/`](docs/assets/)** holds the README's figures, the data and code they are generated from, the `vhs` tapes behind its recordings and the vendored logos, with [their sources and licences](docs/assets/README.md). A figure is changed by changing its source and running `just readme-figures`, never by editing the SVG, or the README text between `gen:` markers.

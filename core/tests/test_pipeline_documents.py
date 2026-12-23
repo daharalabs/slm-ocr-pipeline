@@ -201,9 +201,11 @@ def test_the_page_limit_is_configurable() -> None:
     assert refusal(two_pages, DocumentConfig(max_pages=1)).code == "too_many_pages"
 
 
-def image_header(width: int, height: int) -> bytes:
+def image_header(
+    width: int, height: int, depth: int = 8, colour_type: int = 0
+) -> bytes:
     """A PNG that says it is this large, with next to no pixel data."""
-    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    header = struct.pack(">IIBBBBB", width, height, depth, colour_type, 0, 0, 0)
     return (
         b"\x89PNG\r\n\x1a\n"
         + png_chunk(b"IHDR", header)
@@ -244,6 +246,130 @@ def test_an_image_at_the_pixel_limit_is_judged_on_its_pixels() -> None:
     error = refusal(image_header(17_895_697, 5))
 
     assert str(error) == "the image cannot be decoded"
+
+
+def blank_png(width: int, height: int, depth: int, colour_type: int) -> bytes:
+    """A whole PNG of this size, every sample 0, made without holding its pixels."""
+    channels = {0: 1, 2: 3, 4: 2, 6: 4}[colour_type]
+    # Each row is a filter byte and then its samples.
+    remaining = height * (1 + width * channels * depth // 8)
+    zeros = bytes(1 << 20)
+    compressor = zlib.compressobj()
+    pixels = bytearray()
+    while remaining:
+        chunk = zeros[: min(remaining, len(zeros))]
+        pixels += compressor.compress(chunk)
+        remaining -= len(chunk)
+    pixels += compressor.flush()
+    header = struct.pack(">IIBBBBB", width, height, depth, colour_type, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", header)
+        + png_chunk(b"IDAT", bytes(pixels))
+        + png_chunk(b"IEND", b"")
+    )
+
+
+# The file of issue #86: at the pixel limit, in 700 KB.
+def test_a_very_wide_16_bit_image_is_unreadable() -> None:
+    error = refusal(blank_png(89_478_485, 1, 16, 6))
+
+    assert error.code == ErrorCode.UNREADABLE_DOCUMENT
+    assert str(error) == "the image is 89478485 x 1 pixels, too wide to decode"
+
+
+# The widest row Pillow decodes, 2,147,483,647 // bits a pixel - 7, for each kind
+# of PNG that can be wider than that within the pixel limit.
+WIDEST_ROWS = [
+    pytest.param(8, 2, 89_478_478, id="rgb"),
+    pytest.param(8, 6, 67_108_856, id="rgba"),
+    pytest.param(16, 4, 67_108_856, id="16-bit-grey-and-alpha"),
+    pytest.param(16, 2, 44_739_235, id="16-bit-rgb"),
+    pytest.param(16, 6, 33_554_424, id="16-bit-rgba"),
+]
+
+
+@pytest.mark.parametrize(("depth", "colour_type", "widest"), WIDEST_ROWS)
+def test_an_image_one_pixel_too_wide_to_decode_is_unreadable(
+    depth: int, colour_type: int, widest: int
+) -> None:
+    error = refusal(image_header(widest + 1, 1, depth, colour_type))
+
+    assert error.code == ErrorCode.UNREADABLE_DOCUMENT
+    assert str(error) == f"the image is {widest + 1} x 1 pixels, too wide to decode"
+
+
+@pytest.mark.parametrize(("depth", "colour_type", "widest"), WIDEST_ROWS)
+def test_an_image_as_wide_as_can_be_decoded_is_accepted(
+    depth: int, colour_type: int, widest: int
+) -> None:
+    document = open_document(blank_png(widest, 1, depth, colour_type))
+
+    assert (document.pages[0].width, document.pages[0].height) == (widest, 1)
+
+
+@pytest.mark.parametrize(("width", "height"), [(65_500, 8), (8, 65_500)])
+def test_a_jpeg_with_a_side_of_65500_pixels_is_accepted(
+    width: int, height: int
+) -> None:
+    buffer = BytesIO()
+    Image.new("L", (width, height)).save(buffer, "JPEG")
+
+    document = open_document(buffer.getvalue())
+
+    assert (document.pages[0].width, document.pages[0].height) == (width, height)
+
+
+# libjpeg writes no side over 65,500, so the header is changed afterwards. The
+# blocks of 8 pixels that are coded still cover the longer side.
+@pytest.mark.parametrize(("width", "height"), [(65_501, 8), (8, 65_501)])
+def test_a_jpeg_with_a_side_over_65500_pixels_is_unreadable(
+    width: int, height: int
+) -> None:
+    buffer = BytesIO()
+    Image.new("L", (min(width, 65_500), min(height, 65_500))).save(buffer, "JPEG")
+    jpeg = bytearray(buffer.getvalue())
+    frame = jpeg.index(b"\xff\xc0")  # The frame header: length, precision, size.
+    jpeg[frame + 5 : frame + 9] = struct.pack(">HH", height, width)
+
+    error = refusal(bytes(jpeg))
+
+    assert error.code == ErrorCode.UNREADABLE_DOCUMENT
+
+
+# An animated PNG's first frame may be narrower than the image, and it is the
+# frame's rows that are decoded.
+def test_a_wide_image_with_a_narrow_first_frame_is_accepted() -> None:
+    # 4 x 1 pixels at the left edge, shown for 1/1 s.
+    frame = struct.pack(">IIIIIHHBB", 0, 4, 1, 0, 0, 1, 1, 0, 0)
+    document = (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 89_478_479, 1, 8, 2, 0, 0, 0))
+        + png_chunk(b"acTL", struct.pack(">II", 1, 0))
+        + png_chunk(b"fcTL", frame)
+        + png_chunk(b"IDAT", zlib.compress(bytes(13)))
+        + png_chunk(b"IEND", b"")
+    )
+
+    assert open_document(document).pages[0].width == 89_478_479
+
+
+# The 16-bit worst cases that task 7.3 of the milestone 7 breakdown has the API
+# accept.
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [
+        pytest.param(9_459, 9_459, id="square"),
+        pytest.param(11_184_810, 8, id="wide"),
+        pytest.param(8, 11_184_810, id="tall"),
+    ],
+)
+def test_a_16_bit_rgba_image_at_the_pixel_limit_is_accepted(
+    width: int, height: int
+) -> None:
+    document = open_document(blank_png(width, height, 16, 6))
+
+    assert (document.pages[0].width, document.pages[0].height) == (width, height)
 
 
 def test_running_out_of_memory_is_not_blamed_on_the_document(

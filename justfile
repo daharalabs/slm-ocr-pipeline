@@ -78,6 +78,10 @@ contract base-url *options:
 schemathesis base-url *options:
     @uv run --locked schemathesis --config-file contract-suite/schemathesis.toml run contracts/openapi.yaml --url {{base-url}} {{options}}
 
+# Check an annotated release tag, as the release workflow does, and print its title
+check-release tag:
+    uv run --locked python scripts/release_check.py {{tag}}
+
 # Preview the release notes for the commits since the last tag
 release-notes:
     uv run --locked git-cliff --unreleased --strip all

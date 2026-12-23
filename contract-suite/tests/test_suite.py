@@ -1,16 +1,21 @@
 """The suite as a program: its options, and that it is black-box."""
 
 import ast
+import socket
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
+import uvicorn
 from pypdf import PdfReader
+
+from slm_ocr_contract.memory.app import create_app
 
 ROOT = Path(__file__).resolve().parents[2]
 SUITE = ROOT / "contract-suite" / "src" / "slm_ocr_contract" / "suite"
@@ -161,3 +166,63 @@ def test_a_document_that_is_not_a_file_is_refused() -> None:
 
     assert finished.returncode == pytest.ExitCode.USAGE_ERROR
     assert "--document is not a file: no.pdf" in finished.stderr
+
+
+@contextmanager
+def memory_target(page_limit: int) -> Generator[str]:
+    """The in-memory implementation with this page limit, served in this process,
+    and the URL it is served at."""
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        # Before the server starts, so that no request is refused meanwhile.
+        listener.listen()
+        app = create_app(page_limit=page_limit)
+        server = uvicorn.Server(uvicorn.Config(app, ws="none", log_level="warning"))
+        thread = threading.Thread(
+            target=server.run, kwargs={"sockets": [listener]}, daemon=True
+        )
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{listener.getsockname()[1]}"
+        finally:
+            server.should_exit = True
+            thread.join()
+
+
+PAGE_TESTS = "test_submit.py::TestThePageLimit"
+
+
+@pytest.mark.parametrize(
+    ("target_limit", "outcome"),
+    [
+        (3, "2 passed"),
+        # A target that refuses one page too early, or one too late.
+        (2, "1 failed, 1 passed"),
+        (4, "1 failed, 1 passed"),
+    ],
+    ids=["the-limit", "one-less", "one-more"],
+)
+def test_the_suite_holds_a_target_to_the_page_limit_it_is_given(
+    target_limit: int, outcome: str
+) -> None:
+    with memory_target(page_limit=target_limit) as url:
+        finished = run_suite("--base-url", url, "--page-limit", "3", test=PAGE_TESTS)
+
+    assert outcome in finished.stdout, finished.stdout
+
+
+def test_without_a_page_limit_the_page_tests_are_skipped_and_say_why() -> None:
+    # Nothing listens at this address: a skipped test sends nothing.
+    finished = run_suite("--base-url", "http://127.0.0.1:9", test=PAGE_TESTS)
+
+    assert finished.returncode == pytest.ExitCode.OK, finished.stdout
+    assert "2 skipped" in finished.stdout
+    assert "--page-limit was not given" in finished.stdout
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "many"])
+def test_the_page_limit_is_a_whole_number_from_one(value: str) -> None:
+    finished = run_suite("--base-url", "http://127.0.0.1:9", f"--page-limit={value}")
+
+    assert finished.returncode == pytest.ExitCode.USAGE_ERROR
+    assert "argument --page-limit" in finished.stderr
