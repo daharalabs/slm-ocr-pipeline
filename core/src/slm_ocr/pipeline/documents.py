@@ -18,7 +18,7 @@ from io import BytesIO
 from typing import ClassVar
 
 import pypdfium2 as pdfium
-from PIL import ExifTags, Image, JpegImagePlugin, PngImagePlugin
+from PIL import ExifTags, Image, ImageFile, JpegImagePlugin, PngImagePlugin
 from pydantic import Field
 
 from slm_ocr.pipeline._model import ConfigModel
@@ -30,6 +30,17 @@ MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 MAX_IMAGE_PIXELS = 89_478_485
 """An image with more pixels is refused before they are decoded. It is Pillow's
 own limit, above which Pillow warns of a decompression bomb."""
+
+MAX_IMAGE_BYTES = 4 * MAX_IMAGE_PIXELS
+"""An image that decodes to more bytes is refused before it is decoded. It is
+what ``MAX_IMAGE_PIXELS`` pixels of 8 bits in four channels take, so only an
+image of 16-bit colour can be over it and not over that."""
+
+# The bytes a pixel takes between the file and 8-bit RGB, at its widest. For an
+# 8-bit image that is four, as RGBA. Of the raw modes of a PNG's 16-bit samples,
+# these two are wider. A JPEG's samples all have 8 bits.
+_PIXEL_BYTES = 4
+_WIDE_PIXEL_BYTES = {"RGB;16B": 6, "RGBA;16B": 8}
 
 # PDFium renders `ceil(size * scale)` pixels, and floating point can put a whole
 # number of pixels a hair over. A scale this much smaller keeps it whole.
@@ -410,6 +421,18 @@ def _rescale_transparent_colour(image: Image.Image, bit_depth: int) -> None:
         image.info["transparency"] = tuple(sample >> 8 for sample in key)
 
 
+def _decoded_bytes(image: ImageFile.ImageFile) -> int:
+    """The bytes that the pixels of ``image``, opened but not yet decoded, can
+    take, as its header describes them."""
+    width, height = image.size
+    # The raw mode of each tile says how the file holds its samples.
+    widest = max(
+        (_WIDE_PIXEL_BYTES.get(str(tile.args), _PIXEL_BYTES) for tile in image.tile),
+        default=_PIXEL_BYTES,
+    )
+    return width * height * widest
+
+
 def _load_image(data: bytes, document_type: _Type) -> Image.Image:
     """The image in ``data``: upright, in 8-bit RGB."""
     # The plugin's own class, not `Image.open`, which warns about or refuses a
@@ -430,6 +453,12 @@ def _load_image(data: bytes, document_type: _Type) -> Image.Image:
         raise UnreadableDocumentError(
             f"the image is {width} x {height} pixels, more than {MAX_IMAGE_PIXELS}"
         )
+    size = _decoded_bytes(image)
+    if size > MAX_IMAGE_BYTES:
+        raise UnreadableDocumentError(
+            f"the image is {width} x {height} pixels, {size} bytes decoded, "
+            f"more than {MAX_IMAGE_BYTES}"
+        )
     try:
         # Decodes the pixels: a truncated file has an intact header.
         image.load()
@@ -438,8 +467,8 @@ def _load_image(data: bytes, document_type: _Type) -> Image.Image:
         # Converted here, so when the document is opened: a palette that is
         # missing or does not fit its transparencies shows only now.
         return _to_rgb(_upright(image))
-    except MemoryError:
-        raise
+    # `MemoryError` too: Pillow raises it for a row of more bits than a C int
+    # counts, which a document within every limit can have.
     except Exception as error:
         raise UnreadableDocumentError(unreadable) from error
 
