@@ -1,0 +1,28 @@
+{
+  "schema_version": "1.0.0",
+  "pages": [
+    {
+      "number": 1,
+      "width": 1654,
+      "height": 2339,
+      "unit": "pixel"
+    }
+  ],
+  "markdown": "# Delivery note\n\nThree crates received in good order.\n",
+  "elements": [
+    {
+      "id": "e1",
+      "type": "other",
+      "page": 1,
+      "bounding_box": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "reading_order": 0,
+      "status": "succeeded",
+      "text": "# Delivery note\n\nThree crates received in good order.\n"
+    }
+  ]
+}

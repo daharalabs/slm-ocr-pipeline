@@ -1,0 +1,63 @@
+# Contracts
+
+The files both **targets** are held to. They are language-neutral and written by hand; nothing here is generated.
+
+- [`result.v1.schema.json`](result.v1.schema.json): the result of one **job**, as JSON Schema draft 2020-12.
+- [`examples/valid/`](examples/valid/): results that satisfy version 1.
+- [`examples/invalid/`](examples/invalid/): results that each break one rule. [`core/tests/test_result.py`](../core/tests/test_result.py) names the rule each one breaks.
+
+Python code reads and writes a result with the types in [`slm_ocr.result`](../core/src/slm_ocr/result.py). Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
+
+## The result
+
+A result holds `schema_version`, the **document**'s `pages` (each with its `number`, counted from 1, its `width` and `height`, and their `unit`: `point`, 1/72 inch, for a PDF, or `pixel` for an image), the whole document's `markdown`, and its `elements`.
+
+Each **element** has:
+
+- `id`, unique within the result;
+- `type`, one of the [element types](#element-types);
+- `layout_label`, optional: the layout model's own label for the **region**, when layout detection ran;
+- `page`, the number of its page;
+- `bounding_box`, `[x0, y0, x1, y1]` as fractions of the page, origin top left, so that a box does not depend on the resolution a page was rasterised at. An element from a **single-stage** recogniser that gives no box carries the whole page, `[0, 0, 1, 1]`;
+- `reading_order`, its position in the reading order of the whole document, lower first. Positions are unique but need not be consecutive;
+- `status`, `succeeded` or `failed`.
+
+A succeeded element has `text`, which is empty when there is nothing to read, as in a figure with no lettering. A table also has `text_format`, `html` or `markdown`, and a formula has `text_format` `latex`; no other type has one. It has `confidence`, in [0, 1], only when the **recogniser** provides it; an absent confidence means unknown, not low.
+
+A failed element has an `error` with a `message`, and no `text`, `text_format` or `confidence`, so a failure cannot pass for empty content.
+
+A field that does not apply is absent. The schema accepts no nulls.
+
+Some rules are beyond JSON Schema. The semantic check, which the Python types run when they parse a result, requires that element IDs, reading-order positions and page numbers are unique, that every element is on a page of the document, and that `x0 < x1` and `y0 < y1`.
+
+## Versioning
+
+`schema_version` is a semantic version, `MAJOR.MINOR.PATCH`. Each major version has its own file, `result.v<MAJOR>.schema.json`.
+
+- A **new element type** or a **new optional field** is a minor version. It is made in the same file, and the new version is added to the `schema_version` list there, so earlier results stay valid.
+- **Any other change to what a result may hold** is a new major version in a new file: removing or renaming something, requiring what was optional, changing what a value means, or adding a value to another closed list (`status`, `unit`, `text_format`). Old files stay.
+
+**Producers are strict.** The schema of a version closes the list of element types with an `enum` and sets `additionalProperties: false` on every object, so a producer cannot send what its version does not define.
+
+**Consumers are lenient.** A consumer reads an element type it does not know as `other` and ignores a field it does not know, so that a newer minor version does not break it. The Python types do both, for any version 1. The schema file is the producer's rule: validating a newer result against an older copy of it rejects the new parts.
+
+## Element types
+
+The list is kept small: a type earns its place when a consumer would treat the content differently, whether to build an outline, to render markup, or to set page furniture aside before indexing. Everything else is `other`, and `layout_label` keeps the finer label where there is one.
+
+| Type | What it holds |
+| --- | --- |
+| `title` | The title of the document. |
+| `section_heading` | The heading of a section or subsection. |
+| `paragraph` | Running text. |
+| `list_item` | One item of a bulleted or numbered list. |
+| `table` | A table, as HTML or Markdown. |
+| `formula` | A displayed formula, as LaTeX. |
+| `figure` | A picture, chart or diagram; its text is whatever can be read in it. |
+| `caption` | The caption of a table or figure. |
+| `page_header` | A running header at the top of a page. |
+| `page_footer` | A running footer at the bottom of a page. |
+| `page_number` | A printed page number. |
+| `footnote` | A footnote. |
+| `code` | Source code or other preformatted text, where line breaks and spaces matter. |
+| `other` | Anything else, and a whole page read by a single-stage recogniser that does not say what it found. |
