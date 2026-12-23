@@ -117,6 +117,22 @@ def test_code_keeps_everything_but_a_fence_around_the_whole(
         # One inside a pair does not keep the pair.
         ("$$ x $ $$", "x $"),
         (r"\[ cost in $ \]", "cost in $"),
+        # Braces that do not balance, which a recogniser can well write, hide
+        # what follows them. The pair around the whole answer goes all the same.
+        (r"$$ \left{ a $$", r"\left{ a"),
+        ("$$ x % {\n$$", "x % {"),
+        (r"\[ { \]", "{"),
+        (r"\( { \)", "{"),
+        ("$ { $", "{"),
+        (r"\[ $$ { $$ \]", "{"),
+        # Not a pair around the whole answer, so it stays as printed.
+        ("$$ { x", "$$ { x"),
+        ("{ $$x$$", "{ $$x$$"),
+        ("$$ { x $", "$$ { x $"),
+        (r"$$ { x \$$", r"$$ { x \$$"),
+        ("x $$ { $$", "x $$ { $$"),
+        ("$$ { $$ (1)", "$$ { $$ (1)"),
+        ("$$", "$$"),
     ],
 )
 def test_a_formula_loses_its_math_delimiters(answer: str, expected: str) -> None:
@@ -124,6 +140,18 @@ def test_a_formula_loses_its_math_delimiters(answer: str, expected: str) -> None
         expected,
         TextFormat.LATEX,
     )
+
+
+def test_many_delimiters_around_an_unbalanced_brace_take_no_quadratic_time() -> None:
+    pairs = 100_000
+    answer = r"\[ " * pairs + "{" + r" \]" * pairs
+    started = time.perf_counter()
+
+    assert normalised(answer, ElementType.FORMULA, RecognitionKind.FORMULA) == (
+        "{",
+        TextFormat.LATEX,
+    )
+    assert time.perf_counter() - started < 5
 
 
 @pytest.mark.parametrize(
@@ -372,6 +400,13 @@ def table(answer: str) -> str:
             '<table><tr><th colspan="2" rowspan=\'3\' scope="col">h</th></tr></table>',
             '<table><tr><th colspan="2" rowspan="3">h</th></tr></table>',
         ),
+        # A number is no reason to keep another attribute, or a span on anything
+        # but a cell.
+        (
+            '<table width="100" colspan="2"><tr height="1" rowspan="2">'
+            '<td width="100" onclick="1" data-n="2">1</td></tr></table>',
+            HTML_TABLE,
+        ),
         # A span is a number, and only a cell has one.
         (
             '<table colspan="2"><tr><td colspan="2;x" rowspan>1</td></tr></table>',
@@ -444,6 +479,67 @@ def table(answer: str) -> str:
             "<table><tr><td>1</td></tr></table>\nNote.\n<table></table>",
             "<table><tr><td>1</td></tr></table>\nNote.\n<table></table>",
         ),
+        # A caption ahead of the table is the table's caption, not one inside
+        # another, and what a table's own caption does not hold joins it.
+        (
+            "<caption>T</caption>\n<table><tr><td>1</td></tr></table>",
+            "<table><caption>T</caption><tr><td>1</td></tr></table>",
+        ),
+        (
+            "Table 1\n<table><caption>c</caption><tr><td>1</td></tr></table>",
+            "<table><caption>Table 1 c</caption><tr><td>1</td></tr></table>",
+        ),
+        (
+            "<caption>T</caption><table><caption>c</caption></table>",
+            "<table><caption>T c</caption></table>",
+        ),
+        (
+            "Table 1 <caption>T</caption> (cont.) <table></table>",
+            "<table><caption>Table 1 T (cont.)</caption></table>",
+        ),
+        ("<caption></caption><table></table>", "<table></table>"),
+        # The caption of a later table, or of a nested one, is not the first's.
+        (
+            "Note\n<table></table><table><caption>c</caption></table>",
+            "<table><caption>Note</caption></table><table><caption>c</caption></table>",
+        ),
+        (
+            "Note\n<table><tr><td><table><caption>c</caption></table></td></tr></table>",
+            "<table><caption>Note</caption><tr><td><table><caption>c</caption>"
+            "</table></td></tr></table>",
+        ),
+        # Rows that hold a table, with no table around them.
+        (
+            "<tr><td><table><tr><td>in</td></tr></table></td></tr>",
+            "<table><tr><td><table><tr><td>in</td></tr></table></td></tr></table>",
+        ),
+        (
+            "<caption>T</caption><tr><td><table></table></td></tr>",
+            "<table><caption>T</caption><tr><td><table></table></td></tr></table>",
+        ),
+        # A caption left open holds what follows it, and is not split.
+        (
+            "<caption>T<table><tr><td>1</td></tr></table>",
+            "<table><caption>T<table><tr><td>1</td></tr></table></caption></table>",
+        ),
+        # A declaration or a processing instruction goes, if it ends before the
+        # next tag. If not, it is printed text, like a comment left open.
+        (
+            "<table><tr><td>a<?x?><![CDATA[y]]></td></tr></table>",
+            "<table><tr><td>a</td></tr></table>",
+        ),
+        (
+            "<table><tr><td>a <? b</td><td>2</td></tr></table>",
+            "<table><tr><td>a &lt;? b</td><td>2</td></tr></table>",
+        ),
+        (
+            "<table><tr><td>a <![ b</td><td>2</td></tr></table>",
+            "<table><tr><td>a &lt;![ b</td><td>2</td></tr></table>",
+        ),
+        (
+            "<table><tr><td>a <!DOCTYPE b</td><td>2</td></tr></table>",
+            "<table><tr><td>a &lt;!DOCTYPE b</td><td>2</td></tr></table>",
+        ),
         ("<p></p>", ""),
         ("", ""),
     ],
@@ -452,6 +548,19 @@ def test_table_html_is_reduced_to_table_tags_and_spans(
     answer: str, expected: str
 ) -> None:
     assert table(answer) == expected
+
+
+# Elements whose content an HTML parser reads as text, up to an end tag that a
+# recogniser's table does not have.
+@pytest.mark.parametrize(
+    "name",
+    ["title", "textarea", "plaintext", "xmp", "iframe", "noembed", "noframes"],
+)
+@pytest.mark.parametrize("attributes", ["", ' class="a>b"', "/"])
+def test_a_printed_tag_takes_no_rows_with_it(name: str, attributes: str) -> None:
+    answer = f"<table><tr><td><{name.upper()}{attributes}>1</td><td>2</td></tr></table>"
+
+    assert table(answer) == "<table><tr><td>1</td><td>2</td></tr></table>"
 
 
 def test_an_other_element_read_as_a_table_is_a_table() -> None:
@@ -471,7 +580,23 @@ def test_an_other_element_read_as_a_formula_is_latex() -> None:
 
 @pytest.mark.parametrize(
     "unit",
-    [" **a", "\\(a ", "\\[a ", "$$a ", "<!--", "<a ", "|-", "| |\n", "` ", "$a "],
+    [
+        " **a",
+        "\\(a ",
+        "\\[a ",
+        "$$a ",
+        "$${",
+        "<!--",
+        "<a ",
+        "<? ",
+        "<![ ",
+        "<title ",
+        "<caption></caption>",
+        "|-",
+        "| |\n",
+        "` ",
+        "$a ",
+    ],
 )
 @pytest.mark.parametrize(
     ("element_type", "kind"),

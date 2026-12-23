@@ -148,7 +148,8 @@ def _without_math_delimiters(latex: str) -> str:
 
     A pair of delimiters outside every group is removed, however the pairs nest
     or follow one another. Those inside braces are LaTeX's own, as in
-    ``\\text{if $x > 0$}``, and a delimiter with no partner is printed text.
+    ``\\text{if $x > 0$}``, and a delimiter with no partner is printed text. If
+    a brace is never closed, a pair around the whole of ``latex`` still goes.
     """
     depth = 0
     opened: list[re.Match[str]] = []
@@ -169,8 +170,29 @@ def _without_math_delimiters(latex: str) -> str:
                 opened.append(token)
                 waiting[delimiter] += 1
     latex = _without(latex, sorted(removed))
+    if depth:  # Everything after the brace was taken to be inside its group.
+        latex = _without_outer_delimiters(latex)
     # A blank line would end the block the formula is rendered in.
     return re.sub(r"\n\s*\n", "\n", latex.strip())
+
+
+def _without_outer_delimiters(latex: str) -> str:
+    """``latex`` without the pairs of delimiters that open at its start and close
+    at its end, whatever its braces."""
+    latex = latex.strip()
+    found = [token for token in _LATEX_TOKEN.finditer(latex) if token["delimiter"]]
+    start, end = 0, len(latex)
+    # From both ends inwards, in one pass however many pairs there are.
+    inwards = zip(found[: len(found) // 2], reversed(found), strict=False)
+    for opening, closing in inwards:
+        if (
+            _OPENED_BY.get(closing[0]) != opening[0]
+            or latex[start : opening.start()].strip()
+            or latex[closing.end() : end].strip()
+        ):
+            break
+        start, end = opening.end(), closing.start()
+    return latex[start:end]
 
 
 def _without_markup(text: str, element_type: ElementType) -> str:

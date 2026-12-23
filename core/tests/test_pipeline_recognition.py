@@ -85,14 +85,18 @@ def test_a_crop_stays_inside_the_page(
     assert crop.tobytes() == page.crop(inside).tobytes()
 
 
+# Empty, inverted, left of the page and right of it. A margin around any of
+# them would hold pixels of the page; the box still holds none.
+@pytest.mark.parametrize("margin", [0, 10, 60])
 @pytest.mark.parametrize(
-    "box", [(10, 10, 10, 20), (20, 10, 10, 20), (-20, 10, -10, 20)]
+    "box",
+    [(10, 10, 10, 20), (20, 10, 10, 20), (-20, 10, -10, 20), (1660, 10, 1700, 20)],
 )
 def test_a_box_that_covers_no_pixel_is_a_bug(
-    page: Image.Image, box: tuple[float, float, float, float]
+    page: Image.Image, box: tuple[float, float, float, float], margin: int
 ) -> None:
     with pytest.raises(ValueError, match="covers no pixel"):
-        crop_region(page, box)
+        crop_region(page, box, margin=margin)
 
 
 @dataclass
@@ -195,11 +199,8 @@ KINDS = [
 FIELDS: dict[str, dict[str, object]] = {
     "glm-ocr": {"temperature": 0.0, "max_tokens": 8192},
     "qwen3.5-4b": {
-        "temperature": 0.7,
-        "top_p": 0.8,
-        "top_k": 20,
-        "min_p": 0.0,
-        "presence_penalty": 1.5,
+        "temperature": 0.0,
+        "presence_penalty": 0.0,
         "repetition_penalty": 1.0,
         "chat_template_kwargs": {"enable_thinking": False},
         "max_tokens": 8192,
@@ -295,7 +296,7 @@ CASES = {
     "sampling.top_p": Case(0.5),
     "sampling.top_k": Case(1),
     "sampling.min_p": Case(0.1),
-    "sampling.presence_penalty": Case(0.0),
+    "sampling.presence_penalty": Case(0.5),
     "sampling.repetition_penalty": Case(1.1),
     "sampling.chat_template_kwargs.enable_thinking": Case(True),
     "prompts.text": Case("Read."),

@@ -128,9 +128,9 @@ def load_profile(name: str) -> RecogniserProfile:
     """The shipped profile ``name``. Raises ``ValueError`` if there is none."""
     names = profile_names()
     if name not in names:
+        # The name is not quoted: it is input, as ``ConfigModel`` has it.
         raise ValueError(
-            f"there is no recogniser profile {name!r}; "
-            f"the profiles are {', '.join(names)}"
+            f"no recogniser profile has that name; the profiles are {', '.join(names)}"
         )
     text = (_SHIPPED / f"{name}.toml").read_text(encoding="utf-8")
     return parse_profile(tomllib.loads(text), name)

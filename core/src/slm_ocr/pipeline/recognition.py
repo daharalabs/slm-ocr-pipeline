@@ -117,13 +117,20 @@ def crop_region(
     taken whole. Raises ``ValueError`` if it covers no pixel of the page.
     """
     width, height = image.size
-    left = max(0, math.floor(box[0]) - margin)
-    top = max(0, math.floor(box[1]) - margin)
-    right = min(width, math.ceil(box[2]) + margin)
-    bottom = min(height, math.ceil(box[3]) + margin)
-    if left >= right or top >= bottom:
+    x0, y0 = math.floor(box[0]), math.floor(box[1])
+    x1, y1 = math.ceil(box[2]), math.ceil(box[3])
+    # Checked before the margin, which would give an inverted box, or one just
+    # off the page, some pixels of its own.
+    if max(0, x0) >= min(width, x1) or max(0, y0) >= min(height, y1):
         raise ValueError(f"the box {box} covers no pixel of the page")
-    return image.crop((left, top, right, bottom))
+    return image.crop(
+        (
+            max(0, x0 - margin),
+            max(0, y0 - margin),
+            min(width, x1 + margin),
+            min(height, y1 + margin),
+        )
+    )
 
 
 class RecognitionConfig(ConfigModel):

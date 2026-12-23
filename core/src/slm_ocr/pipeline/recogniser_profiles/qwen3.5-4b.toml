@@ -3,7 +3,8 @@
 # (milestones 4 and 5).
 
 # The card recommends 32,768 for most queries; a region or a page read for its
-# text needs far less, and this limit is ours.
+# text needs far less, and this limit is ours. Milestone 4 sizes the engine's
+# context length for it, and watches there how often an answer is cut off.
 max_tokens = 8192
 # The format the table prompt asks for.
 table_format = "html"
@@ -17,13 +18,13 @@ multiple = 32
 min_pixels = 65536
 max_pixels = 16777216
 
-# The card's values for the non-thinking mode on general tasks.
+# Greedy decoding, so that a transcription is repeatable (C16). This departs
+# from the card, whose sampling for general tasks in non-thinking mode is
+# temperature 0.7, top_p 0.8, top_k 20, min_p 0 and presence_penalty 1.5; vLLM
+# ignores the middle three at temperature 0. An A/B in milestone 5 checks it.
 [sampling]
-temperature = 0.7
-top_p = 0.8
-top_k = 20
-min_p = 0.0
-presence_penalty = 1.5
+temperature = 0.0
+presence_penalty = 0.0
 repetition_penalty = 1.0
 
 # The card: the model thinks before it answers unless this turns it off.

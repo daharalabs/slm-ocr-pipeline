@@ -30,28 +30,29 @@ def test_glm_ocr_is_written_from_its_model_card() -> None:
     assert profile.prompts.page == "Text Recognition:"
     # Its generation config: no sampling.
     assert profile.sampling.model_dump(exclude_none=True) == {"temperature": 0.0}
-    # Its processor: patches of 14 merged in twos, and the size limits.
+    # Its processor: patches of 14 merged in twos, and the size limits. It counts
+    # them over the two frames it makes of an image, so one image has half.
     geometry = profile.geometry
     assert (geometry.multiple, geometry.min_pixels, geometry.max_pixels) == (
         28,
         12_544,
-        9_633_792,
+        4_816_896,
     )
 
 
-def test_qwen_is_written_from_its_model_card() -> None:
+def test_qwen_decodes_greedily_with_thinking_off() -> None:
     profile = load_profile("qwen3.5-4b")
 
-    # The card's values for its non-thinking mode on general tasks.
+    # Not the card's sampling for general tasks: a transcription is to be
+    # repeatable (C16), and a presence penalty acts on markup, digits and words
+    # that a page repeats.
     assert profile.sampling.model_dump(exclude_none=True) == {
-        "temperature": 0.7,
-        "top_p": 0.8,
-        "top_k": 20,
-        "min_p": 0.0,
-        "presence_penalty": 1.5,
+        "temperature": 0.0,
+        "presence_penalty": 0.0,
         "repetition_penalty": 1.0,
         "chat_template_kwargs": {"enable_thinking": False},
     }
+    # Its processor, as its model card has it.
     geometry = profile.geometry
     assert (geometry.multiple, geometry.min_pixels, geometry.max_pixels) == (
         32,
@@ -108,8 +109,11 @@ def test_a_configuration_naming_no_profile_is_refused(name: str) -> None:
 
     [error] = raised.value.errors()
     assert error["loc"] == ("profile",)
-    assert f"no recogniser profile {name!r}" in error["msg"]
+    assert "no recogniser profile has that name" in error["msg"]
     assert "glm-ocr, qwen3.5-4b" in error["msg"]
+    # As ``ConfigModel`` has it: an error does not quote its input.
+    assert f"'{name}'" not in error["msg"]
+    assert name not in str(raised.value)
 
 
 @pytest.mark.parametrize("name", ["glm-ocr", "qwen3.5-4b"])
@@ -146,7 +150,7 @@ def test_a_resized_crop_is_within_the_geometry(
         # rounded up to multiples of 32.
         ("qwen3.5-4b", (401, 61), (672, 128)),
         # Over the maximum: scaled down, sides rounded down.
-        ("glm-ocr", (4000, 4000), (3080, 3080)),
+        ("glm-ocr", (4000, 4000), (2184, 2184)),
         ("qwen3.5-4b", (6000, 4500), (4704, 3520)),
         # Within the limits and on the grid already.
         ("glm-ocr", (560, 280), (560, 280)),
