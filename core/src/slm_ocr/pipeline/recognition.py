@@ -1,0 +1,118 @@
+"""**Recognition**: turning the pixels of a region or page into text.
+
+``Recogniser`` is the interface the pipeline reads a crop through. What comes
+back is a ``Recognition``: text, or a failure that says why. A failure is never
+an empty text.
+"""
+
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Protocol
+
+from PIL import Image
+from pydantic import Field
+
+from slm_ocr.pipeline._model import ConfigModel
+from slm_ocr.result import ElementType, TextFormat
+
+
+class RecognitionKind(StrEnum):
+    """What a region or page is to be read as."""
+
+    TEXT = "text"
+    TABLE = "table"
+    FORMULA = "formula"
+    PAGE = "page"
+    """A whole page, read by a single-stage recogniser."""
+
+
+@dataclass(frozen=True)
+class RegionRef:
+    """Which region a recognition is of. It is never sent to the engine.
+
+    A whole page read by a single-stage recogniser is its page's region 0.
+    """
+
+    page: int
+    """The page's number, from 1."""
+
+    order: int
+    """The region's position in the page's reading order: ``Region.order``."""
+
+
+def _check_attempts(attempts: int) -> None:
+    if attempts < 1:
+        raise ValueError("a recognition needs at least one attempt")
+
+
+@dataclass(frozen=True, kw_only=True)
+class RecognisedText:
+    """What was read, normalised for the element it becomes."""
+
+    text: str
+    text_format: TextFormat | None = None
+    """Of a table, a formula or a whole page; ``None`` for plain text."""
+
+    attempts: int
+    """How often the request was sent."""
+
+    def __post_init__(self) -> None:
+        _check_attempts(self.attempts)
+
+
+@dataclass(frozen=True, kw_only=True)
+class RecognitionFailure:
+    """Why a region could not be read."""
+
+    message: str
+    """It reaches the result and the logs, so it quotes nothing of the document."""
+
+    cut_off: bool = False
+    """Whether the token limit ended the answer before the recogniser had."""
+
+    attempts: int
+
+    def __post_init__(self) -> None:
+        if not self.message:
+            raise ValueError("a failure needs a message")
+        _check_attempts(self.attempts)
+
+
+Recognition = RecognisedText | RecognitionFailure
+
+
+class Recogniser(Protocol):
+    """Reads one image."""
+
+    async def recognise(
+        self,
+        image: Image.Image,
+        *,
+        kind: RecognitionKind,
+        element_type: ElementType,
+        ref: RegionRef,
+    ) -> Recognition:
+        """What ``image`` holds, read as ``kind``.
+
+        ``image`` is the crop of a region, or a whole page image, in RGB. The
+        answer is normalised for an element of ``element_type``. ``ref`` names
+        the region for the caller's own use and is not sent anywhere.
+
+        A request that fails comes back as a ``RecognitionFailure``; any other
+        exception is a bug and propagates. Calls run concurrently.
+        """
+        ...
+
+
+class RecognitionConfig(ConfigModel):
+    """How regions are cropped and read."""
+
+    profile: str = Field(min_length=1)
+    """The name of the recogniser profile. It has no default: a profile is
+    tuned for one recogniser."""
+
+    crop_margin: int = Field(default=0, ge=0)
+    """Pixels of the page image added around a region's box when it is cropped."""
+
+    max_tokens: int | None = Field(default=None, ge=1)
+    """The token limit, if not the profile's."""

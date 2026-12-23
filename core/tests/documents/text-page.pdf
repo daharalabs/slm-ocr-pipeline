@@ -1,0 +1,120 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [8 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Times-Italic /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Symbol >>
+endobj
+7 0 obj
+<<  /Length 4297 >>
+stream
+BT /F2 22 Tf 1 0 0 1 112 780 Tm (Reading a Page Region by Region) Tj ET
+BT /F2 12 Tf 1 0 0 1 56 735 Tm (1. Finding the regions) Tj ET
+BT /F1 10 Tf 1 0 0 1 56 716 Tm (A page is read by first finding its regions and) Tj ET
+BT /F1 10 Tf 1 0 0 1 56 703 Tm (then recognising each one. The two steps fail) Tj ET
+BT /F1 10 Tf 1 0 0 1 56 690 Tm (in different ways, so they are timed apart. A) Tj ET
+BT /F1 10 Tf 1 0 0 1 56 677 Tm (region that is missed loses its text, and a) Tj ET
+BT /F1 10 Tf 1 0 0 1 56 664 Tm (region that is found twice repeats it, which is) Tj ET
+BT /F1 10 Tf 1 0 0 1 56 651 Tm (why the boxes are compared before anything) Tj ET
+BT /F1 10 Tf 1 0 0 1 56 638 Tm (else is done with them.) Tj ET
+BT /F1 10 Tf 1 0 0 1 56 612 Tm (The order of the regions matters as much as) Tj ET
+BT /F1 10 Tf 1 0 0 1 56 599 Tm (their number. A reader goes down the first) Tj ET
+BT /F1 10 Tf 1 0 0 1 56 586 Tm (column and then down the second, and a result) Tj ET
+BT /F1 10 Tf 1 0 0 1 56 573 Tm (that crosses from one to the other in the) Tj ET
+BT /F1 10 Tf 1 0 0 1 56 560 Tm (middle of a sentence is of little use to the) Tj ET
+BT /F1 10 Tf 1 0 0 1 56 547 Tm (programs that read it afterwards.) Tj ET
+BT /F2 12 Tf 1 0 0 1 312 735 Tm (2. Reading them) Tj ET
+BT /F1 10 Tf 1 0 0 1 312 716 Tm (Each region is cut out of the page and sent on) Tj ET
+BT /F1 10 Tf 1 0 0 1 312 703 Tm (its own. Small crops are quick to read and can) Tj ET
+BT /F1 10 Tf 1 0 0 1 312 690 Tm (be read side by side, up to a limit that keeps) Tj ET
+BT /F1 10 Tf 1 0 0 1 312 677 Tm (the engine busy without filling its queue. The) Tj ET
+BT /F1 10 Tf 1 0 0 1 312 664 Tm (limit is set once, for the whole run, and every) Tj ET
+BT /F1 10 Tf 1 0 0 1 312 651 Tm (document shares it.) Tj ET
+BT /F1 10 Tf 1 0 0 1 312 625 Tm (A region that cannot be read is reported as) Tj ET
+BT /F1 10 Tf 1 0 0 1 312 612 Tm (failed, never as empty. A page with no words) Tj ET
+BT /F1 10 Tf 1 0 0 1 312 599 Tm (and a page whose words were lost must not) Tj ET
+BT /F1 10 Tf 1 0 0 1 312 586 Tm (look the same to the program that receives) Tj ET
+BT /F1 10 Tf 1 0 0 1 312 573 Tm (the result.) Tj ET
+BT /F1 10 Tf 1 0 0 1 56 480 Tm (Table 1. Time spent in each step for one document.) Tj ET
+BT /F2 10 Tf 1 0 0 1 64 452 Tm (Step) Tj ET
+BT /F2 10 Tf 1 0 0 1 244 452 Tm (Pages) Tj ET
+BT /F2 10 Tf 1 0 0 1 349 452 Tm (Seconds) Tj ET
+BT /F2 10 Tf 1 0 0 1 449 452 Tm (Share) Tj ET
+BT /F1 10 Tf 1 0 0 1 64 428 Tm (Rasterise) Tj ET
+BT /F1 10 Tf 1 0 0 1 244 428 Tm (128) Tj ET
+BT /F1 10 Tf 1 0 0 1 349 428 Tm (3.1) Tj ET
+BT /F1 10 Tf 1 0 0 1 449 428 Tm (4 %) Tj ET
+BT /F1 10 Tf 1 0 0 1 64 404 Tm (Layout) Tj ET
+BT /F1 10 Tf 1 0 0 1 244 404 Tm (128) Tj ET
+BT /F1 10 Tf 1 0 0 1 349 404 Tm (41.7) Tj ET
+BT /F1 10 Tf 1 0 0 1 449 404 Tm (49 %) Tj ET
+BT /F1 10 Tf 1 0 0 1 64 380 Tm (Recognition) Tj ET
+BT /F1 10 Tf 1 0 0 1 244 380 Tm (128) Tj ET
+BT /F1 10 Tf 1 0 0 1 349 380 Tm (40.2) Tj ET
+BT /F1 10 Tf 1 0 0 1 449 380 Tm (47 %) Tj ET
+56 468 m 539 468 l S
+56 444 m 539 444 l S
+56 420 m 539 420 l S
+56 396 m 539 396 l S
+56 372 m 539 372 l S
+56 468 m 56 372 l S
+236 468 m 236 372 l S
+341 468 m 341 372 l S
+441 468 m 441 372 l S
+539 468 m 539 372 l S
+BT /F1 10 Tf 1 0 0 1 56 325 Tm (The spread of the times is their variance:) Tj ET
+BT /F4 16 Tf 1 0 0 1 200 275 Tm (s) Tj ET
+BT /F1 9 Tf 1 0 0 1 211 283 Tm (2) Tj ET
+BT /F4 16 Tf 1 0 0 1 222 275 Tm (=) Tj ET
+BT /F1 13 Tf 1 0 0 1 244 287 Tm (1) Tj ET
+240 282 m 256 282 l S
+BT /F3 13 Tf 1 0 0 1 244 268 Tm (n) Tj ET
+BT /F4 24 Tf 1 0 0 1 262 271 Tm (\345) Tj ET
+BT /F3 8 Tf 1 0 0 1 266 295 Tm (n) Tj ET
+BT /F3 8 Tf 1 0 0 1 262 261 Tm (i = 1) Tj ET
+BT /F1 16 Tf 1 0 0 1 286 275 Tm (\() Tj ET
+BT /F3 15 Tf 1 0 0 1 293 275 Tm (x) Tj ET
+BT /F3 8 Tf 1 0 0 1 301 271 Tm (i) Tj ET
+BT /F4 16 Tf 1 0 0 1 310 275 Tm (-) Tj ET
+BT /F4 16 Tf 1 0 0 1 322 275 Tm (m) Tj ET
+BT /F1 16 Tf 1 0 0 1 332 275 Tm (\)) Tj ET
+BT /F1 9 Tf 1 0 0 1 338 283 Tm (2) Tj ET
+BT /F1 11 Tf 1 0 0 1 500 275 Tm (\(1\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 56 225 Tm (Here the times of n pages are compared with their mean. A large value) Tj ET
+BT /F1 10 Tf 1 0 0 1 56 212 Tm (says that some pages take much longer than others, which is what) Tj ET
+BT /F1 10 Tf 1 0 0 1 56 199 Tm (decides how many of them are worth working on at once.) Tj ET
+BT /F1 10 Tf 1 0 0 1 294 40 Tm (1) Tj ET
+
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Rotate 0 /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> >> /Contents 7 0 R >>
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000212 00000 n 
+0000000314 00000 n 
+0000000414 00000 n 
+0000000481 00000 n 
+0000004831 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+4997
+%%EOF
