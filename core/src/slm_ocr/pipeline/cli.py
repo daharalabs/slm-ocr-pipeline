@@ -390,7 +390,12 @@ def _headers(arguments: argparse.Namespace) -> dict[str, SecretStr]:
             parser.error(f"{source}: a header is given as 'Name: value'")
         if name.lower() in (other.lower() for other in headers):
             parser.error(f"{source}: the header {name!r} is given twice")
-        headers[name] = value.strip()
+        value = value.strip()
+        # Most likely a value left out of the quotes, which is then read as the
+        # document and would be quoted in an error about that file.
+        if not value:
+            parser.error(f"{source}: the header {name!r} has no value")
+        headers[name] = value
     try:
         check_headers(headers)
     except ValueError as error:

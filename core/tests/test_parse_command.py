@@ -711,6 +711,36 @@ def test_a_wrong_variable_exits_2_and_is_named(
 
 
 @pytest.mark.parametrize(
+    ("flags", "variable", "source"),
+    [
+        (["--engine-header", "X-Key:"], "", "--engine-header"),
+        (["--engine-header=X-Key:  "], "", "--engine-header"),
+        ([], "Other: one\nX-Key:\n", "SLM_OCR_ENGINE_HEADERS"),
+    ],
+    ids=["flag", "flag, spaces for a value", "variable"],
+)
+def test_a_header_without_a_value_exits_2_and_quotes_no_file_name(
+    flags: list[str],
+    variable: str,
+    source: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # With the quotes forgotten and no document, the secret is taken for the
+    # document, and a message about that file would quote it.
+    monkeypatch.setenv("SLM_OCR_ENGINE_HEADERS", variable)
+
+    ran = run(
+        capsys,
+        [*arguments_of(options("http://engine:8000")), *flags, "secret-token"],
+    )
+
+    assert (ran.code, ran.out) == (2, "")
+    assert f"{source}: the header 'X-Key' has no value\n" in ran.err
+    assert "secret-token" not in ran.err
+
+
+@pytest.mark.parametrize(
     ("value", "reported"),
     [
         ("1", True),
