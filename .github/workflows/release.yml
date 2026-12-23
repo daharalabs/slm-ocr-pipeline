@@ -2,9 +2,10 @@
 # are built by git-cliff from the Conventional Commit titles since the previous
 # tag (cliff.toml). Preview them before tagging with `just release-notes`.
 #
-# The tag must be annotated and point at a commit on main. Its subject becomes
-# the release title and must start with the tag's name. The package versions
-# must already equal the tag; a pull request bumps them before the tag is
+# The tag must be annotated and point at a commit on main. The first line of its
+# message, followed by a blank line if there is a body, becomes the release
+# title and must start with the tag's name. The package versions must already
+# equal the tag; a pull request bumps them before the tag is
 # pushed. scripts/release_check.py checks all but the commit being on main;
 # `just check-release <tag>` runs it before the push.
 #
@@ -36,8 +37,8 @@ jobs:
           fetch-depth: 0 # git-cliff reads the history back to the previous tag
           persist-credentials: false
 
-      # actions/checkout writes the pushed commit over the tag's ref, which
-      # loses the annotation (actions/checkout#290), so fetch the tag itself.
+      # Fetch the tag itself, so the check does not depend on checkout keeping
+      # the annotation (before v6.0.2 it did not: actions/checkout#290).
       - name: Check the tag and the package versions, and read the title
         id: check
         env:
