@@ -18,7 +18,7 @@ from io import BytesIO
 from typing import ClassVar
 
 import pypdfium2 as pdfium
-from PIL import ExifTags, Image, JpegImagePlugin, PngImagePlugin
+from PIL import ExifTags, Image, ImageFile, JpegImagePlugin, PngImagePlugin
 from pydantic import Field
 
 from slm_ocr.pipeline._model import ConfigModel
@@ -30,6 +30,15 @@ MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 MAX_IMAGE_PIXELS = 89_478_485
 """An image with more pixels is refused before they are decoded. It is Pillow's
 own limit, above which Pillow warns of a decompression bomb."""
+
+# Pillow counts the bits of a row in a C int: for a row of more than
+# `_C_INT_MAX // bits - 7` pixels it raises `MemoryError`, however much memory
+# there is (`_setimage` in its `src/decode.c`). `bits` is what a pixel takes in the
+# raw mode that the file is decoded from. These are the raw modes of a PNG with
+# more than 16. No other can reach such a row within `MAX_IMAGE_PIXELS`, and nor
+# can a JPEG, which is at most 65,535 pixels wide.
+_C_INT_MAX = 2**31 - 1
+_ROW_BITS = {"RGB": 24, "RGBA": 32, "LA;16B": 32, "RGB;16B": 48, "RGBA;16B": 64}
 
 # PDFium renders `ceil(size * scale)` pixels, and floating point can put a whole
 # number of pixels a hair over. A scale this much smaller keeps it whole.
@@ -410,6 +419,18 @@ def _rescale_transparent_colour(image: Image.Image, bit_depth: int) -> None:
         image.info["transparency"] = tuple(sample >> 8 for sample in key)
 
 
+def _too_wide_to_decode(image: ImageFile.ImageFile) -> bool:
+    """Whether ``image``, opened but not yet decoded, has a row longer than
+    Pillow can decode."""
+    for tile in image.tile:
+        # A tile is what is decoded, and an animated PNG can make its first frame
+        # narrower than the image. Its raw mode says how the file holds it.
+        left, _, right, _ = tile.extents or (0, 0, *image.size)
+        if right - left > _C_INT_MAX // _ROW_BITS.get(str(tile.args), 16) - 7:
+            return True
+    return False
+
+
 def _load_image(data: bytes, document_type: _Type) -> Image.Image:
     """The image in ``data``: upright, in 8-bit RGB."""
     # The plugin's own class, not `Image.open`, which warns about or refuses a
@@ -429,6 +450,10 @@ def _load_image(data: bytes, document_type: _Type) -> Image.Image:
     if width * height > MAX_IMAGE_PIXELS:
         raise UnreadableDocumentError(
             f"the image is {width} x {height} pixels, more than {MAX_IMAGE_PIXELS}"
+        )
+    if _too_wide_to_decode(image):
+        raise UnreadableDocumentError(
+            f"the image is {width} x {height} pixels, too wide to decode"
         )
     try:
         # Decodes the pixels: a truncated file has an intact header.
