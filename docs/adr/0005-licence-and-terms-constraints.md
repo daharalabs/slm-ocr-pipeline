@@ -1,6 +1,6 @@
 # Permissive licences only, and comparisons only where terms allow
 
-Every recogniser, layout model and library this project ships or defaults to carries a permissive licence (Apache-2.0, MIT or equivalent) with no revenue cap, non-commercial clause or copyleft. Hosted services are included in published comparisons only where their terms permit publishing results.
+Every recogniser, layout model and library this project ships or defaults to carries a permissive licence (Apache-2.0, MIT or equivalent) with no revenue cap, non-commercial clause or copyleft. Hosted services are included in published comparisons only where their terms permit publishing results. CC0-1.0 counts as equivalent (decided by the owner on 2026-12-24); `notify`, a Rust crate that `watchfiles` links in, is the first such case.
 
 This is a constraint the code cannot show, and it is one of the few advantages a small project can hold over better-funded tools whose model weights carry revenue caps or custom licences.
 
