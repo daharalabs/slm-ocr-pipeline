@@ -1,0 +1,6 @@
+{
+  "title": "Unprocessable Content",
+  "status": 422,
+  "detail": "The document is an encrypted PDF.",
+  "code": "unreadable_document"
+}

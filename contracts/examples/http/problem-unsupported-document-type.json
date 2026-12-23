@@ -1,0 +1,6 @@
+{
+  "title": "Unsupported Media Type",
+  "status": 415,
+  "detail": "The document's signature is not that of a PDF, a PNG or a JPEG.",
+  "code": "unsupported_document_type"
+}

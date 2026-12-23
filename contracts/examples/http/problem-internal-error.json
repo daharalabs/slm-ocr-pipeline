@@ -1,0 +1,6 @@
+{
+  "title": "Internal Server Error",
+  "status": 500,
+  "detail": "The request could not be answered.",
+  "code": "internal_error"
+}
