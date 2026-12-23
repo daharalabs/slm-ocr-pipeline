@@ -12,6 +12,7 @@ The layout check of the milestone 3 breakdown ran both runtimes on an Apple M6 (
 | Peak memory, macOS | 2.1 GB | 1.3 GB |
 | Inference for one page, Linux arm64 | 1.2–2.0 s | 0.54–0.64 s |
 
+- **On x86_64, with the committed adapter.** On a GitHub-hosted `ubuntu-24.04` runner (AMD EPYC 9V45, 4 vCPUs, Python 3.12.3, `onnxruntime` 1.32.0), loading took 0.34 s and one page of 1,653 × 2,339 px took 0.57–0.68 s over four runs, pre-processing included ([CI run](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51323780297), `test_the_time_of_one_page`, run by `just check-python`).
 - **Parity, with the committed adapter.** On the check's three pages (pages 1 and 4 of arXiv 2606.23344v1 and the model card's demo image), rasterised by the pipeline and compared before post-processing, both runtimes found the same regions (11, 13 and 13 scoring 0.3 or more) with the same labels in the same order, except that one header area, scored both `header` and `header_image` near 0.5, came out with the two in the other order. Every box was within 2 px on the paper's pages, and within 6 px on the demo image, where one footnote box differed by that much.
 - **OpenCV.** The `transformers` path needs OpenCV for `post_process_object_detection`. OpenCV's wheels bundle FFmpeg under the LGPL-2.1, which [ADR 0005](0005-licence-and-terms-constraints.md) excludes from what the project ships.
 
