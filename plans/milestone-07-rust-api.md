@@ -2,22 +2,22 @@
 
 | | |
 |---|---|
-| Version | v1 — 2026-12-23 (agreed by the owner) |
+| Version | v1.1 — 2026-12-23 (v1 agreed by the owner; amended in the review of pull request #81, in substance in C36, C37 and C46) |
 | Goal | The Kubernetes **target**'s front door: an Axum service that implements the **contract**, keeps **documents** and **jobs** in Redis-compatible storage and hands jobs to workers through a stream |
 | Exit evidence | The **contract suite** passes locally against the API with a **stand-in worker**, and in CI; a status read is shown not to touch the payload; the milestone's release tagged, as the next minor version (owner question 9) |
 | Real GPU | None |
 
 Milestone 7 is the first milestone of track A (7 → 8 → 9 → 12), which runs beside track B (4 → 5 → 6 → 10 → 11) as `plans/02-milestones.md` records. Nothing here depends on track B, and nothing here touches `core/`'s pipeline.
 
-Tasks run in the order of the table, with these exceptions. 7.1, 7.2 and 7.3 do not depend on each other and may run side by side; 7.3's pull request merges after 7.1's, because it implements the limits 7.1 writes into the contract. 7.4 needs 7.2. 7.5 needs 7.2 and 7.3, and may run beside 7.4. 7.6 needs 7.4 and 7.5, and 7.7 closes the milestone. Each task is one GitHub issue and one pull request. Decision IDs (D8, …) refer to `plans/01-decisions.md`, defect IDs (R5, …) to `plans/00-reference-analysis.md`, section 5, row IDs (V7, …) to `docs/deviations.md`, C1–C15 to the [milestone 2 breakdown](milestone-02-contracts.md) and C16–C30 to the [milestone 3 breakdown](milestone-03-pipeline.md).
+Tasks run in the order of the table, with these exceptions. 7.1 and 7.2 do not depend on each other and may run side by side. 7.3 needs 7.2, for its `config` and `problem` modules, and may be written beside 7.1; its pull request merges after 7.1's, because it implements the limits 7.1 writes into the contract. 7.4 needs 7.2, and may run beside 7.3. 7.5 needs 7.2 and 7.3, and may run beside 7.4. 7.6 needs 7.4 and 7.5, and 7.7 closes the milestone. Each task is one GitHub issue and one pull request. Decision IDs (D8, …) refer to `plans/01-decisions.md`, defect IDs (R5, …) to `plans/00-reference-analysis.md`, section 5, row IDs (V7, …) to `docs/deviations.md`, C1–C15 to the [milestone 2 breakdown](milestone-02-contracts.md) and C16–C30 to the [milestone 3 breakdown](milestone-03-pipeline.md).
 
 | Task | Issue | Runs beside | Status |
 |---|---|---|---|
 | 7.0 Write the milestone 7 task breakdown | #64 | — | In review |
 | 7.1 Page and pixel limits in the contract | #66 | 7.2, 7.3 | Not started |
-| 7.2 The job store: layout, server and connections | #67 | 7.1, 7.3 | Not started |
-| 7.3 Document checks in a bounded process | #68 | 7.1, 7.2 | Not started |
-| 7.4 Reading a job | #69 | 7.5 | Not started |
+| 7.2 The job store: layout, server and connections | #67 | 7.1 | Not started |
+| 7.3 Document checks in a bounded process | #68 | 7.1, 7.4 | Not started |
+| 7.4 Reading a job | #69 | 7.3, 7.5 | Not started |
 | 7.5 Submitting a document | #70 | 7.4 | Not started |
 | 7.6 The stand-in worker and the contract suite against the API | #71 | — | Not started |
 | 7.7 Close the milestone | #73 | — | Not started |
@@ -31,9 +31,9 @@ GitHub issues are the live record of status; this table is a convenience and may
 - `services/api/tests/`: integration tests over HTTP against a real Valkey started from `compose.yaml` (C44); the table of document verdicts shared with the pipeline (7.3).
 - `docs/job-store.md`: the layout of the job store, which the API (Rust) and the worker (Python, milestone 8) both follow (C32). `docs/api.md`: how to configure and run the API.
 - `contract-suite/` (`slm_ocr_contract`): the stand-in worker, `slm_ocr_contract.standin` (C45), and the suite's new `--page-limit` option (7.1).
-- `contracts/openapi.yaml`: version 1.1.0, with the page and pixel limits (7.1). No other change to `contracts/`.
-- `compose.yaml`: a `valkey` service under a Compose profile, so that the simulator's tests do not start it.
-- No change to `core/`'s code. A test in `core/tests/` checks the pipeline against the shared verdict table (7.3).
+- `contracts/`: `openapi.yaml` version 1.1.0, with the page and pixel limits, and with it `README.md` and a new example (7.1). No other change to the interface or the result schema.
+- `compose.yaml`: a `valkey` service under a Compose profile, so that the simulator's tests do not start it, with `maxmemory` and `noeviction` set (C33).
+- No change to the pipeline's code in `core/src/`. A test in `core/tests/` checks the pipeline against the shared verdict table, and `core/tests/documents/` gains the images that table needs (7.3).
 
 ## Choices this breakdown assumes
 
@@ -43,20 +43,20 @@ The IDs continue the project's numbering from C30, so that a C number means one 
 |---|---|---|
 | C31 | **ADR.** The job store's server is **Valkey** (BSD-3-Clause), a Redis-compatible server, pinned by digest, not Redis itself. Redis 7.4 and later is under RSALv2 or SSPLv1, and Redis 8 adds AGPLv3 as a third choice; none is permitted by ADR 0005 for what the project ships or defaults to. The reference's `redis:7-alpine` is now Redis 7.4.12 (see "The job-store check" below). Clients speak the Redis protocol either way, so "Redis" in D7, D8 and ADR 0003 is read as the protocol and its data structures (owner question 1). | 7.2, 7.6 |
 | C32 | The job store has a written layout, `docs/job-store.md`, which the API and the worker are both held to, as the HTTP interface is held to `contracts/` (ADR 0006): every key and its type, every field of a job record and who writes it, the stream, its consumer group, the dead-letter stream milestone 8 adds, the expiry of each key and the allowed transitions (the contract's `x-transitions`). Proposed keys, with a configurable prefix `slm-ocr`: `slm-ocr:job:<job_id>`, a hash, the job record (`status`, `created_at`, `started_at`, `finished_at`, `error_code`, `error_message`); `slm-ocr:job:<job_id>:document`, a string, the document's raw bytes; `slm-ocr:job:<job_id>:result`, a string, the result as `result.v1` JSON; `slm-ocr:jobs`, the job stream, one entry per job holding only `job_id`, read through the consumer group `workers`; `slm-ocr:jobs:dead`, the dead-letter stream (milestone 8). Single-server only: a transaction spans keys that Redis Cluster would put in different slots. | 7.2, 7.4, 7.5, 7.6 |
-| C33 | Every per-job key has an expiry from the moment it is written (default 24 hours, `API_JOB_TTL`; the worker resets it when the job finishes, milestone 8). The two streams cannot expire without losing pending jobs and the consumer group, so they are bounded another way (owner question 2). The job stream has **no** `MAXLEN`: trimming removes entries that no worker has read yet, which would lose those jobs (shown below). Instead, an entry is deleted when its job is acknowledged (`XACK` and `XDEL` in one transaction, milestone 8), so the stream holds only unfinished jobs, and consumer-group lag stays correct for KEDA (shown below). The server's memory is bounded by `maxmemory` with the `noeviction` policy (milestone 9); a write it refuses (`OOM command not allowed`) is answered 503 `service_unavailable`. The dead-letter stream is trimmed with `MAXLEN ~` (milestone 8). | 7.2, 7.5 |
+| C33 | Every per-job key has an expiry from the moment it is written (default 24 hours, `API_JOB_TTL`; the worker resets it when the job finishes, milestone 8). The two streams cannot expire without losing pending jobs and the consumer group, so they are bounded another way (owner question 2). The job stream has **no** `MAXLEN`: trimming removes entries that no worker has read yet, which would lose those jobs (shown below). Instead, an entry is deleted when its job is acknowledged (`XACK` and `XDEL` in one transaction, milestone 8), so the stream holds only unfinished jobs, and consumer-group lag stays correct for KEDA (shown below). The server's memory is bounded by `maxmemory` with the `noeviction` policy, set on the Compose service in 7.2 and on the cluster's server in milestone 9; a write it refuses (`OOM command not allowed`) is answered 503 `service_unavailable`. The dead-letter stream is trimmed with `MAXLEN ~` (milestone 8). | 7.2, 7.5 |
 | C34 | Documents sit behind a storage interface (D8), a Rust trait with `put` (with an expiry), `get` and `delete`, and a Redis backend that stores the raw bytes, never base64 (R5), and refuses more than 10 MiB itself. A submission writes the document first, then the job record and the stream entry together in one `MULTI`/`EXEC` transaction. A stream entry therefore never exists without its record and its document, and a failure in between leaves only a document that expires. Only the document is written outside the transaction, so an S3-compatible backend fits the same order later. | 7.2, 7.5 |
-| C35 | One connection pool per process, `deadpool-redis`, default 16 connections (`API_REDIS_POOL_SIZE`), with a bounded wait for a connection that ends in 503 (R6). Not one multiplexed connection: with four 10 MiB writes in flight, a status read waited 140 ms at the median on a shared connection against 3.8 ms from the pool (shown below). The API creates the consumer group at startup with `XGROUP CREATE slm-ocr:jobs workers 0 MKSTREAM`, taking `BUSYGROUP` as success; the worker does the same, so neither has to start first, and starting the group at `0` rather than `$` keeps jobs added before it existed (shown below). | 7.2 |
-| C36 | The API process never parses a document. Each check runs in a child process, `slm-ocr-api-check`, which reads one document on standard input, writes its verdict as JSON and exits. The check is **bounded in time**: the API kills it when a time limit passes (default 10 s, `API_CHECK_TIMEOUT`); the child also caps its own CPU time and, on Linux, its address space (default 1 GiB, enough to decode an image at the pixel limit) with `rlimit` before reading. At most `API_MAX_CHECKS` checks run at once (default: the number of CPUs); time spent waiting for a slot does not count against the limit. A check that runs out of time or memory, or dies, refuses the document as 422 `unreadable_document` (owner question 6); failing to start one is 503. A process per check, not a pool of long-lived checkers: it is the simplest arrangement that can always be killed, and its cost is measured in 7.3 (owner question 5). | 7.3, 7.5 |
-| C37 | PDFs are judged by PDFium, through `pdfium-render`, bound at run time to the very `libpdfium` that the `pypdfium2` wheel pinned in `uv.lock` ships, so the API and the pipeline give the same verdict and the same page count, and one pin moves both. The check mirrors the pipeline's `open_document`: the PDF opens without a password (C11), has at most the page limit's pages, and every page has a finite size and an area. Images are judged by the `image` crate (PNG and JPEG decoders only): the pixel limit is checked from the header before any pixel is decoded, then the image is decoded, so a truncated file is caught. `lopdf`, pure Rust, was tried and rejected for PDFs: on the fixtures it agrees, but on one hand-made malformed PDF it counted 0 pages where PDFium, as used by the pipeline, counted 2 (owner question 4). | 7.3 |
-| C38 | The contract gains its page and pixel limits, as version 1.1.0 (owner question 3). A PDF with more pages than the target's limit is 422 `too_many_pages`; the limit is the target's configuration, default 500 (`API_PAGE_LIMIT`), the pipeline's default (milestone 3, question 6). An image of more than 89,478,485 pixels, the pipeline's limit (C20), is 422 `unreadable_document`. Both are judged after the signature, together with the "can be opened" check, so they answer 422 like it. | 7.1, 7.3, 7.5 |
+| C35 | One connection pool per process, `deadpool-redis`, default 16 connections (`API_REDIS_POOL_SIZE`), with a bounded wait for a connection that ends in 503 (R6). Not one multiplexed connection: with four 10 MiB writes in flight, a status read waited 140 ms at the median on a shared connection against 3.8 ms from the pool (shown below). The API creates the consumer group at startup with `XGROUP CREATE slm-ocr:jobs workers 0 MKSTREAM`, taking `BUSYGROUP` as success; the worker does the same, so neither has to start first, and starting the group at `0` rather than `$` keeps jobs added before it existed (shown below). A server that comes back empty has no group, so `/readyz` creates it again when it is missing (C42). | 7.2 |
+| C36 | The API process never parses a document. Each check runs in a child process, `slm-ocr-api-check`, which reads one document on standard input, writes its verdict as JSON and exits. The check is **bounded in time**: the API kills it when a time limit passes (default 10 s, `API_CHECK_TIMEOUT`); the child also caps its own CPU time and, on Linux, its address space (default 2 GiB, which every image up to the pixel limit tried here fits; see "The image check") with `rlimit` before reading. At most `API_MAX_CHECKS` checks run at once (default: the number of CPUs); time spent waiting for a slot does not count against the limit. A check of an image near the limit holds more than 1 GiB, so the number at once sets how much memory the API needs (milestone 9). A check that runs out of time, or is killed by a signal (how a limit, a refused allocation or a fault in PDFium ends it), refuses the document as 422 `unreadable_document` (owner question 6). A check that cannot be started, exits of its own accord without a verdict (as when PDFium cannot be loaded) or answers with something that is not a verdict says nothing about the document: 503 `service_unavailable`, logged, so that a fault of the deployment does not refuse good documents for good. A process per check, not a pool of long-lived checkers: it is the simplest arrangement that can always be killed, and its cost is measured in 7.3 (owner question 5). | 7.3, 7.5 |
+| C37 | PDFs are judged by PDFium, through `pdfium-render`, bound at run time to the very `libpdfium` that the `pypdfium2` wheel pinned in `uv.lock` ships, so the API and the pipeline give the same verdict and the same page count, and one pin moves both. The check mirrors the pipeline's `open_document`: the PDF opens without a password (C11), has at most the page limit's pages, and every page has a finite size and an area. For an image, the pixel limit is checked from the header before any pixel is decoded, then the whole image is decoded, so that a truncated file is caught: a PNG by the `image` crate (PNG decoder only), a JPEG by `zune-jpeg` in strict mode (`set_strict_mode(true)`), because `image` decodes a JPEG with strict mode off and accepts one cut mid-scan, which the pipeline refuses. Both decoders' own limits are set to what the pixel limit needs: `image`'s allocation limit (512 MiB by default) to at least 89,478,485 × 8 bytes, and `zune-jpeg`'s largest width and height (16,384 by default) to 65,535, the format's own. Neither decoder agrees with the pipeline's on every damaged image; the differences found are listed under "The image check" and held by the verdict table (7.3). As first agreed, both image types were to be judged by `image`; this was amended in review (see "The image check"). `lopdf`, pure Rust, was tried and rejected for PDFs: on the fixtures it agrees, but on one hand-made malformed PDF it counted 0 pages where PDFium, as used by the pipeline, counted 2 (owner question 4). | 7.3 |
+| C38 | The contract gains its page and pixel limits, as version 1.1.0 (owner question 3). A PDF with more pages than the target's limit is 422 `too_many_pages`; the limit is the target's configuration, default 500 (`API_PAGE_LIMIT`), the pipeline's default (milestone 3, question 6). An image of more than 89,478,485 pixels, the pipeline's limit (C20), is 422 `unreadable_document`. Both are judged after the signature, together with the "can be opened" check, so they answer 422 like it. A limit that refuses documents 1.0.0 accepted is none of the additive changes C12 lists, so the versioning policy gains a line saying that such a limit raises the minor version. | 7.1, 7.3, 7.5 |
 | C39 | Submissions are read with Axum's `Multipart` extractor (`multer`) under a body limit of 10,551,296 bytes (C14): a larger body is 413 `document_too_large` before its fields are read. Every part is read, then the contract's order is applied: exactly one part named `document` (400), within 10 MiB (413), a known signature (415), the check of C36 (422). A file part is one whose `Content-Disposition` has a `filename` parameter, even an empty one; other parts are read and dropped. The behaviour this relies on was checked below. | 7.5 |
 | C40 | A job ID is a random UUID (version 4), hyphenated, which fits the contract's pattern and cannot be guessed. `Location` is the relative reference `jobs/<job_id>`, which resolves to the status URL under any path prefix a gateway adds (milestone 12). The API writes `created_at`; the worker writes `started_at` and `finished_at`; all are RFC 3339 in UTC with milliseconds, ending in `Z`. | 7.4, 7.5 |
-| C41 | Problem Details are a small type of our own (`title`, `status`, `detail`, `code`, optional `type` and `instance`), with no crate. A server that cannot be reached, a pool wait that runs out and a refused write are 503 `service_unavailable`; a job record the API cannot read is 500 `internal_error`. A path or method outside the contract gets 404 or 405 as Problem Details with no `code`, as in the in-memory implementation. | 7.2, 7.4, 7.5 |
-| C42 | Health is outside the contract. `/healthz` is liveness and checks only that the process serves (it exists); `/readyz` is readiness and sends `PING` through the pool with a 1 s limit, answering 503 when Redis does not reply, so Kubernetes stops routing to an API that cannot reach its store without restarting it (R4, in part). At startup the API runs one document check on a built-in PDF and exits with an error if it fails. On SIGTERM it stops accepting connections and finishes the requests in flight. Logs are JSON lines through `tracing`, with the job ID on every line about a job (D24). Metrics wait for milestone 9. | 7.2 |
-| C43 | Configuration comes from `API_*` environment variables only, as `API_LISTEN_ADDR` already does: `API_REDIS_URL` (a password in the URL is used, ready for milestone 9's authentication), `API_REDIS_POOL_SIZE`, `API_KEY_PREFIX`, `API_JOB_TTL`, `API_PAGE_LIMIT`, `API_CHECK_TIMEOUT`, `API_MAX_CHECKS`, `API_CHECKER` (the path of `slm-ocr-api-check`, by default beside the API's own binary), `API_PDFIUM_LIBRARY`. Every value is checked at startup, and a bad one stops the process with a message naming the variable. | 7.2, 7.3, 7.5 |
-| C44 | Tests that need a server start Valkey from `compose.yaml`, under a profile, the way the Python tests start the simulator. CI sets `SLM_OCR_REQUIRE_VALKEY=1` and `SLM_OCR_REQUIRE_PDFIUM=1`, so those tests fail there instead of returning early; a test that returns early says why on standard error. No `testcontainers`: one way of starting services for both languages, and Dependabot already updates Compose images. | 7.2, 7.3, 7.4, 7.5 |
+| C41 | Problem Details are a small type of our own (`title`, `status`, `detail`, `code`, optional `type` and `instance`), with no crate. A server that cannot be reached, a pool wait that runs out, a refused write and a check that gives no verdict (C36) are 503 `service_unavailable`; a job record the API cannot read is 500 `internal_error`. A path or method outside the contract gets 404 or 405 as Problem Details with no `code`, as in the in-memory implementation. | 7.2, 7.4, 7.5 |
+| C42 | Health is outside the contract. `/healthz` is liveness and checks only that the process serves (it exists); `/readyz` is readiness and sends `PING` through the pool with a 1 s limit, answering 503 when Redis does not reply, so Kubernetes stops routing to an API that cannot reach its store without restarting it (R4, in part). It also looks for the consumer group and creates it when it is missing (C35); it looks first, because a full server refuses `XGROUP CREATE` even when the group exists. At startup the API runs one document check on a built-in PDF and exits with an error if it fails. On SIGTERM it stops accepting connections and finishes the requests in flight. Logs are JSON lines through `tracing`, with the job ID on every line about a job (D24). Metrics wait for milestone 9. | 7.2, 7.3 |
+| C43 | Configuration comes from `API_*` environment variables only, as `API_LISTEN_ADDR` already does: `API_REDIS_URL` (a password in the URL is used, ready for milestone 9's authentication), `API_REDIS_POOL_SIZE`, `API_REDIS_POOL_TIMEOUT` (the longest wait for a connection, default 5 s), `API_MAX_SUBMISSIONS` (submissions read at once, default 32), `API_BODY_TIMEOUT` (the longest a submission's body may take to arrive, default 60 s), `API_KEY_PREFIX`, `API_JOB_TTL`, `API_PAGE_LIMIT`, `API_CHECK_TIMEOUT`, `API_MAX_CHECKS`, `API_CHECKER` (the path of `slm-ocr-api-check`, by default beside the API's own binary), `API_PDFIUM_LIBRARY`. Every value is checked at startup, and a bad one stops the process with a message naming the variable. | 7.2, 7.3, 7.5 |
+| C44 | Tests that need a server start Valkey from `compose.yaml`, under a profile, the way the Python tests start the simulator. CI sets `SLM_OCR_REQUIRE_VALKEY=1` in every job that runs those tests (the Rust job, and from 7.6 the Python job) and `SLM_OCR_REQUIRE_PDFIUM=1` in the Rust job, so those tests fail there instead of returning early; a test that returns early says why on standard error. No `testcontainers`: one way of starting services for both languages, and Dependabot already updates Compose images. | 7.2, 7.3, 7.4, 7.5 |
 | C45 | The **stand-in worker** is Python, in `contract-suite/` (`python -m slm_ocr_contract.standin`), on `redis-py`. It does the worker's part of `docs/job-store.md` that a job's life needs and nothing more: it reads jobs through the consumer group, marks each `running`, ends it with the outcome given at startup after the delays given there, writing one of the example results as the in-memory implementation does (same options), deletes the document, and acknowledges and deletes the entry. No reclaiming, retries or dead-lettering: those are milestone 8's worker. | 7.6 |
-| C46 | CI gets a `contract-api` job, required through `ci-ok`: Valkey as a service container pinned by digest, the API built once in release mode, and for each outcome one API and one stand-in worker on their own logical database (`redis://…/1` to `/3`) with delays, for the suite with `--require-unfinished --page-limit 500`, and three more pairs without delays (`/4` to `/6`) for Schemathesis. | 7.6 |
+| C46 | CI gets a `contract-api` job, required through `ci-ok`: Valkey started from `compose.yaml`, as the tests start it, so that its image is pinned in one place, the API built once in release mode, and for each outcome one API and one stand-in worker on their own logical database (`redis://…/1` to `/3`) with delays, for the suite with `--require-unfinished --page-limit 500`, and three more pairs without delays (`/4` to `/6`) for Schemathesis. | 7.6 |
 | C47 | `cargo deny check licenses` runs in CI's Rust job, with an allow-list that mirrors ADR 0005 and its amendments, so a new Rust dependency under another licence fails the build instead of relying on the pull request's licence note alone (owner question 8). `cargo-deny` is MIT OR Apache-2.0 and runs in CI only. | 7.2 |
 
 ### Questions for the owner
@@ -71,7 +71,7 @@ Answered by the owner on 2026-12-23: each as recommended. In particular: the job
 6. **C36, what a time-out means.** Recommended: 422 `unreadable_document`, because a document that cannot be opened within the limit cannot be opened by this target, and the slot wait is excluded so a busy API does not refuse good documents. The alternative, 503, invites the client to send the same document again and again.
 7. **C45, the stand-in worker in Python.** Recommended: Python in `contract-suite/`, so it reuses the in-memory implementation's outcomes and example results, and is written in the language milestone 8's worker will use, against the same `docs/job-store.md`. It adds `redis-py` (MIT, 8.2.1) to `contract-suite/` only. The alternative is a Rust test binary, which would leave the Python side of the layout untried until milestone 8.
 8. **C47, cargo-deny.** Recommended: yes, licences only (not advisories, which would fail builds on news unrelated to a change). The dependency tree of this milestone was checked by hand (below) and is all permissive, but nothing stops the next one.
-9. **Versions across two tracks.** Both tracks end their milestones with a release, and `release.yml` requires the tag to equal the version of both `core/` and `services/api/`. Recommended: a milestone's release takes the next minor version in the order milestones close, whichever track they are on, so whichever of milestones 4 and 7 closes first is `v0.4.0`; the release's title names its milestone (`release.yml` titles a release with the bare tag today, so 7.7 changes it), the notes list everything merged since the previous tag, from both tracks, and the packages keep sharing one version. Version numbers then stop matching milestone numbers, as they have so far. The alternatives, numbering by milestone (a `v0.7.0` before `v0.4.0` would make tags run backwards, and `git-cliff` reads the latest tag) or a version line per package (a change to `release.yml` and `CONTRIBUTING.md`), cost more than they give.
+9. **Versions across two tracks.** Both tracks end their milestones with a release, and `release.yml` requires the tag to equal the version of both `core/` and `services/api/`. Recommended: a milestone's release takes the next minor version in the order milestones close, whichever track they are on, so whichever of milestones 4 and 7 closes first is `v0.4.0`; the release's title names its milestone (`release.yml` titles a release with the bare tag today; #84 changes that, before either milestone 4 or 7 closes), the notes list everything merged since the previous tag, from both tracks, and the packages keep sharing one version. Version numbers then stop matching milestone numbers, as they have so far. The alternatives, numbering by milestone (a `v0.7.0` before `v0.4.0` would make tags run backwards, and `git-cliff` reads the latest tag) or a version line per package (a change to `release.yml` and `CONTRIBUTING.md`), cost more than they give.
 10. **Retention.** The contract does not fix how long a job is kept. Recommended: 24 hours after submission for a job that has not finished, and 24 hours after it finishes for its record and result (the worker's reset, milestone 8), both configurable; documented in `docs/api.md`, not in the contract.
 
 ---
@@ -252,19 +252,97 @@ The multipart probe (`src/bin/multipart.rs`) answers each request with the name,
 
 ---
 
+## The image check (done 2026-12-23, in review)
+
+The first check used only the contract's fixtures, whose truncated JPEG is cut inside its header. Images made with Pillow for this check, and not committed, were then judged by the pipeline's `open_document`, by `image` 0.25.10 and by `zune-jpeg` 0.5.19 (MIT OR Apache-2.0 OR Zlib) on the same Mac.
+
+- **`image` accepts a truncated JPEG.** It builds `zune-jpeg` with strict mode off. An 800 × 800 noise JPEG, baseline and progressive, cut to half its bytes and again with only the end-of-image marker removed, decoded without an error all four times; `open_document` refuses all four.
+- **`zune-jpeg` in strict mode refuses those four** and accepts the contract's and the pipeline's JPEGs, CMYK and EXIF-rotated ones among them. Hence C37.
+- **Default limits refuse good images.** `image` answers "Memory limit exceeded" for a 16-bit RGBA PNG of 9,459 × 9,459, and `zune-jpeg` refuses a JPEG 16,385 pixels wide.
+- **Where the checker and the pipeline differ.** The checker is stricter on a baseline JPEG cut mid-scan and then closed with an end-of-image marker, on a JPEG with stray bytes between its header segments, and on a PNG whose end chunk is missing: `open_document` accepts all three. Of 24,227 damaged copies of five 64 × 64 JPEGs (every truncation, the same closed with a marker at every seventh byte, and 3,000 random byte changes), the checker refused 1,909 that the pipeline accepted and accepted one that the pipeline refused; such a job would be accepted and then fail in the worker. Truncations with no marker added account for two of the 1,909.
+- **Memory.** On Linux (`rust:1.100-slim`, `linux/arm64`, the address space capped with `ulimit -v`), decoding fitted under 1 GiB for 16-bit RGBA PNGs of 9,459 × 9,459, 16,385 × 5,461 and 8 × 11,184,810 and for progressive CMYK JPEGs of 9,459 × 9,459 and 16,385 × 5,461. A 16-bit RGBA PNG of 11,184,810 × 8, whose rows are very long, failed at 1 GiB and at 1.5 GiB and fitted under 2 GiB. Hence C36's default. The slowest of these decodes took 3.2 s.
+
+<details>
+<summary>Commands behind this check</summary>
+
+The probe's dependencies are `image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }`, `zune-jpeg = "=0.5.19"` and `zune-core = "=0.5.6"`; the pipeline's side is `open_document` with Pillow 13.0.0, from the project's `.venv`. The two verdicts of the checker:
+
+```rust
+fn zune(bytes: &[u8]) -> Result<(), String> {
+    let options = DecoderOptions::default()
+        .set_strict_mode(true)
+        .set_max_width(65_535)
+        .set_max_height(65_535);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
+    decoder.decode_headers().map_err(|e| format!("{e:?}"))?;
+    let (width, height) = decoder.dimensions().ok_or("no dimensions")?;
+    if width as u64 * height as u64 > 89_478_485 {
+        return Err("over the pixel limit".into());
+    }
+    decoder.decode().map(drop).map_err(|e| format!("{e:?}"))
+}
+
+fn png(bytes: &[u8]) -> Result<(), image::ImageError> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(89_478_485 * 8 + (64 << 20));
+    reader.limits(limits);
+    reader.decode().map(drop)
+}
+```
+
+The damaged JPEGs, compared one by one between `zune` and `open_document`:
+
+```python
+import io, random
+from PIL import Image
+
+random.seed(7)
+noise = Image.frombytes("RGB", (64, 64), random.randbytes(64 * 64 * 3))
+
+def jpg(image, **options):
+    out = io.BytesIO()
+    image.save(out, "JPEG", **options)
+    return out.getvalue()
+
+bases = [jpg(noise), jpg(noise, progressive=True), jpg(noise, restart_marker_blocks=3),
+         jpg(noise.convert("L")), jpg(noise.convert("CMYK"), progressive=True)]
+damaged = []
+for data in bases:
+    damaged += [data[:n] for n in range(3, len(data))]
+    damaged += [data[:n] + b"\xff\xd9" for n in range(3, len(data) - 2, 7)]
+    for _ in range(600):
+        copy = bytearray(data)
+        for _ in range(random.choice([1, 1, 2, 4])):
+            at, change = random.randrange(3, len(copy)), random.choice("fdi")
+            if change == "f":
+                copy[at] ^= 1 << random.randrange(8)
+            elif change == "d":
+                del copy[at]
+            else:
+                copy.insert(at, random.randrange(256))
+        damaged.append(bytes(copy))
+```
+
+The large images hold one colour, so that each is a small file: the JPEGs saved by Pillow (`progressive=True`, `subsampling=0`), the 16-bit PNGs written chunk by chunk with `zlib`. Each was decoded in the container as `(ulimit -v <KiB>; probe <file>)`, at 1,048,576, then 1,572,864, then 2,097,152 KiB until it succeeded.
+
+</details>
+
+---
+
 ## 7.1 Page and pixel limits in the contract
 
 **Do**
-- `contracts/openapi.yaml` 1.1.0, as C38 sets out: `too_many_pages` is no longer reserved; a target may refuse a PDF with more pages than its page limit, whose value is the target's configuration; `unreadable_document` also covers an image of more than 89,478,485 pixels; both are judged where the "can be opened" check stands in the order. The same in `contracts/README.md`. No new code, field or status.
+- `contracts/openapi.yaml` 1.1.0, as C38 sets out: `too_many_pages` is no longer reserved; a target may refuse a PDF with more pages than its page limit, whose value is the target's configuration; `unreadable_document` also covers an image of more than 89,478,485 pixels; both are judged where the "can be opened" check stands in the order. The same in `contracts/README.md`, whose versioning policy ("The HTTP interface") also gains the line that a new limit refusing documents an earlier version accepted raises the minor version. No new code, field or status.
 - The in-memory implementation applies a page limit (`--page-limit`, default 500, counted with pypdf) and the pixel limit, from the image's header before decoding.
-- The contract suite's `--page-limit N`: when given, a PDF of N pages is accepted and one of N + 1 pages is 422 `too_many_pages`; when not given, those tests are skipped with the reason. An image just over the pixel limit, small as a file, is 422 `unreadable_document`, and one at the limit is accepted. The PDFs and the image are made by the suite, not committed.
+- The contract suite's `--page-limit N`: when given, a PDF of N pages is accepted and one of N + 1 pages is 422 `too_many_pages`; when not given, those tests are skipped with the reason. An image one pixel over the limit, small as a file, is 422 `unreadable_document`, and one exactly at it is accepted. The PDFs and the image are made by the suite, not committed.
 - `core/tests/test_openapi.py`: `too_many_pages` is an example like the others, with a new `examples/http/problem-too-many-pages.json`.
 - CI's `contract` job passes `--page-limit 500`. `docs/contract.md` documents the option.
 - Update row V18: the page and pixel limits are part of the contract.
 
 **Accept when**
-- `info.version` is 1.1.0, and the change is additive under C12: no member, code or status is removed or renamed, which the pull request shows from the diff.
-- Against the in-memory implementation, a 500-page PDF is accepted, a 501-page PDF is 422 `too_many_pages`, an image of 9,460 × 9,459 pixels (89,482,140, over the limit) is 422 `unreadable_document` and one of 9,459 × 9,459 (89,472,681) is accepted; each response validates against the document.
+- `info.version` is 1.1.0; no member, code or status is removed or renamed, which the pull request shows from the diff; and the versioning policy in `contracts/README.md` says that a new limit refusing documents raises the minor version.
+- Against the in-memory implementation, a 500-page PDF is accepted, a 501-page PDF is 422 `too_many_pages`, an image of 1,026 × 87,211 pixels (89,478,486, one over the limit) is 422 `unreadable_document` and one of 16,385 × 5,461 (89,478,485, the limit) is accepted; each response validates against the document.
 - Without `--page-limit`, the page tests are reported as skipped with their reason.
 - `test_openapi.py` passes with `too_many_pages` among the codes shown in examples.
 - CI's `contract` job is green with the new option; `just check` passes; row V18 is updated, and every relative link in the changed documents resolves.
@@ -272,20 +350,23 @@ The multipart probe (`src/bin/multipart.rs`) answers each request with the name,
 ## 7.2 The job store: layout, server and connections
 
 **Do**
-- `docs/job-store.md`, as C32 and C33 set out: every key, its type and its expiry; every field of a job record, its format and which side writes it; the stream, its consumer group, the dead-letter stream and how each is bounded; the transitions a worker may make and the rule that a finished job never changes; that delivery is at least once (ADR 0003), so a worker that is handed a finished job acknowledges and drops it; and what a worker does when a job's record or document has expired.
-- `valkey` in `compose.yaml` under a profile, pinned by tag and index digest, and `just valkey` to run it. ADR 0008 for C31. Add Valkey to `.github/dependabot.yml` if the profile keeps it out of the existing `docker-compose` entry.
-- In `services/api`: `config` (C43), with the existing `API_LISTEN_ADDR` handling folded in; `problem` (C41); the `deadpool-redis` pool (C35); the job record type with its conversion to and from the hash; the storage interface and its Redis backend (C34); creating the consumer group at startup; `/readyz` (C42); JSON logs; graceful shutdown on SIGTERM.
+- `docs/job-store.md`, as C32 and C33 set out: every key, its type and its expiry; every field of a job record, its format and which side writes it; the stream, its consumer group, the dead-letter stream and how each is bounded; the transitions a worker may make and the rule that a finished job never changes; that delivery is at least once (ADR 0003), so a worker that is handed a finished job acknowledges and drops it; what a worker does when a job's record or document has expired; and who creates the consumer group, and who creates it again when the server comes back empty (the API and the worker at startup, and the API's `/readyz` when it finds it missing).
+- `valkey` in `compose.yaml` under a profile, pinned by tag and index digest, started with `--maxmemory` (default 512 MiB, set by an environment variable) and `--maxmemory-policy noeviction` (C33), and `just valkey` to run it. ADR 0008 for C31. Add Valkey to `.github/dependabot.yml` if the profile keeps it out of the existing `docker-compose` entry.
+- In `services/api`: `config` (C43), with the existing `API_LISTEN_ADDR` handling folded in; `problem` (C41); the `deadpool-redis` pool (C35); the job record type with its conversion to and from the hash; the storage interface and its Redis backend (C34); creating the consumer group at startup; `/readyz`, which also creates the group again when it is missing (C42); JSON logs; graceful shutdown on SIGTERM.
 - The test support of C44: a helper that starts Valkey from `compose.yaml` on a free port, waits for it, and tears it down, failing under `SLM_OCR_REQUIRE_VALKEY=1` when Docker is missing.
 - `cargo deny check licenses` in CI's Rust job with a `deny.toml` (C47).
 - New dependencies of `slm-ocr-api`: `redis` (BSD-3-Clause), `deadpool-redis` (MIT OR Apache-2.0), `serde` and `serde_json` (MIT OR Apache-2.0), `thiserror` (MIT OR Apache-2.0), `tracing` and `tracing-subscriber` (MIT), `jiff` (Unlicense OR MIT), `uuid` (Apache-2.0 OR MIT), with the licence check of the whole tree recorded in the pull request.
 - `docs/api.md`: what the API is, its configuration, and how to run it against `just valkey`. Add `just valkey` to `CONTRIBUTING.md`. Add the terms **job store** and **stand-in worker** to `GLOSSARY.md`.
-- Move rows V25 (the server) to in place for local work and CI, planned for the cluster (milestone 9), and V26 (health) to in place. Update V7: the storage interface and the expiry are in place, the status read follows in 7.4.
+- Move rows V25 (the server) to in place for local work and CI, planned for the cluster (milestone 9), and V26 (health) to in place. Update V7: the storage interface and the expiry are in place, D8's expiry being one on every per-job key (question 2), and the status read follows in 7.4.
 
 **Accept when**
 - Against a real Valkey: a document put through the interface reads back byte for byte, has an expiry no longer than the configured one, and a document of 10 MiB + 1 byte is refused by the backend; the stored value's length equals the document's, so no encoding is added.
 - A job record written and read back is equal field by field, and has an expiry; a record with an unknown status, or without `created_at`, reads as an error, not as a job.
 - Starting the API twice against one server succeeds both times, and the group exists once; starting it against a server that already holds stream entries leaves those entries deliverable to the group.
 - `/readyz` answers 200 with Valkey up and 503 within 2 s after Valkey is stopped, while `/healthz` keeps answering 200; after Valkey is started again, `/readyz` returns to 200 without restarting the API.
+- After the server's data is lost (`FLUSHALL` in the test), an entry is added to the stream and `/readyz` is called: the group exists again, without restarting the API, and delivers that entry.
+- The Compose `valkey` service reports the policy `noeviction` and a `maxmemory` above zero; started with a small limit, it refuses a write over it, which the API maps to 503, and the keys written before are still there.
+- With the pool size at 4, after 200 store operations run 20 at a time, the server's `total_connections_received` has grown by no more than 4 (read over a connection opened before them).
 - With the pool's wait set short and every connection held, a store operation fails with the error the API maps to 503.
 - Each `API_*` variable with an invalid value stops the API with a message naming it; a test covers each.
 - SIGTERM sent while a slow request is in flight: the request completes and the process exits 0.
@@ -296,20 +377,27 @@ The multipart probe (`src/bin/multipart.rs`) answers each request with the name,
 ## 7.3 Document checks in a bounded process
 
 **Do**
-- `services/api-check/`, a new workspace member building `slm-ocr-api-check`: reads one document on standard input, applies the checks of C37 and C38 in the contract's order after the size (signature, then opening, page count and page sizes for a PDF, pixel limit then decoding for an image), and writes one JSON verdict, `accepted` with the page count, or the contract's code with a message. Before reading, it caps its CPU time and, on Linux, its address space.
-- In the API, `checks`: runs the binary under C36's rules (a slot from a semaphore, then the time limit from the moment it starts, `kill_on_drop`), and maps every way it can end: a verdict, a time-out, a crash or a memory limit, a malformed answer, a failure to start.
-- `just` finds `libpdfium` inside `.venv` from the `pypdfium2_raw` package and passes it as `API_PDFIUM_LIBRARY` to the tests and to `just serve-api`; CI's Rust job installs the locked Python environment for it (C37). The check runs on a built-in PDF at startup (C42).
-- A table of verdicts, `services/api/tests/verdicts.json`: every document in `contracts/examples/documents/` and `core/tests/documents/`, with the contract's verdict and, when accepted, its page count. A Rust test holds the checker to it; a test in `core/tests/` holds `slm_ocr.pipeline.documents.open_document` to the same table, so the two languages are proven to agree.
+- `services/api-check/`, a new workspace member building `slm-ocr-api-check`: reads one document on standard input, applies the checks of C37 and C38 in the contract's order after the size (signature, then opening, page count and page sizes for a PDF, pixel limit then decoding for an image), with the decoders' limits set as C37 says, and writes one JSON verdict, `accepted` with the page count, or the contract's code with a message. Before reading, it caps its CPU time and, on Linux, its address space.
+- In the API, `checks`: runs the binary under C36's rules (a slot from a semaphore, then the time limit from the moment it starts, `kill_on_drop`) and returns a verdict or an error for every way it can end: a verdict, a time-out, a death by signal, an exit without a verdict, an answer that is not a verdict, a failure to start. The last three are the error that `problem` answers as 503.
+- `just` finds `libpdfium` inside `.venv` from the `pypdfium2_raw` package and passes it as `API_PDFIUM_LIBRARY` to the tests; CI's Rust job installs the locked Python environment for it (C37). The check runs on a built-in PDF at startup (C42).
+- A table of verdicts, `services/api/tests/verdicts.json`: every document in `contracts/examples/documents/` and `core/tests/documents/`, with the contract's verdict and, when accepted, its page count. A Rust test holds the checker to it; a test in `core/tests/` holds `slm_ocr.pipeline.documents.open_document` to the same table, so the two languages are proven to agree on it.
+- Add to `core/tests/documents/`, and so to the table, made by `core/scripts/make_documents.py`: a JPEG cut mid-scan and one with only its end-of-image marker removed, each baseline and progressive. Add also one document for each known difference under "The image check" (a JPEG cut mid-scan and closed with the marker, a JPEG with stray bytes between header segments, a PNG without its end chunk); for these alone the table gives the checker's verdict and the pipeline's separately.
+- Move the Rust packages' version into `[workspace.package]` in the root `Cargo.toml`, taken by both members with `version.workspace = true`, and point the version check of `release.yml` and release step 1 in `CONTRIBUTING.md` at it (#84 covers the release check).
 - Measure the cost of one check of `one-page.pdf` (spawn, bind, open) on CI's runner, 50 times, and record it in the pull request.
-- New dependencies of `slm-ocr-api-check`: `pdfium-render` (MIT OR Apache-2.0; PDFium itself comes from the `pypdfium2` wheel already in `uv.lock`), `image` with only its PNG and JPEG decoders (MIT OR Apache-2.0), `rlimit` (MIT), with the licence check recorded in the pull request; the API itself adds `tokio`'s `process` feature only.
+- New dependencies of `slm-ocr-api-check`: `pdfium-render` (MIT OR Apache-2.0; PDFium itself comes from the `pypdfium2` wheel already in `uv.lock`), `image` with only its PNG decoder (MIT OR Apache-2.0), `zune-jpeg` (MIT OR Apache-2.0 OR Zlib), `rlimit` (MIT), with the licence check recorded in the pull request; the API itself adds `tokio`'s `process` feature only.
 
 **Accept when**
-- The checker gives every document in the table its verdict and page count, and so does the pipeline's `open_document`; both tests run in CI.
-- A PDF of 500 pages is accepted and one of 501 is `too_many_pages`, with the limit configurable; an image of 9,460 × 9,459 pixels is `unreadable_document` without its pixels being decoded (the check's peak memory, read from the child's resource usage, stays under 64 MiB for it), and one of 9,459 × 9,459 is decoded within the default address-space cap.
-- With `API_CHECK_TIMEOUT` short and the checker replaced in the test by a program that never ends, the API answers `unreadable_document` within the limit plus 1 s, and the child process no longer exists afterwards; with the checker replaced by one that crashes, the answer is `unreadable_document`; with a path that cannot be executed, the error maps to 503.
-- On Linux, a checker given an address-space cap below what a test image needs dies, and the API answers `unreadable_document`.
+- The checker gives every document in the table its verdict and page count, and the pipeline's `open_document` gives the same, except for the three known differences, where each gives the verdict the table records for it; both tests run in CI.
+- A JPEG cut mid-scan and a JPEG with only its end-of-image marker removed, each baseline and progressive, are `unreadable_document` to the checker and to `open_document`.
+- A PDF of 500 pages is accepted and one of 501 is `too_many_pages`, with the limit configurable.
+- An image of 16,385 × 5,461 pixels (89,478,485) is accepted, as a PNG and as a JPEG; a PNG of 1,026 × 87,211 (89,478,486) is `unreadable_document`; and one of 9,460 × 9,459 is refused without its pixels being decoded (the check's peak memory, read from the child's resource usage, stays under 64 MiB for it).
+- The worst cases are accepted within the default time limit and, on Linux, the default address-space cap: 16-bit RGBA PNGs of 9,459 × 9,459 and 11,184,810 × 8, and a progressive CMYK JPEG of 9,459 × 9,459.
+- With `API_CHECK_TIMEOUT` short and the checker replaced in the test by a program that never ends, the check returns `unreadable_document` within the limit plus 1 s, and the child process no longer exists afterwards; replaced by one killed by a signal, it returns `unreadable_document`; with a path that cannot be executed, a program that exits without a verdict, one that answers something else, and the real checker given a PDFium library that cannot be loaded, it returns the error that `problem` answers as 503.
+- On Linux, a checker given an address-space cap below what a test image needs dies, and the check returns `unreadable_document`.
 - With `API_MAX_CHECKS` at 1 and a slow checker, a second check waits for the first, and its time limit starts only when it starts.
-- Nothing in the API process itself links or opens a document parser: `cargo tree -p slm-ocr-api -e normal` contains no `pdfium-render`, `image` or `lopdf`, which a CI step checks.
+- With an `API_PDFIUM_LIBRARY` that cannot be loaded, the API exits at startup with a message naming the variable.
+- Nothing in the API process itself links or opens a document parser: `cargo tree -p slm-ocr-api -e normal` contains no `pdfium-render`, `image`, `zune-jpeg` or `lopdf`, which a CI step checks.
+- The Rust version is written once, in the root `Cargo.toml`, and the version check of `release.yml`, run locally, passes for the current version and fails for another.
 - The CI measurement is in the pull request; `just check` passes.
 
 ## 7.4 Reading a job
@@ -331,15 +419,18 @@ The multipart probe (`src/bin/multipart.rs`) answers each request with the name,
 
 **Do**
 - `POST /v1/jobs` as C39 sets out, with the check of 7.3 and the writes of C34: the document through the storage interface, then the record (`status` `queued`, `created_at`) and the stream entry in one transaction, each per-job key with its expiry; 202 with `{job_id, status}` and the `Location` of C40.
-- A bound on submissions read at once (`tower`'s concurrency limit, configurable), so that memory held by request bodies is bounded at about the limit times 10.06 MiB.
+- A bound on submissions read at once (`tower`'s concurrency limit, `API_MAX_SUBMISSIONS`), so that memory held by request bodies is bounded at about the limit times 10.06 MiB. A body that has not arrived within `API_BODY_TIMEOUT` is treated as one cut short (400 `missing_document`), so that a stalled upload cannot hold a slot.
 - Errors: the contract's 400, 413, 415 and 422; a refused write, an unreachable server or a pool wait that runs out is 503, and leaves no record and no stream entry.
 - `just serve-api`: builds and runs the API with `API_PDFIUM_LIBRARY` set from `.venv`.
+- `tower` (MIT), a development dependency today, becomes a dependency of the API, with its `limit` feature; `tokio` gains its `time` feature if it does not have it by then.
 - Update V6 (the API adds each job to a stream read through a consumer group; the worker and autoscaling follow in milestones 8 and 9) and V18 (the Rust API serves submission).
 
 **Accept when**
 - Every submission case of the contract suite, run as Rust integration tests over HTTP against a real Valkey, gets the suite's answer: the accepted fixtures, the type judged by content, the owner-password PDF, other fields ignored, exactly 10 MiB accepted, a body of 10 MiB + 64 KiB judged on its document, over 10 MiB refused (including a body over the allowance, answered 413 with the client able to read the answer), the unsupported and unreadable fixtures, the seven missing-document cases and the six multiple-document cases.
-- After an accepted submission, the store holds exactly the document (its length equal to the document's), the record and one stream entry naming the job, and each per-job key has an expiry; after any refused submission, it holds none of them.
-- With the server set to refuse writes (`maxmemory` below what the document needs), the answer is 503 `service_unavailable` and no record or stream entry exists.
+- After an accepted submission, the store holds exactly the document (its length equal to the document's), the record and one stream entry naming the job, and each per-job key has an expiry; after a submission refused with a 4xx, it holds none of them.
+- With the server set to refuse writes (`maxmemory` below what the document needs), the answer is 503 `service_unavailable` and no record or stream entry exists; a document written before a failure is left to expire (C34).
+- With `API_MAX_SUBMISSIONS` at 1, the body of a second submission is not read until the first has been answered.
+- A submission whose body stops arriving is answered 400 `missing_document` once `API_BODY_TIMEOUT` has passed, and the next one is then read.
 - `Location` resolves against the request's URL to the job's status URL, with and without a path prefix in front of the API (a test resolves it both ways).
 - Two submissions get two different job IDs, each matching the contract's pattern.
 - `just check` passes; rows V6 and V18 are updated, and every relative link in the changed documents resolves.
@@ -348,7 +439,7 @@ The multipart probe (`src/bin/multipart.rs`) answers each request with the name,
 
 **Do**
 - `slm_ocr_contract.standin`, as C45 sets out, with the in-memory implementation's options (`--outcome`, `--delay-before-running`, `--delay-before-end`) and `--redis-url`, following `docs/job-store.md`. `just standin-worker`.
-- The `contract-api` job of C46 in `.github/workflows/ci.yml`, with the API's and stand-in workers' logs shown at the end, and `ci-ok` needing it.
+- The `contract-api` job of C46 in `.github/workflows/ci.yml`, with Valkey started from `compose.yaml`, the API's and stand-in workers' logs shown at the end, and `ci-ok` needing it. CI's Python job sets `SLM_OCR_REQUIRE_VALKEY=1`, so the stand-in worker's tests cannot be skipped there.
 - Run the suite locally on this Mac against the API, the stand-in worker and `just valkey`, once for each outcome, and put the output in the pull request: the milestone's first exit evidence.
 - `docs/contract.md`: running the suite against the Rust API with the stand-in worker. `CONTRIBUTING.md`: the new recipes and CI job. Update row V1: the suite now runs against the Rust API.
 - New dependency of `contract-suite/`: `redis` (redis-py, MIT), with the licence check recorded in the pull request.
@@ -356,7 +447,7 @@ The multipart probe (`src/bin/multipart.rs`) answers each request with the name,
 **Accept when**
 - In CI, the contract suite passes against the API with the stand-in worker for each of `succeeded`, `partial` and `failed`, with `--require-unfinished` and `--page-limit 500`, and Schemathesis passes against it for each outcome; the pull request links the run.
 - The same three suite runs pass locally, and their output is in the pull request.
-- Unit tests of the stand-in worker, against a real Valkey: a job goes `queued` → `running` → its outcome with the timestamps `docs/job-store.md` requires; afterwards its document is gone, its entry is acknowledged and deleted, and its record and result have an expiry; a stream entry whose record has expired is acknowledged and dropped.
+- Unit tests of the stand-in worker, against a real Valkey: a job goes `queued` → `running` → its outcome with the timestamps `docs/job-store.md` requires; afterwards its document is gone, its entry is acknowledged and deleted, and its record and result have an expiry; a stream entry whose record has expired is acknowledged and dropped. CI's Python job runs them with `SLM_OCR_REQUIRE_VALKEY=1`.
 - `just check` passes; row V1 is updated, and every relative link in the changed documents resolves.
 
 ## 7.7 Close the milestone
@@ -364,11 +455,10 @@ The multipart probe (`src/bin/multipart.rs`) answers each request with the name,
 **Do**
 - Check every deviation this milestone introduced or changed has its row, with its status current (D29, D34): V1, V6, V7 and V18 updated; V25 (the server) and V26 (health) in place.
 - Update the README's status and link `docs/api.md` and `docs/job-store.md`.
-- Mark this file's tasks done, then set the version in `core/pyproject.toml`, `services/api/Cargo.toml` and `services/api-check/Cargo.toml` to the next minor version (question 9: `0.4.0` if milestone 4 has not closed first) and update `uv.lock` and `Cargo.lock`, following `CONTRIBUTING.md`'s release steps. `contract-suite/` stays at `0.0.0`.
-- Change `.github/workflows/release.yml` so that a release's title names its milestone (question 9): the title is the subject of the annotated tag, such as `v0.4.0: milestone 7, Rust API`. The job fetches the tag object itself (`git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"`), because `actions/checkout` does not reliably keep a tag's annotation ([actions/checkout#290](https://github.com/actions/checkout/issues/290), open). A tag that is not annotated, or whose subject does not begin with the tag's name, fails the job and publishes nothing. Update the release steps in `CONTRIBUTING.md` to match.
+- Mark this file's tasks done, then set the version in `core/pyproject.toml` and in `[workspace.package]` of the root `Cargo.toml` (7.3) to the next minor version (question 9: `0.4.0` if milestone 4 has not closed first) and update `uv.lock` and `Cargo.lock`, following `CONTRIBUTING.md`'s release steps. `contract-suite/` stays at `0.0.0`.
+- The release's title names its milestone (question 9) through #84, which is done on its own before milestone 4 or 7 closes, so it has merged before this milestone's tag.
 
 **Accept when**
 - Milestone 7 has no open issues other than this one, which the pull request closes.
 - `just release-notes` lists the milestone's changes.
-- The title step of `release.yml`, run locally against an annotated tag and a lightweight one, gives the tag's subject for the first and fails for the second; the pull request shows the output, and `CONTRIBUTING.md`'s release steps give the tag command with its message.
-- After the owner merges and tags, the release exists with generated notes, and its title names milestone 7.
+- After the owner merges and tags, the release exists with generated notes, and its title names milestone 7 (#84).
