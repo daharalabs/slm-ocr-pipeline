@@ -34,3 +34,12 @@ The rule above stands, with one further allowance. A third-party engine containe
 - Unmodified means that no third-party package in the image is replaced, upgraded, removed or patched. Setting environment variables and adding the project's own code alongside does not modify it. A package the project installs on top must meet the rule itself and leave the image's packages as they are.
 - Each image's notable contents are recorded in `NOTICE`, in the pull request that pins its digest.
 - What the project itself ships keeps the rule.
+
+## Amendment, 2026-12-24: the job store's server image
+
+The rule above stands, and the allowance for third-party images extends to one more, the job store's server: the official `valkey/valkey` image. It is allowed when it is pulled from its publisher at a pinned digest, used unmodified and never redistributed by the project, even though it carries components the rule would otherwise exclude. The owner decided this after the review of [pull request #89](https://github.com/daharalabs/slm-ocr-pipeline/pull/89).
+
+- The image is built on Debian and carries GNU tools under the GPL, Bash, coreutils, grep, gzip, sed, tar and findutils among them. Valkey itself is under BSD-3-Clause.
+- Unmodified means what it means for an engine image.
+- The image's notable contents are recorded in `NOTICE`, by digest.
+- What the project itself ships keeps the rule.

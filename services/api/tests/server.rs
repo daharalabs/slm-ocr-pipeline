@@ -1,0 +1,381 @@
+//! The API as a process: what it does at startup, as the job store comes and
+//! goes, and when it is told to stop.
+
+mod support;
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use redis::AsyncCommands;
+use redis::streams::{StreamInfoGroupsReply, StreamReadOptions, StreamReadReply};
+use serde_json::Value;
+use support::Valkey;
+
+/// The API's command, with no `API_*` variable but those of `vars`.
+fn command(vars: &[(&str, &str)]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_slm-ocr-api"));
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("API_") {
+            command.env_remove(name);
+        }
+    }
+    command.envs(vars.iter().copied());
+    command.stdin(Stdio::null()).stdout(Stdio::piped());
+    command
+}
+
+/// A running API, stopped when dropped.
+struct Api {
+    process: Child,
+    address: SocketAddr,
+}
+
+impl Api {
+    /// Start the API on a free port against the server at `url`, and wait until
+    /// it listens.
+    fn start(url: &str) -> Self {
+        Self::start_with(url, &[])
+    }
+
+    /// [`Api::start`] with the variables of `vars` too.
+    fn start_with(url: &str, vars: &[(&str, &str)]) -> Self {
+        let mut all = vec![("API_LISTEN_ADDR", "127.0.0.1:0"), ("API_REDIS_URL", url)];
+        all.extend_from_slice(vars);
+        let mut process = command(&all).spawn().unwrap();
+        let output = BufReader::new(process.stdout.take().unwrap());
+        let (sender, address) = mpsc::channel();
+        // Keeps reading, so that the process is never held up by a full pipe.
+        std::thread::spawn(move || {
+            for line in output.lines().map_while(Result::ok) {
+                let entry: Value = serde_json::from_str(&line)
+                    .unwrap_or_else(|error| panic!("a log line is not JSON ({error}): {line}"));
+                println!("api: {line}");
+                if entry["message"] == "listening" {
+                    let _ = sender.send(entry["address"].as_str().unwrap().parse().unwrap());
+                }
+            }
+        });
+        let address = address
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the API did not start to listen");
+        Self { process, address }
+    }
+
+    /// The status and body of `GET path`.
+    fn get(&self, path: &str) -> (u16, String) {
+        get(self.address, path)
+    }
+
+    /// Send SIGTERM, as a cluster does to stop a container.
+    #[cfg(unix)]
+    fn terminate(&self) {
+        let killed = Command::new("kill")
+            .args(["-TERM", &self.process.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(killed.success());
+    }
+
+    fn exit_status(&mut self, within: Duration) -> ExitStatus {
+        let deadline = Instant::now() + within;
+        loop {
+            if let Some(status) = self.process.try_wait().unwrap() {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "the API did not exit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+impl Drop for Api {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+fn get(address: SocketAddr, path: &str) -> (u16, String) {
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: api\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+    let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+    (status, body.to_owned())
+}
+
+/// The names of the groups of the job stream.
+async fn groups(valkey: &Valkey) -> Vec<String> {
+    let reply: StreamInfoGroupsReply = valkey
+        .connection()
+        .await
+        .xinfo_groups("slm-ocr:jobs")
+        .await
+        .unwrap();
+    reply.groups.into_iter().map(|group| group.name).collect()
+}
+
+/// The `job_id` of each entry the group `workers` still has to deliver.
+async fn delivered(valkey: &Valkey) -> Vec<String> {
+    let reply: StreamReadReply = valkey
+        .connection()
+        .await
+        .xread_options(
+            &["slm-ocr:jobs"],
+            &[">"],
+            &StreamReadOptions::default().group("workers", "test"),
+        )
+        .await
+        .unwrap();
+    reply
+        .keys
+        .iter()
+        .flat_map(|stream| &stream.ids)
+        .map(|entry| entry.get("job_id").unwrap())
+        .collect()
+}
+
+async fn add_entry(valkey: &Valkey, job_id: &str) {
+    let _: String = valkey
+        .connection()
+        .await
+        .xadd("slm-ocr:jobs", "*", &[("job_id", job_id)])
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn starting_twice_against_one_server_leaves_one_group() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+
+    let first = Api::start(&valkey.url());
+    assert_eq!(groups(&valkey).await, ["workers"]);
+    let second = Api::start(&valkey.url());
+
+    assert_eq!(groups(&valkey).await, ["workers"]);
+    assert_eq!(first.get("/readyz").0, 200);
+    assert_eq!(second.get("/readyz").0, 200);
+}
+
+#[tokio::test]
+async fn entries_added_before_the_api_starts_are_delivered() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    add_entry(&valkey, "early-1").await;
+    add_entry(&valkey, "early-2").await;
+
+    let _api = Api::start(&valkey.url());
+
+    assert_eq!(delivered(&valkey).await, ["early-1", "early-2"]);
+}
+
+#[tokio::test]
+async fn readiness_follows_the_server_and_liveness_does_not() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let mut api = Api::start(&valkey.url());
+    assert_eq!(api.get("/readyz").0, 200);
+
+    valkey.stop();
+    let asked = Instant::now();
+    let (status, body) = api.get("/readyz");
+    let took = asked.elapsed();
+
+    assert_eq!(status, 503, "{body}");
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert_eq!(api.get("/healthz").0, 200);
+
+    valkey.start_again().await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while api.get("/readyz").0 != 200 {
+        assert!(Instant::now() < deadline, "not ready again in 10 s");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        api.process.try_wait().unwrap().is_none(),
+        "the API restarted"
+    );
+}
+
+#[tokio::test]
+async fn an_api_started_without_a_server_creates_the_group_once_it_is_there() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    valkey.stop();
+
+    let api = Api::start(&valkey.url());
+    assert_eq!(api.get("/healthz").0, 200);
+    assert_eq!(api.get("/readyz").0, 503);
+
+    valkey.start_again().await;
+    assert_eq!(api.get("/readyz").0, 200);
+    assert_eq!(groups(&valkey).await, ["workers"]);
+}
+
+#[tokio::test]
+async fn readyz_creates_the_group_again_after_the_server_lost_its_data() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let api = Api::start(&valkey.url());
+    let () = redis::cmd("FLUSHALL")
+        .query_async(&mut valkey.connection().await)
+        .await
+        .unwrap();
+    add_entry(&valkey, "after-the-loss").await;
+
+    assert_eq!(api.get("/readyz").0, 200);
+
+    assert_eq!(groups(&valkey).await, ["workers"]);
+    assert_eq!(delivered(&valkey).await, ["after-the-loss"]);
+}
+
+#[tokio::test]
+async fn a_full_server_that_has_the_group_is_still_ready() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let api = Api::start(&valkey.url());
+    let mut server = valkey.connection().await;
+    let () = redis::cmd("CONFIG")
+        .arg("SET")
+        .arg("maxmemory")
+        .arg("1mb")
+        .query_async(&mut server)
+        .await
+        .unwrap();
+    // It now refuses writes, XGROUP CREATE among them.
+    let refused: redis::RedisResult<()> = server.set("probe", "x").await;
+    assert_eq!(refused.unwrap_err().code(), Some("OOM"));
+
+    assert_eq!(api.get("/readyz").0, 200);
+}
+
+/// A server that takes connections and never answers, and says when something
+/// was sent to it.
+#[cfg(unix)]
+fn silent_server() -> (String, mpsc::Receiver<()>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("redis://{}", listener.local_addr().unwrap());
+    let (sender, sent) = mpsc::channel();
+    std::thread::spawn(move || {
+        for connection in listener.incoming() {
+            let mut connection = connection.unwrap();
+            let sender = sender.clone();
+            std::thread::spawn(move || {
+                let mut bytes = [0; 4096];
+                while connection.read(&mut bytes).is_ok_and(|read| read > 0) {
+                    let _ = sender.send(());
+                }
+            });
+        }
+    });
+    (url, sent)
+}
+
+#[cfg(unix)]
+#[test]
+fn sigterm_lets_the_request_in_flight_finish_and_exits_0() {
+    let (url, sent) = silent_server();
+    let mut api = Api::start(&url);
+    // Forget what the check at startup sent.
+    while sent.recv_timeout(Duration::from_millis(100)).is_ok() {}
+    let address = api.address;
+    // Takes the whole of readiness's 1 s, because the server says nothing.
+    let request = std::thread::spawn(move || get(address, "/readyz"));
+    sent.recv_timeout(Duration::from_secs(10))
+        .expect("the request did not reach the job store");
+
+    let asked = Instant::now();
+    api.terminate();
+
+    let (status, body) = request.join().unwrap();
+    assert_eq!(status, 503, "{body}");
+    assert!(body.contains("service_unavailable"), "{body}");
+    assert!(
+        asked.elapsed() > Duration::from_millis(300),
+        "the request was not in flight"
+    );
+    assert_eq!(api.exit_status(Duration::from_secs(10)).code(), Some(0));
+}
+
+#[cfg(unix)]
+#[test]
+fn sigterm_does_not_wait_for_a_request_that_stalls_past_the_drain_deadline() {
+    let url = format!("redis://127.0.0.1:{}", support::free_port());
+    let mut api = Api::start_with(&url, &[("API_SHUTDOWN_TIMEOUT", "1")]);
+    // A request whose head never ends.
+    let mut stalled = TcpStream::connect(api.address).unwrap();
+    write!(stalled, "GET /healthz HTTP/1.1\r\nHost: api\r\n").unwrap();
+    // Connections are accepted in turn, so the stalled one is being read once
+    // a later one has been answered.
+    assert_eq!(api.get("/healthz").0, 200);
+
+    let asked = Instant::now();
+    api.terminate();
+
+    assert_eq!(api.exit_status(Duration::from_secs(10)).code(), Some(0));
+    let took = asked.elapsed();
+    assert!(took >= Duration::from_secs(1), "{took:?}");
+}
+
+/// The log of an API that is expected to stop by itself.
+fn stopped_by(vars: &[(&str, &str)]) -> Value {
+    let output = command(vars).output().unwrap();
+    assert!(!output.status.success(), "{vars:?} did not stop the API");
+    let log = String::from_utf8(output.stdout).unwrap();
+    let last = log.lines().last().expect("nothing was logged");
+    serde_json::from_str(last).unwrap_or_else(|error| panic!("not JSON ({error}): {last}"))
+}
+
+#[test]
+fn an_invalid_value_of_any_variable_stops_the_api_naming_it() {
+    for (variable, value) in [
+        ("API_LISTEN_ADDR", "localhost"),
+        ("API_SHUTDOWN_TIMEOUT", "0"),
+        ("API_REDIS_URL", "http://localhost"),
+        ("API_REDIS_POOL_SIZE", "0"),
+        ("API_REDIS_POOL_TIMEOUT", "soon"),
+        ("API_REDIS_HIGH_WATER", "1.5"),
+        ("API_MAX_SUBMISSIONS", "0"),
+        ("API_BODY_TIMEOUT", "0"),
+        ("API_KEY_PREFIX", "a b"),
+        ("API_JOB_TTL", "1d"),
+        ("API_PAGE_LIMIT", "0"),
+        ("API_CHECK_TIMEOUT", "-1"),
+        ("API_MAX_CHECKS", "0"),
+        ("API_CHECKER", ""),
+    ] {
+        let entry = stopped_by(&[("API_LISTEN_ADDR", "127.0.0.1:0"), (variable, value)]);
+
+        assert_eq!(entry["level"], "ERROR", "{entry}");
+        assert!(entry.to_string().contains(variable), "{entry}");
+    }
+}
+
+#[test]
+fn an_address_that_cannot_be_bound_stops_the_api_naming_the_variable() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = taken.local_addr().unwrap().to_string();
+    let url = format!("redis://127.0.0.1:{}", support::free_port());
+
+    let entry = stopped_by(&[("API_LISTEN_ADDR", &address), ("API_REDIS_URL", &url)]);
+
+    assert!(entry.to_string().contains("API_LISTEN_ADDR"), "{entry}");
+}

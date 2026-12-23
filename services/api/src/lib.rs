@@ -1,15 +1,23 @@
-//! The Kubernetes target's HTTP API.
+//! The Kubernetes target's HTTP API. `docs/api.md` describes it.
+
+pub mod config;
+pub mod health;
+pub mod logging;
+pub mod problem;
+pub mod store;
 
 use axum::Router;
-use axum::http::StatusCode;
 use axum::routing::get;
 
-/// Build the API's router.
-pub fn router() -> Router {
-    Router::new().route("/healthz", get(healthz))
-}
+use problem::Problem;
+use store::JobStore;
 
-/// Liveness: the process is up and serving requests.
-async fn healthz() -> StatusCode {
-    StatusCode::OK
+/// Build the API's router.
+pub fn router(store: JobStore) -> Router {
+    Router::new()
+        .route("/healthz", get(health::healthz))
+        .route("/readyz", get(health::readyz))
+        .fallback(async || Problem::not_found())
+        .method_not_allowed_fallback(async || Problem::method_not_allowed())
+        .with_state(store)
 }

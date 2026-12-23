@@ -70,6 +70,10 @@ modal-spend *options:
 sim:
     docker compose up
 
+# Run the job store's server, Valkey, in the foreground (needs Docker)
+valkey:
+    docker compose --profile valkey up valkey
+
 # Run the in-memory implementation of the contract in the foreground
 serve-memory *options:
     uv run --locked python -m slm_ocr_contract.memory {{options}}
