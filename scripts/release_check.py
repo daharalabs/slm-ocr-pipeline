@@ -110,7 +110,7 @@ def main(arguments: list[str]) -> int:
     print(f"version {want}: {', '.join(p for p, _ in versions)}", file=sys.stderr)
     # The workflow and the tests read UTF-8; a pipe's default is not always it.
     if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8")  # pyright: ignore[reportUnknownMemberType]
     print(title)
     return 0
 
