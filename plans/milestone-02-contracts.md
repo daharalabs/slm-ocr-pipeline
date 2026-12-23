@@ -18,7 +18,7 @@ Tasks run in the order of the table. 2.3 and 2.4 do not depend on 2.1 and 2.2 an
 | 2.4 Engine client | #24 | Done (#36) |
 | 2.5 Contract suite and in-memory implementation: submitting a document | #25 | Done (#37) |
 | 2.6 Contract suite and in-memory implementation: reading a job | #26 | Done (#38) |
-| 2.7 Close the milestone | #27 | Done (this pull request) |
+| 2.7 Close the milestone | #27 | Done (#39) |
 
 GitHub issues are the live record of status; this table is a convenience and may lag.
 
