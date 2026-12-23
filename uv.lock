@@ -17,6 +17,7 @@ dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-cov", specifier = ">=7.1.0" },
     { name = "referencing", specifier = ">=0.37.0" },
+    { name = "rfc3339-validator", specifier = ">=0.1.4" },
     { name = "ruff", specifier = ">=0.17.8" },
     { name = "shellcheck-py", specifier = ">=0.12.0.1" },
 ]

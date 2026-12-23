@@ -26,13 +26,13 @@ STATUS = ("get", "/v1/jobs/{job_id}")
 RESULT = ("get", "/v1/jobs/{job_id}/result")
 
 # Every status each operation can return, and for an error the codes it can
-# carry, as task 2.2 of the milestone 2 breakdown and C5, C6, C10 and C11 give
-# them.
+# carry. The 4xx rows follow task 2.2 of the milestone 2 breakdown and C5, C6,
+# C10, C11 and C13; the breakdown does not list the 500 and 503 rows.
 SERVER_ERRORS = {"500": {"internal_error"}, "503": {"service_unavailable"}}
 RESPONSES: dict[tuple[str, str], dict[str, set[str]]] = {
     SUBMIT: {
         "202": set(),
-        "400": {"missing_document"},
+        "400": {"missing_document", "multiple_documents"},
         "413": {"document_too_large"},
         "415": {"unsupported_document_type"},
         "422": {"unreadable_document", "too_many_pages"},
@@ -95,7 +95,12 @@ REGISTRY = Registry[Any]().with_resources(
 
 def validator_at(at: str) -> Validator:
     """A validator for the schema at a JSON pointer into the document."""
-    return Draft202012Validator({"$ref": f"{DOCUMENT_URI}#{at}"}, registry=REGISTRY)
+    # JSON Schema checks a `format` only when it is given a format checker.
+    return Draft202012Validator(
+        {"$ref": f"{DOCUMENT_URI}#{at}"},
+        registry=REGISTRY,
+        format_checker=Draft202012Validator.FORMAT_CHECKER,
+    )
 
 
 def body_validator(method: str, path: str, status: str, media_type: str) -> Validator:
@@ -202,6 +207,7 @@ def test_the_error_codes_are_a_closed_list() -> None:
         "job_not_finished",
         "job_not_found",
         "missing_document",
+        "multiple_documents",
         "processing_failed",
         "service_unavailable",
         "too_many_pages",
@@ -242,6 +248,15 @@ def test_a_document_is_submitted_as_the_multipart_field_document() -> None:
     assert "document" in schema["properties"]
 
 
+def test_the_document_part_is_raw_binary_not_a_text_field() -> None:
+    body = DOCUMENT["paths"]["/v1/jobs"]["post"]["requestBody"]
+    part = body["content"]["multipart/form-data"]["schema"]["properties"]["document"]
+
+    # OpenAPI 3.1 makes a multipart property with `type: string` and no
+    # `contentEncoding` a text/plain part; one with no `type` is binary.
+    assert "type" not in part
+
+
 def test_an_accepted_document_is_answered_with_the_job_id_status_and_location() -> None:
     validator = body_validator(*SUBMIT, "202", "application/json")
     _, accepted = response(*SUBMIT, "202")
@@ -250,6 +265,7 @@ def test_an_accepted_document_is_answered_with_the_job_id_status_and_location() 
     assert not validator.is_valid({"status": "queued"})
     assert not validator.is_valid({"job_id": "j1"})
     assert not validator.is_valid({"job_id": "j1", "status": "running"})
+    assert not validator.is_valid({"job_id": "j1", "status": "queued", "result": {}})
     assert accepted["headers"]["Location"]["required"] is True
 
 
@@ -302,10 +318,32 @@ def test_a_job_in_each_state_can_be_read(body: dict[str, Any]) -> None:
         without(FAILED, "finished_at"),
         {**FAILED, "error": {"code": "job_failed", "message": "m"}},
         {**FAILED, "error": {"code": "processing_failed"}},
+        {**FAILED, "error": {**JOB_ERROR, "traceback": "..."}},
     ],
 )
 def test_a_job_read_rejects_what_its_state_rules_out(body: dict[str, Any]) -> None:
     assert not body_validator(*STATUS, "200", "application/json").is_valid(body)
+
+
+@pytest.mark.parametrize("member", ["created_at", "started_at", "finished_at"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "yesterday",
+        "",
+        "2026-02-30T09:00:00Z",
+        "2026-01-01T09:00:00",
+        "2026-01-01T14:30:00+05:30",
+    ],
+    ids=["a-word", "empty", "no-such-day", "no-offset", "not-utc"],
+)
+def test_a_job_timestamp_is_an_rfc_3339_date_and_time_in_utc(
+    member: str, value: str
+) -> None:
+    validator = body_validator(*STATUS, "200", "application/json")
+
+    assert validator.is_valid(SUCCEEDED)
+    assert not validator.is_valid({**SUCCEEDED, member: value})
 
 
 def test_the_job_states_and_their_transitions_are_listed() -> None:
@@ -353,7 +391,7 @@ def test_the_contract_has_no_authentication() -> None:
 def test_a_job_id_is_a_string_that_fits_in_a_path_segment(
     job_id: str, accepted: bool
 ) -> None:
-    validator = validator_at(pointer("components", "schemas", "JobId"))
+    validator = validator_at(pointer("components", "parameters", "JobId", "schema"))
 
     assert validator.is_valid(job_id) is accepted
 

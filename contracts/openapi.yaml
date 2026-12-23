@@ -16,10 +16,19 @@ info:
     request reaches the target. Those responses are not part of this contract.
 
     **Errors** are Problem Details (RFC 9457) with a `code` from a closed list,
-    `ErrorCode`. A client decides what to do from the status and the `code`.
+    `ErrorCode`. A client decides what to do from the status and the `code`,
+    and treats a `code` it does not know by its HTTP status.
 
     A target sends only the members listed here. A client ignores a member it
     does not know.
+
+    **Versioning.** `info.version` is a semantic version, and its major version
+    is the `/v1` path prefix. A new optional response member, a new optional
+    request field or header, a new operation and a new error `code` are
+    additive: each raises the minor version. Removing or renaming anything, a
+    new job `status` and a new major version of the result (`result.v2`) are
+    breaking: they need a new `/vN` prefix. A new minor version of
+    `result.v1` raises the minor version here.
 
     **Retention.** A job and its result are kept for a limited time, after which
     both reads answer 404. This version does not fix how long.
@@ -33,17 +42,21 @@ paths:
       operationId: submitDocument
       summary: Submit a document
       description: |
-        Creates a job for the document. The limit is 10 MiB (10,485,760 bytes)
-        on the document, not on the request body, so a document of exactly that
-        size is accepted. The type is judged by the file signature, never by the
-        file name or the declared media type: the accepted types are PDF, PNG
-        and JPEG.
+        Creates a job for the document. The request has exactly one part named
+        `document`. The limit is 10 MiB (10,485,760 bytes) on the document, not
+        on the request body, so a document of exactly that size is accepted.
+
+        The type is judged by the file signature, never by the file name or the
+        declared media type. The accepted types are PDF, PNG and JPEG, and the
+        signature is the first bytes of the document, at offset 0: `%PDF-`, the
+        8-byte PNG signature `89 50 4E 47 0D 0A 1A 0A`, or `FF D8 FF`.
 
         The checks run in this order, and the first that fails decides the
-        answer: there is a document (400), it is within the limit (413), its
-        signature is of an accepted type (415), it can be opened (422). A
-        refused document gets no job. A target may answer 413 to a request body
-        too large to carry an accepted document before it reads the fields.
+        answer: there is exactly one document (400), it is within the limit
+        (413), its signature is of an accepted type (415), it can be opened
+        (422). A refused document gets no job. The one exception to the order:
+        a target may answer 413 to a request body over 10 MiB + 64 KiB
+        (10,551,296 bytes) before it reads the fields.
       requestBody:
         required: true
         content:
@@ -56,9 +69,8 @@ paths:
                   description: >-
                     The document, as a file part: one with a `filename` in its
                     `Content-Disposition`. Any name will do, because it is never
-                    used. Other fields are ignored.
-                  type: string
-                  contentMediaType: application/octet-stream
+                    used, and so will any declared media type. Other fields are
+                    ignored.
       responses:
         "202":
           description: The document was accepted and its job is queued.
@@ -76,7 +88,7 @@ paths:
               examples:
                 queued: {externalValue: examples/http/job-accepted.json}
         "400":
-          $ref: "#/components/responses/MissingDocument"
+          $ref: "#/components/responses/NotOneDocument"
         "413":
           $ref: "#/components/responses/DocumentTooLarge"
         "415":
@@ -152,11 +164,13 @@ components:
       schema:
         $ref: "#/components/schemas/JobId"
   responses:
-    MissingDocument:
+    NotOneDocument:
       description: >-
-        `missing_document`: the request has no `document` file part. That
-        includes a request that is not `multipart/form-data` or cannot be
-        parsed as it.
+        The request does not carry exactly one document. `missing_document`:
+        it has no `document` file part, which includes a request that is not
+        `multipart/form-data` or cannot be parsed as it. `multiple_documents`:
+        it has more than one part named `document`, whatever each of them
+        holds.
       content:
         application/problem+json:
           schema:
@@ -164,12 +178,16 @@ components:
               - $ref: "#/components/schemas/Problem"
               - properties:
                   status: {const: 400}
-                  code: {const: missing_document}
+                  code: {enum: [missing_document, multiple_documents]}
           examples:
             missing_document: {externalValue: examples/http/problem-missing-document.json}
+            multiple_documents: {externalValue: examples/http/problem-multiple-documents.json}
     DocumentTooLarge:
       description: >-
         `document_too_large`: the document is over 10 MiB (10,485,760 bytes).
+        A target accepts a request body of at least 10 MiB + 64 KiB
+        (10,551,296 bytes) and judges it by its fields; above that it may
+        answer 413 before reading them.
       content:
         application/problem+json:
           schema:
@@ -182,8 +200,9 @@ components:
             document_too_large: {externalValue: examples/http/problem-document-too-large.json}
     UnsupportedDocumentType:
       description: >-
-        `unsupported_document_type`: the file signature is not that of a PDF,
-        a PNG or a JPEG. An empty document has none.
+        `unsupported_document_type`: the document does not begin, at offset 0,
+        with `%PDF-`, the 8-byte PNG signature or `FF D8 FF`. No other offset
+        is searched, for a PDF either. An empty document has no signature.
       content:
         application/problem+json:
           schema:
@@ -322,16 +341,19 @@ components:
           description: When the document was accepted (RFC 3339, UTC).
           type: string
           format: date-time
+          pattern: "Z$"
         started_at:
           description: >-
-            When work on the job began. Absent while it is queued, and for a job
-            that failed before it ran.
+            When work on the job began (RFC 3339, UTC). Absent while it is
+            queued, and for a job that failed before it ran.
           type: string
           format: date-time
+          pattern: "Z$"
         finished_at:
-          description: When the job finished. Present once it has.
+          description: When the job finished (RFC 3339, UTC). Present once it has.
           type: string
           format: date-time
+          pattern: "Z$"
         error:
           $ref: "#/components/schemas/JobError"
       allOf:
@@ -372,6 +394,7 @@ components:
         not change; `title` and `detail` are for people.
       enum:
         - missing_document
+        - multiple_documents
         - document_too_large
         - unsupported_document_type
         - unreadable_document

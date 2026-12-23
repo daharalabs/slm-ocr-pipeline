@@ -31,7 +31,7 @@ GitHub issues are the live record of status; this table is a convenience and may
 
 ## Choices this breakdown assumes
 
-The owner agreed C1–C8 on 2026-12-22, with no other document types than those in C5, and C9–C11 the same day, after review. None changes a settled decision.
+The owner agreed C1–C8 on 2026-12-22, with no other document types than those in C5, and C9–C11 the same day, after review. C12–C15 were decided on 2026-12-23 in the review of #33 and are open to the owner until `v0.2.0`. None changes a settled decision.
 
 | ID | Choice | Used by |
 |---|---|---|
@@ -40,12 +40,16 @@ The owner agreed C1–C8 on 2026-12-22, with no other document types than those 
 | C3 | Job states `queued`, `running`, `succeeded`, `partial`, `failed`. `partial` means the result exists but at least one element failed, so a client that reads only the status cannot mistake it for success (R8). | 2.1, 2.2 |
 | C4 | Bounding boxes are `[x0, y0, x1, y1]` as fractions of the page, origin top left, with each page's width and height given once in the result. An element from a **single-stage** recogniser that gives no box carries the whole page, `[0, 0, 1, 1]`. The reference uses integers normalised to 0–1000. | 2.1 |
 | C5 | Accepted documents: PDF, PNG and JPEG, detected by file signature; the document may be at most 10 MiB (10,485,760 bytes), which is D8's cap read as binary megabytes. | 2.2 |
-| C6 | Errors are Problem Details (RFC 9457, `application/problem+json`) with a stable `code` from a closed list. | 2.2 |
+| C6 | Errors are Problem Details (RFC 9457, `application/problem+json`) with a stable `code` from a closed list. Three codes that the tasks below do not name were accepted on 2026-12-23 in the review of #33, open to the owner until `v0.2.0`: `internal_error` (500), `service_unavailable` (503) and `processing_failed`, the one code of a failed job. | 2.2 |
 | C7 | The engine client is our own, on httpx, rather than the `openai` SDK. | 2.4 |
 | C8 | The **simulator** is `llm-d-inference-sim`, used as published with no wrapper (see "The simulator check" below). | 2.3, 2.4 |
 | C9 | Schema compatibility is strict for producers and lenient for consumers (agreed by the owner on 2026-12-22). The schema for a version holds producers to that version's closed list of element types and fields. Consumers, including the project's own Python types, accept an unknown element type, treated as `other`, and ignore unknown fields. So a new element type or a new optional field is a minor version; anything else is a new major version in a new file. | 2.1 |
 | C10 | `GET /v1/jobs/{job_id}/result` for a `failed` job returns 409 with code `job_failed`, and the status read carries the error. `POST /v1/jobs` with no `document` field returns 400 with code `missing_document` (agreed by the owner on 2026-12-22). | 2.2, 2.5, 2.6 |
 | C11 | A document that cannot be opened is refused at submission with 422 and code `unreadable_document` (agreed by the owner on 2026-12-22). "Cannot be opened" means that the signature matches an accepted type but the file does not parse (a truncated PNG or JPEG, a PDF whose structure cannot be read), or that the PDF is encrypted. | 2.2, 2.5 |
+| C12 | Versioning of the HTTP interface (decided 2026-12-23 in the review of #33; open to the owner until `v0.2.0`). Additive, raising the minor `info.version`: a new optional response member, a new optional request field or header, a new operation, and a new error `code`, which a client that does not know it treats by the HTTP status. Breaking, needing a new `/vN` prefix: removing or renaming anything, a new job `status`, or a new major version of the result (`result.v2`). A new minor `result.v1` version raises the minor `info.version`. | 2.2 |
+| C13 | A submission with more than one part named `document` is refused with 400 and code `multiple_documents` (decided 2026-12-23 in the review of #33; open to the owner until `v0.2.0`). | 2.2, 2.5 |
+| C14 | A target accepts a request body of at least 10 MiB + 64 KiB (10,551,296 bytes); above that it may answer 413 `document_too_large` before reading the fields (decided 2026-12-23 in the review of #33; open to the owner until `v0.2.0`). | 2.2, 2.5 |
+| C15 | The file signature is the first bytes of the document, at offset 0: `%PDF-`, the 8-byte PNG signature, `FF D8 FF`. A PDF has no offset window (decided 2026-12-23 in the review of #33; open to the owner until `v0.2.0`). | 2.2, 2.5 |
 
 Left out of contract v1 because no decision settles them; each can be added later without breaking a client: an idempotency key on submission, a guaranteed retention period for results, and a page limit's value (the error code is reserved now; the limit arrives with input validation in milestone 7).
 
