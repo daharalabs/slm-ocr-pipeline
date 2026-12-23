@@ -15,6 +15,9 @@ info:
     for, and the perimeter may answer on its own (401, 403 or 429, say) before a
     request reaches the target. Those responses are not part of this contract.
 
+    A request for a path or a method this document does not describe is outside
+    the contract, and so is its answer.
+
     **Errors** are Problem Details (RFC 9457) with a `code` from a closed list,
     `ErrorCode`. A client decides what to do from the status and the `code`,
     and treats a `code` it does not know by its HTTP status.
@@ -57,6 +60,10 @@ paths:
         (422). A refused document gets no job. The one exception to the order:
         a target may answer 413 to a request body over 10 MiB + 64 KiB
         (10,551,296 bytes) before it reads the fields.
+
+        A PDF that needs a password to open cannot be opened. A PDF encrypted
+        with only an owner password, which restricts printing or copying, opens
+        without one and is accepted like any other PDF.
       requestBody:
         required: true
         content:
@@ -78,7 +85,9 @@ paths:
             Location:
               description: >-
                 Where the job's status is read, `/v1/jobs/{job_id}`, as a URI
-                reference resolved against the request's URL.
+                reference resolved against the request's URL. A target served
+                under a path prefix therefore includes the prefix in it, or
+                sends a relative reference.
               required: true
               schema: {type: string, format: uri-reference}
           content:
@@ -217,8 +226,8 @@ components:
       description: >-
         `unreadable_document`: the signature is that of an accepted type, but
         the document cannot be opened. It does not parse (a truncated PNG or
-        JPEG, a PDF whose structure cannot be read), or it is an encrypted
-        PDF. `too_many_pages` is reserved for a page limit that is not set
+        JPEG, a PDF whose structure cannot be read), or it is a PDF that needs
+        a password to open. `too_many_pages` is reserved for a page limit that is not set
         yet: no target returns it in this version.
       content:
         application/problem+json:

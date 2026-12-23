@@ -1,5 +1,6 @@
 # On every pull request and every push to main, runs the two halves of
-# `just check`, one job per language, and `just hooks` in a third job. `ci-ok`
+# `just check`, one job per language, `just hooks` in a third job, and the
+# contract suite against the in-memory implementation in a fourth. `ci-ok`
 # stands for every job in this workflow, so it is the one check from this
 # workflow that branch protection needs.
 #
@@ -134,9 +135,45 @@ jobs:
           path: ~/.cache/pre-commit
           key: ${{ steps.hook-cache.outputs.cache-primary-key }}
 
+  # The contract suite over real HTTP, against the in-memory implementation.
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: just@1.59.0
+
+      - name: Install the locked environment
+        run: uv sync --locked
+
+      - name: just contract, against just serve-memory
+        env:
+          # List every test, so the log shows what ran.
+          PYTEST_ADDOPTS: --verbose
+        run: |
+          just serve-memory > "$RUNNER_TEMP/serve-memory.log" 2>&1 &
+          curl --silent --show-error --output /dev/null \
+            --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:18010/
+          just contract http://127.0.0.1:18010
+
+      - name: Show the log of the in-memory implementation
+        if: always()
+        run: cat "$RUNNER_TEMP/serve-memory.log"
+
   ci-ok:
     if: always()
-    needs: [python, rust, hooks]
+    needs: [python, rust, hooks, contract]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

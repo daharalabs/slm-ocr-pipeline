@@ -45,13 +45,13 @@ The owner agreed C1–C8 on 2026-12-22, with no other document types than those 
 | C8 | The **simulator** is `llm-d-inference-sim`, used as published with no wrapper (see "The simulator check" below). | 2.3, 2.4 |
 | C9 | Schema compatibility is strict for producers and lenient for consumers (agreed by the owner on 2026-12-22). The schema for a version holds producers to that version's closed list of element types and fields. Consumers, including the project's own Python types, accept an unknown element type, treated as `other`, and ignore unknown fields. So a new element type or a new optional field is a minor version; anything else is a new major version in a new file. | 2.1 |
 | C10 | `GET /v1/jobs/{job_id}/result` for a `failed` job returns 409 with code `job_failed`, and the status read carries the error. `POST /v1/jobs` with no `document` field returns 400 with code `missing_document` (agreed by the owner on 2026-12-22). | 2.2, 2.5, 2.6 |
-| C11 | A document that cannot be opened is refused at submission with 422 and code `unreadable_document` (agreed by the owner on 2026-12-22). "Cannot be opened" means that the signature matches an accepted type but the file does not parse (a truncated PNG or JPEG, a PDF whose structure cannot be read), or that the PDF is encrypted. | 2.2, 2.5 |
+| C11 | A document that cannot be opened is refused at submission with 422 and code `unreadable_document` (agreed by the owner on 2026-12-22; narrowed by the owner on 2026-12-23). "Cannot be opened" means that the signature matches an accepted type but the file does not parse (a truncated PNG or JPEG, a PDF whose structure cannot be read), or that the PDF needs a password to open (a user password). A PDF encrypted with only an owner password, which restricts printing or copying, is accepted like any other PDF. | 2.2, 2.5 |
 | C12 | Versioning of the HTTP interface (decided 2026-12-23 in the review of #33; open to the owner until `v0.2.0`). Additive, raising the minor `info.version`: a new optional response member, a new optional request field or header, a new operation, and a new error `code`, which a client that does not know it treats by the HTTP status. Breaking, needing a new `/vN` prefix: removing or renaming anything, a new job `status`, or a new major version of the result (`result.v2`). A new minor `result.v1` version raises the minor `info.version`. | 2.2 |
 | C13 | A submission with more than one part named `document` is refused with 400 and code `multiple_documents` (decided 2026-12-23 in the review of #33; open to the owner until `v0.2.0`). | 2.2, 2.5 |
 | C14 | A target accepts a request body of at least 10 MiB + 64 KiB (10,551,296 bytes); above that it may answer 413 `document_too_large` before reading the fields (decided 2026-12-23 in the review of #33; open to the owner until `v0.2.0`). | 2.2, 2.5 |
 | C15 | The file signature is the first bytes of the document, at offset 0: `%PDF-`, the 8-byte PNG signature, `FF D8 FF`. A PDF has no offset window (decided 2026-12-23 in the review of #33; open to the owner until `v0.2.0`). | 2.2, 2.5 |
 
-Left out of contract v1 because no decision settles them; each can be added later without breaking a client: an idempotency key on submission, a guaranteed retention period for results, and a page limit's value (the error code is reserved now; the limit arrives with input validation in milestone 7).
+Left out of contract v1 because no decision settles them; each can be added later without breaking a client: an idempotency key on submission, a guaranteed retention period for results, and a page limit's value (the error code is reserved now; the limit arrives with input validation in milestone 7). A limit on an image's pixel dimensions is also not set, to be settled with input validation in milestone 7.
 
 ---
 
@@ -256,10 +256,10 @@ A simulator at zero replicas reports nothing, exactly like vLLM. That is defect 
 - The `contract-suite/` workspace member. The suite is pytest with `--base-url` and repeatable `--header` options, run by `just contract <base-url>`, and checks every response body against the OpenAPI document's schemas with `jsonschema`. The member stays at version `0.0.0`, marked `Private :: Do Not Upload`, and is not released separately unless the owner decides otherwise.
 - Add `contract-suite/` to pyright's `include`, ruff's `src` and pytest's `testpaths`, so `just check` lints, type-checks and tests it; the suite tests that need a base URL run only under `just contract`.
 - Small fixture documents under `contracts/examples/documents/`, all made by this project, so their licence is ours:
-  - accepted: a one-page PDF, a PNG, a JPEG, and a PNG named `.pdf`;
+  - accepted: a one-page PDF, a PNG, a JPEG, a PNG named `.pdf`, and a PDF encrypted with only an owner password (C11);
   - 415: a text file named `.pdf`;
-  - 422 `unreadable_document` (C11): a truncated PNG and a truncated JPEG (the file does not parse), a PDF signature on bytes with no readable structure, and a password-encrypted PDF.
-- The in-memory implementation: a Starlette application, served by uvicorn, that implements `POST /v1/jobs` with the validation and errors of 2.2 and keeps jobs in memory. `just serve-memory` starts it. To decide what cannot be opened, it parses PNG and JPEG with Pillow (MIT-CMU licence) and PDF with pypdf (BSD-3-Clause), which also reports encryption; both are dependencies of `contract-suite/`, not of `core/`.
+  - 422 `unreadable_document` (C11): a truncated PNG and a truncated JPEG (the file does not parse), a PDF signature on bytes with no readable structure, and a PDF that needs a password to open.
+- The in-memory implementation: a Starlette application, served by uvicorn, that implements `POST /v1/jobs` with the validation and errors of 2.2 and keeps jobs in memory. `just serve-memory` starts it. To decide what cannot be opened, it parses PNG and JPEG with Pillow (MIT-CMU licence) and PDF with pypdf (BSD-3-Clause), which also reports encryption, with cryptography (Apache-2.0 or BSD-3-Clause) to open a PDF encrypted with AES; they are dependencies of `contract-suite/`, not of `core/`.
 - Suite tests for submission: each accepted type returns 202 with a valid body and `Location`; a type judged by content, not name (R7); 413 at 10 MiB plus one byte and acceptance at exactly 10 MiB; 415; 422 `unreadable_document` for each of the four fixtures above; 400 `missing_document`.
 - A CI job, `contract`, that starts the in-memory implementation on a port, runs the suite against its URL over real HTTP, and is required by `ci-ok`.
 - In `CONTRIBUTING.md`, add `just contract` and `just serve-memory` to the recipe table, widen the `typecheck` row beyond `core/`, and describe the `contract` job in the continuous-integration section.
@@ -269,6 +269,10 @@ A simulator at zero replicas reports nothing, exactly like vLLM. That is defect 
 - Breaking one rule in the in-memory implementation, for example taking the type from the file name, makes the suite fail (state what you tried, link the red run).
 - The suite has no import from the in-memory implementation.
 - `just check` lints `contract-suite/` and type-checks it in strict mode.
+- Two `document` parts (two files, or a file and a plain field) answer 400 `multiple_documents` (C13).
+- A PDF with bytes before `%PDF-` answers 415 `unsupported_document_type`: the signature must be at offset 0 (C15).
+- A request body of exactly 10 MiB + 64 KiB (10,551,296 bytes) carrying a 10 MiB document is judged on the document, not refused early (C14).
+- Job timestamps are checked with format checking on (`date-time`), and a value with a trailing newline after `Z` is rejected.
 
 ## 2.6 Contract suite and in-memory implementation: reading a job
 

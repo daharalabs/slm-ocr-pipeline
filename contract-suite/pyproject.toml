@@ -1,0 +1,32 @@
+# The contract suite and the in-memory implementation of the contract. Not
+# released: it is run from this repository, against a target or itself.
+
+[project]
+name = "slm-ocr-contract"
+version = "0.0.0"
+description = "The contract suite, and an in-memory implementation of the contract."
+license = "Apache-2.0"
+requires-python = "==3.12.*"
+dependencies = [
+    # The contract suite.
+    "httpx>=0.29.0",
+    "jsonschema>=4.26.0",
+    "pytest>=9.2.0",
+    "pyyaml>=6.0.5",
+    "referencing>=0.37.0",
+    "rfc3339-validator>=0.1.4",
+    # The in-memory implementation. Pillow and pypdf decide whether a document
+    # can be opened; pypdf needs cryptography to open a PDF encrypted with AES.
+    "pillow>=13.0.0",
+    "pypdf[crypto]>=7.4.2",
+    "python-multipart>=0.0.37",
+    "starlette>=1.11.2",
+    "uvicorn>=0.58.0",
+]
+classifiers = [
+  "Private :: Do Not Upload",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
