@@ -70,7 +70,7 @@ actionlint also checks the shell in workflow `run:` steps with shellcheck, but o
 | --- | --- |
 | `just fmt` | Sorts imports and formats Python with ruff, and formats Rust with `cargo fmt`. It and `hooks` are the only recipes that rewrite files. |
 | `just lint` | Runs the ruff linter and checks formatting in both languages, then runs clippy with every warning treated as an error. Fixes nothing. |
-| `just typecheck` | Runs pyright in strict mode over `core/` and `contract-suite/`. Rust is type-checked as part of `lint` and `test`. |
+| `just typecheck` | Runs pyright in strict mode over `core/`, `contract-suite/` and `scripts/`. Rust is type-checked as part of `lint` and `test`. |
 | `just test` | Runs pytest with a coverage report of the lines and branches not covered, then `cargo test`. |
 | `just check` | Runs every check, Python first (`check-python`: lint, type-check, tests), then Rust (`check-rust`: format check, clippy, tests), stopping at the first failure. Does not run the pre-commit hooks. |
 | `just hooks` | Runs every pre-commit hook on every file, then scans the history of the checked-out commit for secrets. Like `fmt`, it can rewrite files: a hook that fixes a file changes it and fails the recipe. |
@@ -79,6 +79,7 @@ actionlint also checks the shell in workflow `run:` steps with shellcheck, but o
 | `just serve-memory` | Runs the in-memory implementation of the [contract](contracts/README.md) in the foreground, on `127.0.0.1:18010`. |
 | `just contract <base-url>` | Runs the contract suite against the target served at `<base-url>`. Not part of `check`: it needs a running target, such as `just serve-memory` in another terminal. |
 | `just schemathesis <base-url>` | Sends requests generated from the OpenAPI document to the target served at `<base-url>`, and checks the answers against it. Needs a running target, like `contract`. |
+| `just check-release <tag>` | Checks an annotated [release tag](#releases) on the checked-out commit and prints the release's title. |
 | `just release-notes` | Prints the release notes that the commits since the last tag would produce. |
 
 [Running the contract suite](docs/contract.md) says how to run it against any target, with the headers its perimeter asks for, its options and what each run needs from the target, and how Schemathesis is set up.
@@ -97,13 +98,16 @@ Dependabot ([`.github/dependabot.yml`](.github/dependabot.yml)) opens one groupe
 
 ### Releases
 
-A release is a version tag, `vX.Y.Z`, on a commit on `main`. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, a `feat` or a breaking change raises the minor version, and anything else the patch version.
+A release is a version tag, `vX.Y.Z`, on a commit on `main`. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, a `feat` or a breaking change raises the minor version, and anything else the patch version. A release that closes a milestone takes the next minor version, in the order the milestones close, so the version number need not match the milestone's number.
 
-1. Open a pull request that sets the new version in `core/pyproject.toml` and `services/api/Cargo.toml` and updates both lock files, and merge it as usual.
+The versioned files are `core/pyproject.toml` and every `Cargo.toml` that sets a version of its own: today `services/api/Cargo.toml`, then any Rust member added later, and the root `Cargo.toml` if the version moves to `[workspace.package]`. They all hold the same version. `contract-suite/` is not released and stays at `0.0.0`.
+
+1. Open a pull request that sets the new version in every versioned file and updates both lock files, and merge it as usual.
 2. Preview the notes with `just release-notes`.
-3. Tag the merged commit and push the tag: `git switch main && git pull`, then `git tag -a v0.2.0 -m v0.2.0` and `git push origin v0.2.0`. Pushing the tag publishes a release, which is an outward action, so this is the owner's step: the owner tags, or approves the exact tag.
+3. Tag the merged commit: `git switch main && git pull`, then `git tag -a vX.Y.Z -m "vX.Y.Z: milestone N, <name>"`, for example `git tag -a v0.4.0 -m "v0.4.0: milestone 7, Rust API"`. The first line of the message becomes the release title, so it must start with the tag's name; for a release that closes no milestone, say after the colon what it holds. Leave a blank line between the title and any body: git takes the whole first paragraph as the title, so the check refuses one that spans more than a line.
+4. Check the tag with `just check-release vX.Y.Z`, which prints the title, then push it with `git push origin vX.Y.Z`. Pushing the tag publishes a release, which is an outward action, so this is the owner's step: the owner tags, or approves the exact tag and message.
 
-The tag starts [`.github/workflows/release.yml`](.github/workflows/release.yml). It checks that the tag is on `main` and equals both package versions, builds the notes with [git-cliff](https://git-cliff.org/) from the Conventional Commit titles since the previous tag ([`cliff.toml`](cliff.toml)), and publishes the GitHub release. A failed check publishes nothing; delete the tag, fix the cause and tag again.
+The tag starts [`.github/workflows/release.yml`](.github/workflows/release.yml). It checks that the tag is on `main`, and runs [`scripts/release_check.py`](scripts/release_check.py), as `just check-release` does: the tag is annotated, its title is a single line that starts with its name, and every versioned file, as committed, equals it. It then builds the notes with [git-cliff](https://git-cliff.org/) from the Conventional Commit titles since the previous tag ([`cliff.toml`](cliff.toml)), and publishes the GitHub release. A failed check publishes nothing; delete the tag, fix the cause and tag again.
 
 ## What "done" means
 
