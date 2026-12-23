@@ -1,0 +1,464 @@
+//! The job store against a real Valkey: documents, job records, what a full
+//! server does, and the connection pool.
+
+mod support;
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use redis::AsyncCommands;
+use slm_ocr_api::problem::Problem;
+use slm_ocr_api::store::{
+    DocumentStore, JobId, JobRecord, JobState, JobStore, MAX_DOCUMENT_BYTES, RecordTime, StoreError,
+};
+use support::{Valkey, config};
+use tokio::task::JoinSet;
+
+const DAY: Duration = Duration::from_hours(24);
+
+fn store(valkey: &Valkey, overrides: &[(&str, &str)]) -> JobStore {
+    JobStore::new(&config(&valkey.url(), overrides)).unwrap()
+}
+
+/// Bytes of every value, so that a text encoding could not pass.
+fn document(length: usize) -> Vec<u8> {
+    (0..=u8::MAX).cycle().take(length).collect()
+}
+
+fn time(text: &str) -> RecordTime {
+    RecordTime::parse(text).unwrap()
+}
+
+#[tokio::test]
+async fn a_document_reads_back_byte_for_byte_and_expires() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let store = store(&valkey, &[("API_JOB_TTL", "600")]);
+    let documents = store.documents();
+    let mut server = valkey.connection().await;
+    let job_id = JobId::random();
+    let bytes = document(MAX_DOCUMENT_BYTES);
+
+    documents
+        .put(&job_id, &bytes, Duration::from_secs(600))
+        .await
+        .unwrap();
+
+    assert_eq!(documents.get(&job_id).await.unwrap(), Some(bytes));
+    let key = format!("slm-ocr:job:{job_id}:document");
+    // No encoding: the value is as long as the document, 10 MiB exactly.
+    let length: usize = server.strlen(&key).await.unwrap();
+    assert_eq!(length, 10_485_760);
+    let ttl: i64 = server.ttl(&key).await.unwrap();
+    assert!((1..=600).contains(&ttl), "{ttl}");
+
+    documents.delete(&job_id).await.unwrap();
+    assert_eq!(documents.get(&job_id).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_document_over_10_mib_is_refused_and_nothing_is_stored() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let store = store(&valkey, &[]);
+    let job_id = JobId::random();
+
+    let error = store
+        .documents()
+        .put(&job_id, &document(10_485_761), DAY)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(error, StoreError::DocumentTooLarge { size: 10_485_761 }),
+        "{error:?}"
+    );
+    let mut server = valkey.connection().await;
+    let keys: Vec<String> = server.keys("*").await.unwrap();
+    assert!(keys.is_empty(), "{keys:?}");
+    assert_eq!(Problem::from(error).status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn an_enqueued_job_has_a_queued_record_and_a_stream_entry_that_expire_together() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let store = store(&valkey, &[("API_JOB_TTL", "600")]);
+    let mut server = valkey.connection().await;
+    let job_id = JobId::random();
+
+    store
+        .enqueue(&job_id, time("2026-12-24T10:11:12.345Z"))
+        .await
+        .unwrap();
+
+    let key = format!("slm-ocr:job:{job_id}");
+    // The layout of docs/job-store.md, written out.
+    let fields: HashMap<String, String> = server.hgetall(&key).await.unwrap();
+    assert_eq!(
+        fields,
+        HashMap::from([
+            ("status".to_owned(), "queued".to_owned()),
+            (
+                "created_at".to_owned(),
+                "2026-12-24T10:11:12.345Z".to_owned()
+            ),
+        ])
+    );
+    let ttl: i64 = server.ttl(&key).await.unwrap();
+    assert!((1..=600).contains(&ttl), "{ttl}");
+    let entries: redis::streams::StreamRangeReply =
+        server.xrange_all("slm-ocr:jobs").await.unwrap();
+    assert_eq!(entries.ids.len(), 1);
+    assert_eq!(entries.ids[0].map.len(), 1);
+    assert_eq!(
+        entries.ids[0].get::<String>("job_id"),
+        Some(job_id.to_string())
+    );
+
+    assert_eq!(
+        store.record(&job_id).await.unwrap(),
+        Some(JobRecord {
+            created_at: time("2026-12-24T10:11:12.345Z"),
+            state: JobState::Queued,
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_record_in_each_state_reads_back_field_by_field() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let store = store(&valkey, &[]);
+    let mut server = valkey.connection().await;
+    let created_at = time("2026-12-24T10:00:00.000Z");
+    let started_at = time("2026-12-24T10:00:01.500Z");
+    let finished_at = time("2026-12-24T10:00:09.007Z");
+    let states = [
+        JobState::Queued,
+        JobState::Running { started_at },
+        JobState::Succeeded {
+            started_at,
+            finished_at,
+        },
+        JobState::Partial {
+            started_at,
+            finished_at,
+        },
+        JobState::Failed {
+            started_at: Some(started_at),
+            finished_at,
+            error_message: "no page could be read".to_owned(),
+        },
+        JobState::Failed {
+            started_at: None,
+            finished_at,
+            error_message: "the document expired".to_owned(),
+        },
+    ];
+
+    for state in states {
+        let record = JobRecord { created_at, state };
+        let job_id = JobId::random();
+        let _: () = server
+            .hset_multiple(format!("slm-ocr:job:{job_id}"), &record.to_fields())
+            .await
+            .unwrap();
+
+        assert_eq!(store.record(&job_id).await.unwrap(), Some(record));
+    }
+}
+
+#[tokio::test]
+async fn a_record_written_as_the_layout_says_is_read() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let store = store(&valkey, &[]);
+    let mut server = valkey.connection().await;
+    let job_id = JobId::random();
+    let _: () = server
+        .hset_multiple(
+            format!("slm-ocr:job:{job_id}"),
+            &[
+                ("status", "failed"),
+                ("created_at", "2026-12-24T10:00:00.000Z"),
+                ("finished_at", "2026-12-24T10:00:09.007Z"),
+                ("error_code", "processing_failed"),
+                ("error_message", "the document expired"),
+            ],
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        store.record(&job_id).await.unwrap(),
+        Some(JobRecord {
+            created_at: time("2026-12-24T10:00:00.000Z"),
+            state: JobState::Failed {
+                started_at: None,
+                finished_at: time("2026-12-24T10:00:09.007Z"),
+                error_message: "the document expired".to_owned(),
+            },
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_job_without_a_record_is_none() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+
+    let record = store(&valkey, &[]).record(&JobId::random()).await.unwrap();
+
+    assert_eq!(record, None);
+}
+
+#[tokio::test]
+async fn a_record_that_cannot_be_read_is_an_error_and_not_a_job() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let store = store(&valkey, &[]);
+    let mut server = valkey.connection().await;
+    let at = "2026-12-24T10:00:00.000Z";
+    let records: [&[(&str, &str)]; 9] = [
+        &[("status", "done"), ("created_at", at)],
+        &[("status", "queued")],
+        &[("created_at", at)],
+        &[("status", "queued"), ("created_at", "yesterday")],
+        &[
+            ("status", "queued"),
+            ("created_at", "2026-12-24T11:00:00.000+01:00"),
+        ],
+        &[("status", "running"), ("created_at", at)],
+        &[
+            ("status", "succeeded"),
+            ("created_at", at),
+            ("started_at", at),
+        ],
+        &[
+            ("status", "queued"),
+            ("created_at", at),
+            ("finished_at", at),
+        ],
+        &[
+            ("status", "failed"),
+            ("created_at", at),
+            ("finished_at", at),
+            ("error_code", "out_of_luck"),
+            ("error_message", "?"),
+        ],
+    ];
+
+    for fields in records {
+        let job_id = JobId::random();
+        let _: () = server
+            .hset_multiple(format!("slm-ocr:job:{job_id}"), fields)
+            .await
+            .unwrap();
+
+        let error = store.record(&job_id).await.unwrap_err();
+
+        assert!(
+            matches!(error, StoreError::CorruptRecord { .. }),
+            "{fields:?}: {error:?}"
+        );
+        assert!(error.to_string().contains(&job_id.to_string()), "{error}");
+        assert_eq!(
+            Problem::from(error).status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+
+    // A key of the wrong type is no job either.
+    let job_id = JobId::random();
+    let _: () = server
+        .set(format!("slm-ocr:job:{job_id}"), "queued")
+        .await
+        .unwrap();
+    let error = store.record(&job_id).await.unwrap_err();
+    assert!(
+        matches!(error, StoreError::CorruptRecord { .. }),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn every_key_starts_with_the_configured_prefix() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let store = store(&valkey, &[("API_KEY_PREFIX", "other")]);
+    let job_id = JobId::random();
+
+    store.documents().put(&job_id, b"%PDF-", DAY).await.unwrap();
+    store.enqueue(&job_id, RecordTime::now()).await.unwrap();
+
+    let mut server = valkey.connection().await;
+    let mut keys: Vec<String> = server.keys("*").await.unwrap();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            format!("other:job:{job_id}"),
+            format!("other:job:{job_id}:document"),
+            "other:jobs".to_owned(),
+        ]
+    );
+}
+
+async fn setting(valkey: &Valkey, name: &str) -> String {
+    let mut server = valkey.connection().await;
+    let values: HashMap<String, String> = redis::cmd("CONFIG")
+        .arg("GET")
+        .arg(name)
+        .query_async(&mut server)
+        .await
+        .unwrap();
+    values[name].clone()
+}
+
+#[tokio::test]
+async fn the_compose_service_is_bounded_and_evicts_nothing() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+
+    assert_eq!(setting(&valkey, "maxmemory-policy").await, "noeviction");
+    assert_eq!(setting(&valkey, "maxmemory").await, "536870912");
+}
+
+#[tokio::test]
+async fn a_full_server_refuses_the_write_and_keeps_what_it_has() {
+    let Some(valkey) = Valkey::start_with_maxmemory("8mb").await else {
+        return;
+    };
+    assert_eq!(setting(&valkey, "maxmemory").await, "8388608");
+    let store = store(&valkey, &[]);
+    let documents = store.documents();
+    let kept = JobId::random();
+    documents.put(&kept, &document(1024), DAY).await.unwrap();
+    store.enqueue(&kept, RecordTime::now()).await.unwrap();
+
+    let mut refused = None;
+    for _ in 0..16 {
+        let job_id = JobId::random();
+        if let Err(error) = documents.put(&job_id, &document(1 << 20), DAY).await {
+            refused = Some(error);
+            break;
+        }
+    }
+    let error = refused.expect("16 MiB were written to a server limited to 8 MiB");
+    assert!(error.to_string().contains("OOM"), "{error}");
+    let problem = Problem::from(error);
+    assert_eq!(problem.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(problem.code(), Some("service_unavailable"));
+
+    // A smaller write may still fit under the limit, so fill the server for the
+    // next part. The transaction of an enqueued job is then refused whole.
+    let mut server = valkey.connection().await;
+    let () = redis::cmd("CONFIG")
+        .arg("SET")
+        .arg("maxmemory")
+        .arg("1mb")
+        .query_async(&mut server)
+        .await
+        .unwrap();
+    let late = JobId::random();
+    let error = store.enqueue(&late, RecordTime::now()).await.unwrap_err();
+    assert_eq!(
+        Problem::from(error).status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(store.record(&late).await.unwrap(), None);
+    let entries: usize = server.xlen("slm-ocr:jobs").await.unwrap();
+    assert_eq!(entries, 1);
+
+    assert_eq!(documents.get(&kept).await.unwrap(), Some(document(1024)));
+    assert!(store.record(&kept).await.unwrap().is_some());
+}
+
+/// The server's `total_connections_received`.
+async fn connections_received(server: &mut redis::aio::MultiplexedConnection) -> u64 {
+    let info: redis::InfoDict = redis::cmd("INFO")
+        .arg("stats")
+        .query_async(server)
+        .await
+        .unwrap();
+    info.get("total_connections_received").unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn operations_reuse_the_pooled_connections() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let store = store(&valkey, &[("API_REDIS_POOL_SIZE", "4")]);
+    let mut server = valkey.connection().await;
+    let before = connections_received(&mut server).await;
+
+    for _ in 0..10 {
+        let mut running = JoinSet::new();
+        for _ in 0..20 {
+            let store = store.clone();
+            running.spawn(async move {
+                let job_id = JobId::random();
+                store.documents().put(&job_id, &document(4096), DAY).await
+            });
+        }
+        while let Some(result) = running.join_next().await {
+            result.unwrap().unwrap();
+        }
+    }
+
+    let opened = connections_received(&mut server).await - before;
+    assert!((1..=4).contains(&opened), "{opened} connections opened");
+}
+
+#[tokio::test]
+async fn an_operation_that_gets_no_connection_in_time_fails_as_unavailable() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let store = store(
+        &valkey,
+        &[
+            ("API_REDIS_POOL_SIZE", "2"),
+            ("API_REDIS_POOL_TIMEOUT", "1"),
+        ],
+    );
+    let _held = [
+        store.connection().await.unwrap(),
+        store.connection().await.unwrap(),
+    ];
+
+    let error = tokio::time::timeout(Duration::from_secs(5), store.record(&JobId::random()))
+        .await
+        .expect("the wait for a connection is not bounded")
+        .unwrap_err();
+
+    assert!(matches!(error, StoreError::PoolTimeout), "{error:?}");
+    let problem = Problem::from(error);
+    assert_eq!(problem.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(problem.code(), Some("service_unavailable"));
+}
+
+#[tokio::test]
+async fn an_unreachable_server_is_unavailable() {
+    let url = format!("redis://127.0.0.1:{}", support::free_port());
+    let store = JobStore::new(&config(&url, &[])).unwrap();
+
+    let error = store.record(&JobId::random()).await.unwrap_err();
+
+    assert_eq!(
+        Problem::from(error).status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+}

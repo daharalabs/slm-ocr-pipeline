@@ -1,8 +1,10 @@
-# The engine **simulator**, for tests and local work. docs/simulator.md says
-# what it is used for and where it differs from a real engine.
+# The services for tests and local work: the engine **simulator**, and the job
+# store's server, Valkey (docs/adr/0008). docs/simulator.md says what the
+# simulator is used for and where it differs from a real engine; docs/api.md and
+# docs/job-store.md say the same of the job store.
 #
-# The image is pinned by tag and index digest (linux/amd64 and linux/arm64), and
-# Dependabot's docker-compose ecosystem proposes the updates.
+# Every image is pinned by tag and index digest (linux/amd64 and linux/arm64),
+# and Dependabot's docker-compose ecosystem proposes the updates.
 
 name: slm-ocr-sim
 
@@ -28,3 +30,24 @@ services:
     command: [--config, /etc/simulator/config.yaml, --strict]
     ports:
       - "127.0.0.1:${SLM_OCR_SIM_STRICT_PORT-18001}:8000"
+
+  # The job store's server. Under a profile, so that `just sim` and the
+  # simulator's tests do not start it; `just valkey` and the API's tests do.
+  valkey:
+    image: valkey/valkey:9.2.2@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
+    profiles: [valkey]
+    # Reached over its published port alone, so on Docker's own bridge: each test
+    # run is a Compose project, and a network each would use up Docker's address
+    # pools.
+    network_mode: bridge
+    # Bounded, and refusing writes rather than evicting: an evicted key would be
+    # a lost job, document or result.
+    command:
+      - valkey-server
+      - --maxmemory
+      - ${SLM_OCR_VALKEY_MAXMEMORY:-512mb}
+      - --maxmemory-policy
+      - noeviction
+    # Loopback only: there is no password. An empty value is a free port.
+    ports:
+      - "127.0.0.1:${SLM_OCR_VALKEY_PORT-16379}:6379"

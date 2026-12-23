@@ -1,58 +1,73 @@
-//! Serve the API on `API_LISTEN_ADDR`, or `127.0.0.1:8080` when it is unset.
+//! Serve the API, configured by the `API_*` variables, until SIGTERM.
 
-use std::env::VarError;
-use std::io::{Error, ErrorKind, Result};
+use std::process::ExitCode;
 
-const LISTEN_ADDR_VAR: &str = "API_LISTEN_ADDR";
-const DEFAULT_LISTEN_ADDR: &str = "127.0.0.1:8080";
-
-/// Choose the address to listen on from the value of `API_LISTEN_ADDR`.
-///
-/// An unset variable selects the default; a value that is not valid Unicode is
-/// an error rather than a silent fallback.
-fn listen_addr(var: std::result::Result<String, VarError>) -> Result<String> {
-    match var {
-        Ok(addr) => Ok(addr),
-        Err(VarError::NotPresent) => Ok(DEFAULT_LISTEN_ADDR.to_owned()),
-        Err(VarError::NotUnicode(_)) => Err(Error::new(
-            ErrorKind::InvalidInput,
-            format!("{LISTEN_ADDR_VAR} is not valid Unicode"),
-        )),
-    }
-}
+use slm_ocr_api::config::Config;
+use slm_ocr_api::store::JobStore;
+use slm_ocr_api::{health, logging};
+use tokio::net::TcpListener;
 
 #[tokio::main]
-async fn main() -> Result<()> {
-    let addr = listen_addr(std::env::var(LISTEN_ADDR_VAR))?;
-    let listener = tokio::net::TcpListener::bind(&addr)
-        .await
-        .map_err(|err| Error::new(err.kind(), format!("cannot listen on {addr}: {err}")))?;
-    eprintln!("listening on {}", listener.local_addr()?);
-    axum::serve(listener, slm_ocr_api::router()).await
+async fn main() -> ExitCode {
+    // The only subscriber the process sets.
+    let _ = tracing::subscriber::set_global_default(logging::subscriber(std::io::stdout));
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!(error = %error, "the API cannot run");
+            ExitCode::FAILURE
+        }
+    }
 }
 
-#[cfg(test)]
-mod tests {
-    use std::ffi::OsString;
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::from_env()?;
+    let store = JobStore::new(&config)?;
 
-    use super::*;
-
-    #[test]
-    fn unset_selects_the_default() {
-        let addr = listen_addr(Err(VarError::NotPresent)).unwrap();
-        assert_eq!(addr, DEFAULT_LISTEN_ADDR);
+    // The consumer group, so that the API and the worker need not start in
+    // order. Without a server the API still starts: `/readyz` creates the group
+    // once there is one.
+    if let Err(error) = health::check(&store).await {
+        tracing::warn!(error = %error, "the job store is not ready yet");
     }
 
-    #[test]
-    fn a_set_value_is_used_as_given() {
-        let addr = listen_addr(Ok("0.0.0.0:9000".to_owned())).unwrap();
-        assert_eq!(addr, "0.0.0.0:9000");
-    }
+    let listener = TcpListener::bind(&config.listen_addr)
+        .await
+        .map_err(|error| {
+            format!(
+                "API_LISTEN_ADDR: cannot listen on {}: {error}",
+                config.listen_addr
+            )
+        })?;
+    // Before the address is announced, so that SIGTERM is never missed.
+    let stop = stop_signal()?;
+    tracing::info!(address = %listener.local_addr()?, "listening");
 
-    #[test]
-    fn a_value_that_is_not_unicode_is_an_error_naming_the_variable() {
-        let err = listen_addr(Err(VarError::NotUnicode(OsString::new()))).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::InvalidInput);
-        assert!(err.to_string().contains(LISTEN_ADDR_VAR));
-    }
+    // On the signal, no more connections are taken, and the requests in flight
+    // are finished.
+    axum::serve(listener, slm_ocr_api::router(store))
+        .with_graceful_shutdown(stop)
+        .await?;
+    tracing::info!("stopped");
+    Ok(())
+}
+
+/// A future that ends when the process is told to stop.
+#[cfg(unix)]
+fn stop_signal() -> std::io::Result<impl Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let mut terminate = signal(SignalKind::terminate())?;
+    Ok(async move {
+        terminate.recv().await;
+        tracing::info!("SIGTERM received, finishing the requests in flight");
+    })
+}
+
+/// Windows, a development platform only, has no SIGTERM: Ctrl-C stops the API.
+#[cfg(not(unix))]
+fn stop_signal() -> std::io::Result<impl Future<Output = ()>> {
+    Ok(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
 }

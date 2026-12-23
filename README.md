@@ -14,6 +14,8 @@ The plans, decisions and working rules are kept in the repository.
 | [Pipeline](docs/pipeline.md) | What `slm-ocr parse` does to a document, and how to run and configure it |
 | [Contracts](contracts/) | The HTTP contract (OpenAPI 3.1), the versioned output schema, and examples |
 | [Contract suite](docs/contract.md) | How to check any target against the contract |
+| [API](docs/api.md) | The Kubernetes target's HTTP API, in Rust: how to configure and run it |
+| [Job store](docs/job-store.md) | Where the API and the worker keep documents and jobs, and the layout both follow |
 | [Simulator](docs/simulator.md) | The engine stand-in that the tests and CI use instead of a GPU |
 | [Milestone 3 task breakdown](plans/milestone-03-pipeline.md) | The completed pipeline milestone, released as `v0.3.0` |
 | [Milestone 2 task breakdown](plans/milestone-02-contracts.md) | The completed contracts milestone, released as `v0.2.0` |

@@ -1,0 +1,198 @@
+//! Starts the job store's server, Valkey, from `compose.yaml`, on a free port
+//! and in a Compose project of its own, and removes it afterwards.
+//!
+//! Without Docker a test returns early, saying why on standard error. With
+//! `SLM_OCR_REQUIRE_VALKEY=1`, as in CI, it fails instead.
+
+// Each test binary uses its own part of this module.
+#![allow(dead_code)]
+
+use std::collections::HashMap;
+use std::env::VarError;
+use std::io::Write;
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use redis::aio::MultiplexedConnection;
+use slm_ocr_api::config::Config;
+use uuid::Uuid;
+
+/// Set to 1, as CI does, to fail rather than skip without Docker.
+const REQUIRE_VARIABLE: &str = "SLM_OCR_REQUIRE_VALKEY";
+
+/// A running Valkey.
+pub struct Valkey {
+    project: String,
+    port: u16,
+    maxmemory: Option<String>,
+}
+
+impl Valkey {
+    /// Start the service as `compose.yaml` has it. `None` when Docker is not
+    /// there, so the test can return early.
+    pub async fn start() -> Option<Self> {
+        Self::launch(None).await
+    }
+
+    /// Start it with `SLM_OCR_VALKEY_MAXMEMORY` set to `maxmemory`.
+    pub async fn start_with_maxmemory(maxmemory: &str) -> Option<Self> {
+        Self::launch(Some(maxmemory.to_owned())).await
+    }
+
+    async fn launch(maxmemory: Option<String>) -> Option<Self> {
+        if let Some(reason) = why_docker_is_unavailable() {
+            let required = std::env::var(REQUIRE_VARIABLE).is_ok_and(|value| value == "1");
+            assert!(!required, "{reason} ({REQUIRE_VARIABLE}=1)");
+            // Written directly, so that the test harness does not capture it.
+            let _ = writeln!(std::io::stderr(), "skipped, no Valkey: {reason}");
+            return None;
+        }
+        let id = Uuid::new_v4().simple().to_string();
+        let mut valkey = Self {
+            project: format!("slm-ocr-valkey-test-{}", &id[..8]),
+            port: 0,
+            maxmemory,
+        };
+        // Another process may take the port between choosing and binding it.
+        for attempt in 1.. {
+            valkey.port = free_port();
+            match valkey.compose(&["up", "--detach", "valkey"]) {
+                Ok(_) => break,
+                Err(error) if attempt == 3 => panic!("{error}"),
+                Err(_) => {}
+            }
+        }
+        valkey.wait_until_ready().await;
+        Some(valkey)
+    }
+
+    /// The URL of the server.
+    pub fn url(&self) -> String {
+        format!("redis://127.0.0.1:{}", self.port)
+    }
+
+    /// A connection of the test's own, beside the API's.
+    pub async fn connection(&self) -> MultiplexedConnection {
+        connect(&self.url()).await.unwrap()
+    }
+
+    /// Stop the server, keeping its container and its port.
+    pub fn stop(&self) {
+        self.compose(&["stop", "--timeout", "5", "valkey"]).unwrap();
+    }
+
+    /// Start the server again after [`Valkey::stop`].
+    pub async fn start_again(&self) {
+        self.compose(&["start", "valkey"]).unwrap();
+        self.wait_until_ready().await;
+    }
+
+    async fn wait_until_ready(&self) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Ok(mut connection) = connect(&self.url()).await
+                && redis::cmd("PING")
+                    .query_async::<String>(&mut connection)
+                    .await
+                    .is_ok()
+            {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Valkey at {} was not ready in 60 s:\n{}",
+                self.url(),
+                self.compose(&["logs", "--tail", "50", "valkey"])
+                    .unwrap_or_else(|error| error)
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    fn compose(&self, arguments: &[&str]) -> Result<String, String> {
+        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../compose.yaml");
+        let mut command = Command::new("docker");
+        command
+            .args(["compose", "--profile", "valkey", "--file"])
+            .arg(file)
+            .args(["--project-name", &self.project])
+            .args(arguments)
+            .env("SLM_OCR_VALKEY_PORT", self.port.to_string())
+            .env_remove("SLM_OCR_VALKEY_MAXMEMORY")
+            .stdin(Stdio::null());
+        if let Some(maxmemory) = &self.maxmemory {
+            command.env("SLM_OCR_VALKEY_MAXMEMORY", maxmemory);
+        }
+        let output = command.output().map_err(|error| error.to_string())?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        } else {
+            Err(format!(
+                "`docker compose {}` failed:\n{}",
+                arguments.join(" "),
+                String::from_utf8_lossy(&output.stderr)
+            ))
+        }
+    }
+}
+
+impl Drop for Valkey {
+    fn drop(&mut self) {
+        if let Err(error) =
+            self.compose(&["down", "--volumes", "--remove-orphans", "--timeout", "5"])
+        {
+            let _ = writeln!(std::io::stderr(), "{error}");
+        }
+    }
+}
+
+fn why_docker_is_unavailable() -> Option<String> {
+    // `version` asks the daemon; `compose version` asks for the plugin.
+    for arguments in [&["version"][..], &["compose", "version"]] {
+        let command = format!("`docker {}`", arguments.join(" "));
+        match Command::new("docker").args(arguments).output() {
+            Err(error) => return Some(format!("{command} could not run: {error}")),
+            Ok(output) if !output.status.success() => {
+                return Some(format!(
+                    "{command} failed: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ));
+            }
+            Ok(_) => {}
+        }
+    }
+    None
+}
+
+/// A connection that waits long enough for a busy machine.
+async fn connect(url: &str) -> redis::RedisResult<MultiplexedConnection> {
+    let patient = redis::AsyncConnectionConfig::new()
+        .set_connection_timeout(Some(Duration::from_secs(30)))
+        .set_response_timeout(Some(Duration::from_secs(30)));
+    redis::Client::open(url)?
+        .get_multiplexed_async_connection_with_config(&patient)
+        .await
+}
+
+/// A port nothing listens on at the moment.
+pub fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// The API's configuration for a server at `url`, with `overrides`.
+pub fn config(url: &str, overrides: &[(&str, &str)]) -> Config {
+    let mut vars = HashMap::from([("API_REDIS_URL", url)]);
+    vars.extend(overrides.iter().copied());
+    Config::from_vars(|name| {
+        vars.get(name)
+            .map(|value| (*value).to_owned())
+            .ok_or(VarError::NotPresent)
+    })
+    .unwrap()
+}

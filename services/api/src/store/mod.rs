@@ -1,0 +1,256 @@
+//! The job store: the connection pool, the job record, the job stream and the
+//! storage of documents. `docs/job-store.md` lays it out; the worker follows the
+//! same page.
+
+mod documents;
+mod keys;
+mod record;
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use deadpool_redis::{Connection, Manager, Pool, PoolError, Runtime, TimeoutType};
+use redis::AsyncConnectionConfig;
+use redis::streams::StreamInfoGroupsReply;
+
+pub use documents::{DocumentStore, MAX_DOCUMENT_BYTES, RedisDocuments};
+use keys::{GROUP, Keys};
+pub use record::{JobId, JobRecord, JobState, RecordTime};
+
+use crate::config::Config;
+
+/// The longest a new connection may take.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The longest the server may take to answer a command. The client's own default,
+/// 0.5 s, is too short: writing a 10 MiB document took up to 1 s on a busy
+/// development machine. This is for a server that has stopped answering;
+/// readiness has a shorter limit of its own.
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Why the job store could not do what was asked.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    /// Every connection stayed in use for as long as the pool may wait.
+    #[error("no connection to the job store became free in time")]
+    PoolTimeout,
+    /// The pool failed otherwise.
+    #[error("the job store's pool failed: {0}")]
+    Pool(String),
+    /// The server could not be reached, did not answer, or refused the command,
+    /// as a full server refuses a write.
+    #[error("the job store did not do it: {0}")]
+    Server(#[from] redis::RedisError),
+    /// A job's record is not one the layout allows.
+    #[error("the record of job {job_id} cannot be read: {reason}")]
+    CorruptRecord {
+        /// The job.
+        job_id: JobId,
+        /// What is wrong with the record.
+        reason: String,
+    },
+    /// A document is over [`MAX_DOCUMENT_BYTES`].
+    #[error("the document is {size} bytes, over the limit of {MAX_DOCUMENT_BYTES}")]
+    DocumentTooLarge {
+        /// Its size in bytes.
+        size: usize,
+    },
+}
+
+impl From<PoolError> for StoreError {
+    fn from(error: PoolError) -> Self {
+        match error {
+            PoolError::Timeout(TimeoutType::Wait) => Self::PoolTimeout,
+            PoolError::Backend(error) => Self::Server(error),
+            other => Self::Pool(other.to_string()),
+        }
+    }
+}
+
+/// The one pool of connections of the process (R6).
+#[derive(Debug, Clone)]
+struct Connections(Pool);
+
+impl Connections {
+    async fn get(&self) -> Result<Connection, StoreError> {
+        Ok(self.0.get().await?)
+    }
+}
+
+/// The job store.
+#[derive(Debug, Clone)]
+pub struct JobStore {
+    connections: Connections,
+    keys: Keys,
+    job_ttl: Duration,
+}
+
+impl JobStore {
+    /// The store that `config` describes. No connection is opened yet.
+    ///
+    /// # Errors
+    ///
+    /// The URL or the pool's settings cannot be used.
+    pub fn new(config: &Config) -> Result<Self, StoreError> {
+        let manager = Manager::new_with_config(
+            config.redis_url.expose(),
+            AsyncConnectionConfig::new()
+                .set_connection_timeout(Some(CONNECT_TIMEOUT))
+                .set_response_timeout(Some(RESPONSE_TIMEOUT)),
+        )?;
+        let pool = Pool::builder(manager)
+            .max_size(config.redis_pool_size)
+            .wait_timeout(Some(config.redis_pool_timeout))
+            .runtime(Runtime::Tokio1)
+            .build()
+            .map_err(|error| StoreError::Pool(error.to_string()))?;
+        Ok(Self {
+            connections: Connections(pool),
+            keys: Keys::new(config.key_prefix.clone()),
+            job_ttl: config.job_ttl,
+        })
+    }
+
+    /// A connection from the pool, returned to it when dropped.
+    ///
+    /// # Errors
+    ///
+    /// None became free in time, or a new one could not be opened.
+    pub async fn connection(&self) -> Result<Connection, StoreError> {
+        self.connections.get().await
+    }
+
+    /// The storage of documents, in the same server and the same pool.
+    #[must_use]
+    pub fn documents(&self) -> RedisDocuments {
+        RedisDocuments {
+            connections: self.connections.clone(),
+            keys: self.keys.clone(),
+        }
+    }
+
+    /// Every kind of key the store uses, as `<prefix>:job:<job_id>` and the
+    /// like.
+    #[must_use]
+    pub fn key_templates(&self) -> Vec<String> {
+        self.keys.templates()
+    }
+
+    /// Queue a job: write its record, with its expiry, and add it to the job
+    /// stream, in one transaction. The document is written first, through
+    /// [`DocumentStore::put`], so that a job in the stream has one.
+    ///
+    /// # Errors
+    ///
+    /// The server could not be reached or refused the write, and then there is
+    /// neither a record nor an entry.
+    pub async fn enqueue(&self, job_id: &JobId, created_at: RecordTime) -> Result<(), StoreError> {
+        let record = JobRecord {
+            created_at,
+            state: JobState::Queued,
+        };
+        let key = self.keys.record(job_id);
+        let mut connection = self.connections.get().await?;
+        let () = redis::pipe()
+            .atomic()
+            .cmd("HSET")
+            .arg(&key)
+            .arg(record.to_fields())
+            .ignore()
+            .cmd("EXPIRE")
+            .arg(&key)
+            .arg(self.job_ttl.as_secs())
+            .ignore()
+            .cmd("XADD")
+            .arg(self.keys.stream())
+            .arg("*")
+            .arg("job_id")
+            .arg(job_id.as_str())
+            .ignore()
+            .query_async(&mut connection)
+            .await?;
+        tracing::info!(job_id = %job_id, "the job is queued");
+        Ok(())
+    }
+
+    /// The job's record, or `None` if there is none or it has expired. Only the
+    /// record's key is read.
+    ///
+    /// # Errors
+    ///
+    /// The server could not be reached, or what is there is not a job record.
+    pub async fn record(&self, job_id: &JobId) -> Result<Option<JobRecord>, StoreError> {
+        let corrupt = |reason| StoreError::CorruptRecord {
+            job_id: job_id.clone(),
+            reason,
+        };
+        let mut connection = self.connections.get().await?;
+        let fields: HashMap<Vec<u8>, Vec<u8>> = redis::cmd("HGETALL")
+            .arg(self.keys.record(job_id))
+            .query_async(&mut connection)
+            .await
+            .map_err(|error| {
+                if error.code() == Some("WRONGTYPE") {
+                    corrupt("the key does not hold a hash".to_owned())
+                } else {
+                    StoreError::Server(error)
+                }
+            })?;
+        if fields.is_empty() {
+            return Ok(None);
+        }
+        JobRecord::from_fields(&fields).map(Some).map_err(corrupt)
+    }
+
+    /// Ask the server to answer.
+    ///
+    /// # Errors
+    ///
+    /// It did not.
+    pub async fn ping(&self) -> Result<(), StoreError> {
+        let mut connection = self.connections.get().await?;
+        let () = redis::cmd("PING").query_async(&mut connection).await?;
+        Ok(())
+    }
+
+    /// Create the workers' consumer group, from the start of the stream, if it is
+    /// not there; `true` when this created it. It looks first, because a full
+    /// server refuses `XGROUP CREATE` even when the group exists.
+    ///
+    /// # Errors
+    ///
+    /// The server could not be reached or refused to create the group.
+    pub async fn ensure_group(&self) -> Result<bool, StoreError> {
+        let stream = self.keys.stream();
+        let mut connection = self.connections.get().await?;
+        let groups = redis::cmd("XINFO")
+            .arg("GROUPS")
+            .arg(&stream)
+            .query_async::<StreamInfoGroupsReply>(&mut connection)
+            .await;
+        match groups {
+            Ok(reply) if reply.groups.iter().any(|group| group.name == GROUP) => {
+                return Ok(false);
+            }
+            Ok(_) => {}
+            // There is no stream yet.
+            Err(error) if error.detail().is_some_and(|d| d.contains("no such key")) => {}
+            Err(error) => return Err(error.into()),
+        }
+        let created = redis::cmd("XGROUP")
+            .arg("CREATE")
+            .arg(&stream)
+            .arg(GROUP)
+            // From the start, so that entries added before are delivered.
+            .arg("0")
+            .arg("MKSTREAM")
+            .query_async::<()>(&mut connection)
+            .await;
+        match created {
+            Ok(()) => Ok(true),
+            // Another process created it in between.
+            Err(error) if error.code() == Some("BUSYGROUP") => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+}

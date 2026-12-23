@@ -82,6 +82,14 @@ _Avoid_: server, backend, runtime
 An engine stand-in that answers like an engine without loading a recogniser.
 _Avoid_: mock, stub, fake engine
 
+**Job store**:
+Where the Kubernetes target keeps documents and jobs and hands jobs to workers: a Redis-compatible server and the layout on it (`docs/job-store.md`).
+_Avoid_: Redis, database, queue, cache
+
+**Stand-in worker**:
+A worker stand-in that moves a job through its life by the job store's layout, without parsing the document.
+_Avoid_: mock worker, fake worker, stub
+
 **Target**:
 A place the whole system is deployed. There are two: the Kubernetes target and the Modal target.
 _Avoid_: environment, platform, adapter, deployment
