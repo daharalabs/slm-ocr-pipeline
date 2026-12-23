@@ -113,21 +113,6 @@ Standing GPU clusters are out of reach, and the only real-GPU venue is Modal, wh
 
 A **job**, as the [OpenAPI document](contracts/openapi.yaml) describes it: the client submits one document as multipart and gets `202` with the job's ID and `Location`, reads its status (`queued`, `running`, then `succeeded`, `partial` or `failed`) until it is finished, then reads the result, Markdown and elements, on a target of either kind.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant C as Client
-    participant T as Target
-    C->>T: POST /v1/jobs
-    T-->>C: 202, job ID
-    loop until finished
-        C->>T: GET /v1/jobs/{id}
-        T-->>C: 200, status
-    end
-    C->>T: GET /v1/jobs/{id}/result
-    T-->>C: 200, result.v1
-```
-
 The contract was written before any implementation ([ADR 0006](docs/adr/0006-contracts-are-written-first.md)). Errors are Problem Details (RFC 9457) with a stable code, a status read never carries the result, and the [contract suite](docs/contract.md) holds any running target to all of it over HTTP: `just contract <base-url>`.
 
 ---
