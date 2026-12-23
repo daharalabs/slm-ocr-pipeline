@@ -23,12 +23,14 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from slm_ocr_contract.memory.documents import can_be_opened, document_type
+from slm_ocr_contract.memory.documents import count_pages, document_type
 
 # The limit on a document (C5).
 DOCUMENT_LIMIT = 10 * 1024 * 1024
 # The largest request body that is read (C14). A larger one is refused unread.
 BODY_ALLOWANCE = DOCUMENT_LIMIT + 64 * 1024
+# The most pages a PDF may have, unless another limit is given.
+PAGE_LIMIT = 500
 
 # How a job ends.
 Outcome = Literal["succeeded", "partial", "failed"]
@@ -155,7 +157,7 @@ async def _read_document(request: Request) -> bytes:
         await form.close()
 
 
-def _check(document: bytes) -> None:
+def _check(document: bytes, page_limit: int) -> None:
     """Refuse a document that gets no job, in the order the contract gives."""
     if len(document) > DOCUMENT_LIMIT:
         raise _too_large()
@@ -166,16 +168,24 @@ def _check(document: bytes) -> None:
             "unsupported_document_type",
             "The document's signature is not that of a PDF, a PNG or a JPEG.",
         )
-    if not can_be_opened(document, kind):
+    pages = count_pages(document, kind)
+    if pages is None:
         raise RefusalError(
             422,
             "unreadable_document",
-            "The document does not parse, or it is a PDF that needs a password.",
+            "The document does not parse, is a PDF that needs a password, or is an "
+            "image over the pixel limit.",
+        )
+    if pages > page_limit:
+        raise RefusalError(
+            422,
+            "too_many_pages",
+            f"The document has {pages} pages, more than the limit of {page_limit}.",
         )
 
 
 async def submit(request: Request) -> Response:
-    _check(await _read_document(request))
+    _check(await _read_document(request), request.app.state.page_limit)
     created_at = datetime.now(UTC)
     started_at = created_at + request.app.state.delay_before_running
     job = Job(
@@ -277,11 +287,13 @@ def create_app(
     outcome: Outcome = "succeeded",
     delay_before_running: float = 0.0,
     delay_before_end: float = 0.0,
+    page_limit: int = PAGE_LIMIT,
 ) -> Starlette:
     """The application, with no jobs yet.
 
     Every job ends with ``outcome``. It is queued for ``delay_before_running``
-    seconds and then running for ``delay_before_end`` seconds.
+    seconds and then running for ``delay_before_end`` seconds. A PDF of more
+    than ``page_limit`` pages is refused.
     """
     app = Starlette(
         routes=[
@@ -302,6 +314,7 @@ def create_app(
     app.state.outcome = outcome
     app.state.delay_before_running = timedelta(seconds=delay_before_running)
     app.state.delay_before_end = timedelta(seconds=delay_before_end)
+    app.state.page_limit = page_limit
     app.state.results = {
         name: (_EXAMPLES / file).read_bytes() for name, file in _RESULTS.items()
     }
