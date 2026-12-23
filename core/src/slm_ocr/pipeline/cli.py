@@ -529,6 +529,12 @@ def _parse(arguments: argparse.Namespace, transport: httpx.BaseTransport | None)
     options = _options(arguments)
     try:
         document = _document(arguments.file)
+    except OSError as error:
+        # The path is not quoted: with a header's quotes forgotten, what was
+        # taken for the document can be the header's secret.
+        _say(f"slm-ocr: the document cannot be read: {error.strerror or 'an error'}")
+        return 1
+    try:
         outcome = asyncio.run(_parsed(_pipeline(), options, document))
         _write(arguments, options, outcome)
     except (_CannotParseError, models.ModelError, OSError) as error:
