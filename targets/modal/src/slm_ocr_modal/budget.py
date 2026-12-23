@@ -46,10 +46,17 @@ DEFAULT_READER = "billing"
 # How long billing data may take to hold a session that has ended (C53).
 BILLING_DELAY = timedelta(hours=24)
 
+# How far the clock may be behind the latest time in the ledger.
+CLOCK_TOLERANCE = timedelta(minutes=5)
+
 
 class RefusedError(Exception):
     """A session that must not start, or a change to the ledger that must not be
     made. The message says why."""
+
+
+class AlreadyEndedError(RefusedError):
+    """The end of a session that the ledger already holds as ended."""
 
 
 def money(amount: Decimal) -> str:
@@ -254,7 +261,7 @@ def end_session(
         for index, session in enumerate(sessions):
             if session.id == session_id:
                 if session.ended is not None:
-                    raise RefusedError(f"session {session_id} has already ended")
+                    raise AlreadyEndedError(f"session {session_id} has already ended")
                 sessions[index] = session.model_copy(update={"ended": ended(session)})
                 _write(ledger, data.model_copy(update={"sessions": sessions}))
                 return
@@ -291,6 +298,26 @@ def modal_summary(cycle: datetime) -> CostSummary:
 def month_start(now: datetime) -> datetime:
     now = now.astimezone(UTC)
     return datetime(now.year, now.month, 1, tzinfo=UTC)
+
+
+def check_clock(ledger: LedgerData, now: datetime) -> None:
+    """Refuse a ``now`` that is behind the ledger. It could pick an earlier month,
+    whose spend says nothing of this one."""
+    times = [
+        moment
+        for session in ledger.sessions
+        for moment in (session.started, session.ended)
+        if moment is not None
+    ]
+    if times and (latest := max(times)) - now > CLOCK_TOLERANCE:
+        raise RefusedError(
+            f"the clock says {_utc(now)}, and the ledger holds a time of "
+            f"{_utc(latest)}; set the clock right"
+        )
+
+
+def _utc(moment: datetime) -> str:
+    return f"{moment.astimezone(UTC):%Y-%m-%d %H:%MZ}"
 
 
 def recent_sessions(ledger: LedgerData, now: datetime) -> list[Session]:
@@ -385,13 +412,17 @@ class Guard:
         _checked(ceiling, "the ceiling")
         budget = money(self.budget.budget)
         reserve = money(self.budget.reserve)
+        spent = ""
         try:
             # Reading and writing under one lock, so that two launchers cannot
             # both take the last of the budget.
             with _locked(self.ledger):
                 data = read_ledger(self.ledger)
                 now = self.clock()
+                # Before the reader, which would be asked for the wrong month.
+                check_clock(data, now)
                 spend = self._month_spend(data, now)
+                spent = money(spend)
                 if spend + ceiling <= self.budget.spendable:
                     session = Session(
                         id=uuid.uuid4().hex[:8],
@@ -409,8 +440,15 @@ class Guard:
                 f"refused: the month's spend is missing ({error}). This session's "
                 f"ceiling {money(ceiling)}, budget {budget}, reserve {reserve}."
             ) from error
+        # Only the write is left to fail so: the reads refuse by themselves.
+        except OSError as error:
+            raise RefusedError(
+                f"refused: the session could not be written to the ledger "
+                f"{self.ledger} ({error}). The month's spend {spent}, this session's "
+                f"ceiling {money(ceiling)}, budget {budget}, reserve {reserve}."
+            ) from error
         raise RefusedError(
-            f"refused: the month's spend {money(spend)} plus this session's ceiling "
+            f"refused: the month's spend {spent} plus this session's ceiling "
             f"{money(ceiling)} would pass the budget {budget} less the reserve "
             f"{reserve}."
         )

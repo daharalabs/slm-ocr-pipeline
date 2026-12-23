@@ -3,8 +3,8 @@
 It starts nothing on Modal and, unless asked to, writes nothing. Asked to, it
 creates the ledger, records this month's spend outside the ledger's sessions, or
 ends a session whose launcher is gone. It exits with 0; 1 if the guard would
-refuse every session, or a change could not be made; 2 for a wrong command line
-or setting.
+allow no session, not one with a ceiling of a cent, or a change could not be
+made; 2 for a wrong command line or setting.
 """
 
 import argparse
@@ -26,6 +26,7 @@ from slm_ocr_modal.budget import (
     Guard,
     RefusedError,
     Session,
+    check_clock,
     create_ledger,
     end_session,
     guard_from_environment,
@@ -156,8 +157,10 @@ def _report(
             )
 
     spend: Decimal | None = None
+    allowed = Decimal(0)
     try:
         data = read_ledger(guard.ledger)
+        check_clock(data, now)
         if billing:
             say("sessions the billing data may not hold yet, which are added:")
             _list(recent_sessions(data, now), say)
@@ -188,7 +191,7 @@ def _report(
             say(f"Modal's rates now, to compare the prices with:\n{rates()}")
         except Exception as error:
             say(f"Modal's rates could not be read: {type(error).__name__}: {error}")
-    return 0 if spend is not None else 1
+    return 0 if allowed else 1
 
 
 def _list(sessions: Sequence[Session], say: Callable[[str], None]) -> None:

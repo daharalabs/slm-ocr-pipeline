@@ -1,6 +1,7 @@
 """The guard, with a stand-in reader, and a clock of its own (C53)."""
 
 import json
+import tempfile
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -258,3 +259,65 @@ def test_a_ceiling_that_is_no_amount_refuses(ledger: Path, ceiling: str) -> None
         guard(ledger).admit("engine", Decimal(ceiling), LIMIT)
 
     assert read_ledger(ledger).sessions == []
+
+
+@pytest.mark.parametrize(
+    ("behind", "fits"),
+    [
+        (timedelta(minutes=5), True),
+        (timedelta(minutes=5, seconds=1), False),
+        # It would read November, where the sessions of December are not.
+        (timedelta(days=30), False),
+    ],
+)
+def test_a_clock_behind_the_ledger_refuses(
+    ledger: Path, behind: timedelta, fits: bool
+) -> None:
+    guard(ledger).admit("engine", Decimal(1), LIMIT)
+    behind_it = guard(ledger, clock=Clock(NOW - behind))
+
+    if fits:
+        behind_it.admit("engine", Decimal(1), LIMIT)
+    else:
+        with pytest.raises(RefusedError) as refused:
+            behind_it.admit("engine", Decimal(1), LIMIT)
+        message = str(refused.value)
+        assert "clock" in message
+        assert "2026-12-24 12:00Z" in message
+        assert "ceiling $1.00" in message
+
+    assert len(read_ledger(ledger).sessions) == (2 if fits else 1)
+
+
+def test_a_clock_behind_the_end_of_a_session_refuses(ledger: Path) -> None:
+    clock = Clock()
+    session = guard(ledger, clock=clock).admit("engine", Decimal(1), LIMIT)
+    clock.now = NOW + LIMIT
+    guard(ledger, clock=clock).end(session)
+    clock.now = NOW + timedelta(minutes=20)
+
+    with pytest.raises(RefusedError, match="2026-12-24 12:30Z"):
+        guard(ledger, clock=clock).admit("engine", Decimal(1), LIMIT)
+
+
+def test_a_ledger_that_cannot_be_written_refuses(
+    ledger: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = ledger.read_bytes()
+
+    def read_only(**options: object) -> tuple[int, str]:
+        raise PermissionError("the directory is read-only")
+
+    monkeypatch.setattr(tempfile, "mkstemp", read_only)
+
+    with pytest.raises(RefusedError) as refused:
+        guard(ledger, "10").admit("engine", Decimal("1.50"), LIMIT)
+
+    message = str(refused.value)
+    assert "could not be written" in message
+    assert "the directory is read-only" in message
+    assert "month's spend $10.00" in message
+    assert "ceiling $1.50" in message
+    assert "budget $50.00" in message
+    assert "reserve $5.00" in message
+    assert ledger.read_bytes() == before

@@ -1,6 +1,7 @@
 """``just modal-spend``, and the settings the guard takes from the environment."""
 
 import io
+import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -174,14 +175,16 @@ def test_with_the_ledger_reader_it_asks_modal_nothing(
     assert read_ledger(ledger).outside_spend == {"2026-12": Decimal("3.50")}
 
 
+@pytest.mark.parametrize("budget", ["10", "17.34", "17.349"])
 def test_over_the_budget_it_allows_nothing(
-    modal_spend: Callable[..., Run],
+    modal_spend: Callable[..., Run], budget: str
 ) -> None:
+    """Spent past, spent to the cent, and less than a cent left."""
     modal_spend("--create-ledger")
 
-    run = modal_spend(environment={"SLM_OCR_MODAL_BUDGET": "10"})
+    run = modal_spend(environment={"SLM_OCR_MODAL_BUDGET": budget})
 
-    assert run.status == 0
+    assert run.status == 1
     assert "a ceiling of up to $0.00" in run.output
 
 
@@ -286,6 +289,17 @@ def test_the_ledger_is_in_the_home_directory(home: Path) -> None:
     assert default_ledger_path() == home / ".config" / "slm-ocr" / "modal-ledger.json"
 
 
+def test_a_cent_left_is_something_to_allow(
+    modal_spend: Callable[..., Run],
+) -> None:
+    modal_spend("--create-ledger")
+
+    run = modal_spend(environment={"SLM_OCR_MODAL_BUDGET": "17.35"})
+
+    assert run.status == 0
+    assert "a ceiling of up to $0.01" in run.output
+
+
 def test_the_command_runs(home: Path) -> None:
     """As the recipe runs it, with the ledger reader, so that nothing is asked
     of Modal."""
@@ -295,6 +309,9 @@ def test_the_command_runs(home: Path) -> None:
             "HOME": str(home),
             "USERPROFILE": str(home),
             "SLM_OCR_MODAL_SPEND_READER": "ledger",
+            # The guard rails of conftest.py, which `env` would otherwise drop.
+            "MODAL_SERVER_URL": os.environ["MODAL_SERVER_URL"],
+            "MODAL_CONFIG_PATH": os.environ["MODAL_CONFIG_PATH"],
         },
         capture_output=True,
         encoding="utf-8",
@@ -328,3 +345,17 @@ def test_what_the_guard_would_allow_is_not_rounded_up(
     # 32.655 is left: a session of $32.66 would be refused.
     assert "a ceiling of up to $32.65" in run.output
     assert "metered $12.35" in run.output
+
+
+def test_a_clock_behind_the_ledger_says_the_guard_would_refuse(
+    modal_spend: Callable[..., Run], ledger: Path
+) -> None:
+    modal_spend("--create-ledger")
+    guard = Guard(ledger, BillingSpendReader(summary), clock=lambda: NOW)
+    guard.admit("engine", Decimal("2"), LIMIT)
+
+    run = modal_spend(now=NOW - timedelta(days=30))
+
+    assert run.status == 1
+    assert "would refuse every session: the clock" in run.output
+    assert "ceiling of up to" not in run.output

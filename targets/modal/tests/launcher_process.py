@@ -36,8 +36,12 @@ class Summary(NamedTuple):
 def main(
     ledger: str, markers: str, name: str, limit: str, budget: str, *mode: str
 ) -> int:
-    # A shell that runs the tests in the background may have it ignored.
+    # A shell that runs the tests in the background, or nohup, may have them
+    # ignored.
     signal.signal(signal.SIGINT, signal.default_int_handler)
+    for each in signal.Signals:
+        if each.name in ("SIGTERM", "SIGHUP"):
+            signal.signal(each, signal.SIG_DFL)
     directory = Path(markers)
 
     def mark(event: str) -> None:

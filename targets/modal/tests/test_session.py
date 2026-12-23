@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Generator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -39,7 +40,7 @@ class NothingSpent:
 
 
 class Time:
-    """A clock that only sleeping moves."""
+    """A wall clock and a monotonic one that only sleeping moves."""
 
     def __init__(self) -> None:
         self.now = NOW
@@ -47,6 +48,9 @@ class Time:
 
     def clock(self) -> datetime:
         return self.now
+
+    def monotonic(self) -> float:
+        return self.slept.total_seconds()
 
     def sleep(self, seconds: float) -> None:
         self.now += timedelta(seconds=seconds)
@@ -68,6 +72,7 @@ class StandInApp:
         self.ledger = ledger
         self.start_failure = start_failure
         self.starting_takes = starting_takes
+        self.stopping_takes: Callable[[], None] | None = None
         self.events: list[str] = []
         self.ledger_at_start: LedgerData | None = None
 
@@ -82,6 +87,8 @@ class StandInApp:
         try:
             yield ["https://stand-in.modal.run"]
         finally:
+            if self.stopping_takes is not None:
+                self.stopping_takes()
             self.events.append("stopped")
 
 
@@ -113,6 +120,47 @@ def test_the_app_runs_until_the_limit_and_is_stopped(ledger: Path) -> None:
     assert "$0.19" in printed
 
 
+def test_a_clock_stepped_back_does_not_lengthen_the_session(ledger: Path) -> None:
+    at, app = Time(), StandInApp(ledger)
+
+    def sleep(seconds: float) -> None:
+        if not at.slept:
+            at.now -= timedelta(hours=1)
+        at.sleep(seconds)
+
+    ending = launch(
+        app,
+        guard(ledger, at),
+        timedelta(minutes=10),
+        sleep=sleep,
+        monotonic=at.monotonic,
+        out=io.StringIO(),
+    )
+
+    assert ending == "limit"
+    assert at.slept == timedelta(minutes=10)
+
+
+def test_a_machine_that_slept_through_the_limit_stops_the_app(ledger: Path) -> None:
+    """The monotonic clock may stand still while the machine sleeps."""
+    at, app = Time(), StandInApp(ledger)
+
+    def sleep_the_machine(seconds: float) -> None:
+        at.sleep(3600)
+
+    ending = launch(
+        app,
+        guard(ledger, at),
+        timedelta(minutes=10),
+        sleep=sleep_the_machine,
+        monotonic=lambda: 0.0,
+        out=io.StringIO(),
+    )
+
+    assert ending == "limit"
+    assert at.slept == timedelta(hours=1)
+
+
 def test_the_session_is_in_the_ledger_before_the_app_starts(ledger: Path) -> None:
     at, app = Time(), StandInApp(ledger)
 
@@ -139,7 +187,7 @@ def test_an_interrupt_stops_the_app(ledger: Path) -> None:
 
     assert ending == "interrupt"
     assert app.events == ["started", "stopped"]
-    assert "Ctrl-C" in out.getvalue()
+    assert "interrupted" in out.getvalue()
     [session] = read_ledger(ledger).sessions
     assert session.ended == NOW + timedelta(seconds=2)
 
@@ -156,6 +204,130 @@ def test_an_interrupt_while_the_app_starts_ends_the_session(ledger: Path) -> Non
     ending = launch(app, guard(ledger, at), sleep=at.sleep, out=io.StringIO())
 
     assert ending == "interrupt"
+    [session] = read_ledger(ledger).sessions
+    assert session.ended is not None
+
+
+STOP_SIGNALS = [each for each in signal.Signals if each.name in ("SIGTERM", "SIGHUP")]
+
+
+@pytest.fixture
+def handled() -> Generator[list[int]]:
+    """Handlers of the test's own for the signals that stop a launch, so that
+    one sent by a test never ends the test run. Gives the signals they got."""
+    got: list[int] = []
+
+    def handler(number: int, frame: object) -> None:
+        got.append(number)
+
+    previous = {each: signal.signal(each, handler) for each in STOP_SIGNALS}
+    yield got
+    for each, before in previous.items():
+        signal.signal(each, before)
+
+
+def handlers() -> list[object]:
+    return [signal.getsignal(each) for each in STOP_SIGNALS]
+
+
+@pytest.mark.parametrize("sent", STOP_SIGNALS)
+def test_a_signal_that_ends_a_process_stops_the_app(
+    ledger: Path, handled: list[int], sent: signal.Signals
+) -> None:
+    at, app, out = Time(), StandInApp(ledger), io.StringIO()
+    before = handlers()
+
+    def send(seconds: float) -> None:
+        at.sleep(2)
+        signal.raise_signal(sent)
+
+    ending = launch(app, guard(ledger, at), sleep=send, out=out)
+
+    assert ending == "interrupt"
+    assert app.events == ["started", "stopped"]
+    assert handled == []
+    assert handlers() == before
+    [session] = read_ledger(ledger).sessions
+    assert session.ended == NOW + timedelta(seconds=2)
+
+
+def test_the_handlers_are_restored_after_a_launch_that_fails(
+    ledger: Path, handled: list[int]
+) -> None:
+    at = Time()
+    app = StandInApp(ledger, start_failure=RuntimeError("image build failed"))
+    before = handlers()
+
+    with pytest.raises(RuntimeError):
+        launch(app, guard(ledger, at), sleep=at.sleep, out=io.StringIO())
+
+    assert handlers() == before
+
+
+def test_a_second_signal_does_not_cut_the_stop_short(
+    ledger: Path, handled: list[int]
+) -> None:
+    """A closed terminal can send SIGHUP twice."""
+    at, app = Time(), StandInApp(ledger)
+    app.stopping_takes = lambda: signal.raise_signal(signal.SIGTERM)
+
+    def send(seconds: float) -> None:
+        at.sleep(seconds)
+        signal.raise_signal(signal.SIGTERM)
+
+    ending = launch(app, guard(ledger, at), sleep=send, out=io.StringIO())
+
+    assert ending == "interrupt"
+    assert app.events == ["started", "stopped"]
+
+
+def test_an_ignored_signal_stays_ignored(ledger: Path, handled: list[int]) -> None:
+    """As under ``nohup``, which keeps the launcher running to its limit."""
+    at, app = Time(), StandInApp(ledger)
+    for each in STOP_SIGNALS:
+        signal.signal(each, signal.SIG_IGN)
+
+    def send(seconds: float) -> None:
+        for each in STOP_SIGNALS:
+            signal.raise_signal(each)
+        at.sleep(seconds)
+
+    assert launch(app, guard(ledger, at), sleep=send, out=io.StringIO()) == "limit"
+    assert handlers() == [signal.SIG_IGN for _ in STOP_SIGNALS]
+
+
+def test_a_launch_outside_the_main_thread_leaves_the_handlers(
+    ledger: Path, handled: list[int]
+) -> None:
+    """Python sets signal handlers from the main thread only."""
+    at, app = Time(), StandInApp(ledger)
+
+    with ThreadPoolExecutor(max_workers=1) as thread:
+        ending = thread.submit(
+            launch, app, guard(ledger, at), sleep=at.sleep, out=io.StringIO()
+        ).result()
+
+    assert ending == "limit"
+
+
+class GoneTerminal(io.StringIO):
+    def write(self, text: str) -> int:
+        raise OSError("the terminal is gone")
+
+
+def test_output_that_cannot_be_written_does_not_stop_the_stop_path(
+    ledger: Path, handled: list[int]
+) -> None:
+    at, app = Time(), StandInApp(ledger)
+
+    def send(seconds: float) -> None:
+        at.sleep(seconds)
+        signal.raise_signal(signal.SIGTERM)
+
+    ending = launch(app, guard(ledger, at), sleep=send, out=GoneTerminal())
+
+    assert ending == "interrupt"
+    assert app.events == ["started", "stopped"]
     [session] = read_ledger(ledger).sessions
     assert session.ended is not None
 
@@ -183,7 +355,7 @@ def test_an_app_that_fails_to_start_is_in_the_ledger(ledger: Path) -> None:
     assert session.ended == NOW
 
 
-def test_an_end_that_cannot_be_recorded_leaves_the_session_open(
+def test_an_end_that_cannot_be_recorded_is_said_without_hiding_the_ending(
     ledger: Path,
 ) -> None:
     at, app, out = Time(), StandInApp(ledger), io.StringIO()
@@ -192,10 +364,35 @@ def test_an_end_that_cannot_be_recorded_leaves_the_session_open(
         ledger.write_text("spoilt")
         at.sleep(seconds)
 
-    launch(app, guard(ledger, at), sleep=spoil, out=out)
+    ending = launch(app, guard(ledger, at), sleep=spoil, out=out)
+
+    assert ending == "limit"
+    assert app.events == ["started", "stopped"]
+    assert "was not recorded: the ledger" in out.getvalue()
+    assert "stays open" not in out.getvalue()
+
+
+def test_a_session_ended_while_its_launcher_ran_is_not_an_error(
+    ledger: Path,
+) -> None:
+    """As ``just modal-spend --end-session`` on a live session would."""
+    at, app, out = Time(), StandInApp(ledger), io.StringIO()
+    ended_by_hand = guard(ledger, at)
+
+    def end_it(seconds: float) -> None:
+        [session] = read_ledger(ledger).sessions
+        if session.ended is None:
+            ended_by_hand.end(session.id)
+        at.sleep(seconds)
+
+    launch(app, guard(ledger, at), sleep=end_it, out=out)
 
     assert app.events == ["started", "stopped"]
-    assert "stays open" in out.getvalue()
+    printed = out.getvalue()
+    assert "was already ended in the ledger" in printed
+    assert "not recorded" not in printed
+    [session] = read_ledger(ledger).sessions
+    assert session.ended == NOW
 
 
 @pytest.mark.parametrize(
@@ -329,8 +526,10 @@ def test_a_killed_launcher_is_in_the_ledger(launchers: Launchers) -> None:
     assert session.ended is None
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="no SIGINT to a process")
-def test_ctrl_c_stops_a_running_launcher(launchers: Launchers) -> None:
+@pytest.mark.skipif(sys.platform == "win32", reason="no signals to a process")
+@pytest.mark.parametrize("name", ["SIGINT", "SIGTERM", "SIGHUP"])
+def test_ctrl_c_stops_a_running_launcher(launchers: Launchers, name: str) -> None:
+    """And so do ``kill`` and a closed terminal."""
     process = launchers.start("a", limit=1800, budget="50")
     launchers.wait_for("started-a")
     # The URL is printed once the app is up, which is after the marker.
@@ -338,11 +537,11 @@ def test_ctrl_c_stops_a_running_launcher(launchers: Launchers) -> None:
     while "stand-in.modal.run" not in (line := process.stdout.readline()):
         assert line, "the launcher ended before it printed its URL"
 
-    process.send_signal(signal.SIGINT)
+    process.send_signal(signal.Signals[name])
     output, _ = process.communicate(timeout=60)
 
     assert process.returncode == 0, output
-    assert "Ctrl-C" in output
+    assert "interrupted" in output
     assert (launchers.markers / "stopped-a").exists()
     [session] = read_ledger(launchers.ledger).sessions
     assert session.ended is not None
@@ -427,3 +626,36 @@ def test_a_modal_app_runs_ephemerally_and_gives_its_urls(
     assert events == ["started", "stopped"]
     assert "slm-ocr-test" in out.getvalue()
     assert "https://served.modal.run" in out.getvalue()
+
+
+@pytest.mark.parametrize("added", ["function", "class"])
+def test_what_is_added_after_a_modal_app_is_checked_is_not_started(
+    ledger: Path, monkeypatch: pytest.MonkeyPatch, added: str
+) -> None:
+    app, _ = modal_app()
+    started: list[str] = []
+
+    @contextmanager
+    def run() -> Generator[modal.App]:
+        started.append("started")
+        yield app
+
+    monkeypatch.setattr(app, "run", run)
+    checked = ModalApp(app, [ENGINE])
+    if added == "function":
+        app.function(serialized=True, name="extra", gpu="A100")(serve)
+    else:
+
+        @app.cls(serialized=True)
+        class Extra:
+            @modal.method()
+            def run(self) -> None: ...
+
+    at = Time()
+
+    with pytest.raises(RefusedError, match="xtra"):
+        launch(checked, guard(ledger, at), sleep=at.sleep, out=io.StringIO())
+
+    assert started == []
+    [session] = read_ledger(ledger).sessions
+    assert session.ended == NOW

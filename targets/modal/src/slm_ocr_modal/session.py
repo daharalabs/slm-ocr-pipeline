@@ -1,24 +1,28 @@
 """The launcher every spending command goes through (C52).
 
 It runs an app as an *ephemeral* app, never a deployed one, after the budget
-guard has let the session through, and stops it at the session limit or on
-Ctrl-C.
+guard has let the session through, and stops it at the session limit, on Ctrl-C,
+or when asked to end by SIGTERM or SIGHUP.
 
 A **session** is one such run. Its ceiling is in the ledger before the app
 starts, so it counts even if the launcher is killed.
 """
 
+import signal
 import sys
+import threading
 import time
 import warnings
 from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
 from datetime import timedelta
+from types import FrameType
 from typing import Literal, Protocol, TextIO, cast
 
 import modal
 
 from slm_ocr_modal.budget import (
+    AlreadyEndedError,
     FunctionResources,
     Guard,
     RefusedError,
@@ -34,6 +38,12 @@ MAX_SCALEDOWN_WINDOW = 300
 # The longest one sleep, so that a machine that slept through the limit stops
 # the app soon after it wakes.
 _TICK_SECONDS = 5.0
+
+# Besides Ctrl-C, what asks a launcher to end: ``kill``, a supervisor or a
+# command's timeout, and a closed terminal (SIGHUP, which Windows lacks).
+_STOP_SIGNALS = tuple(
+    each for each in signal.Signals if each.name in ("SIGTERM", "SIGHUP")
+)
 
 Ending = Literal["limit", "interrupt"]
 
@@ -81,13 +91,17 @@ class ModalApp:
         self._app = app
         self.name = app.name or "(unnamed)"
         self.functions = tuple(functions)
-        registered, classes = _registered(app)
+        self._check()
+
+    def _check(self) -> None:
+        """Refuse an app that holds anything ``functions`` does not price."""
+        registered, classes = _registered(self._app)
         if classes:
             raise RefusedError(
                 f"the app has a class ({', '.join(classes)}); the launcher prices "
                 "functions only"
             )
-        declared = sorted(function.name for function in functions)
+        declared = sorted(function.name for function in self.functions)
         if declared != sorted(registered):
             raise RefusedError(
                 f"the app's functions are {sorted(registered)}, and the resources "
@@ -96,6 +110,8 @@ class ModalApp:
 
     @contextmanager
     def run(self) -> Generator[list[str]]:
+        # Again, as the app can have been added to since.
+        self._check()
         # `detach` is left off, so Modal also stops the app if this process dies.
         with self._app.run():
             functions, _ = _registered(self._app)
@@ -132,21 +148,58 @@ def _check_limits(app: LaunchableApp, limit: timedelta) -> None:
             )
 
 
+@contextmanager
+def _signals_as_interrupts() -> Generator[None]:
+    """Make the first of ``_STOP_SIGNALS`` to arrive raise ``KeyboardInterrupt``,
+    as Ctrl-C does, and restore the handlers on the way out.
+
+    A later one is dropped, so that it does not cut short the stop that the first
+    began. One that is ignored stays so, as under ``nohup``.
+    """
+    # Python sets handlers from the main thread only.
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    interrupted = False
+
+    def interrupt(number: int, frame: FrameType | None) -> None:
+        nonlocal interrupted
+        if not interrupted:
+            interrupted = True
+            raise KeyboardInterrupt
+
+    previous = {
+        each: signal.signal(each, interrupt)
+        for each in _STOP_SIGNALS
+        if signal.getsignal(each) != signal.SIG_IGN
+    }
+    try:
+        yield
+    finally:
+        for each, handler in previous.items():
+            # None stands for a handler that was not set from Python.
+            signal.signal(each, signal.SIG_DFL if handler is None else handler)
+
+
 def launch(
     app: LaunchableApp,
     guard: Guard,
     limit: timedelta = DEFAULT_LIMIT,
     *,
     sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
     out: TextIO | None = None,
 ) -> Ending:
     """Run ``app`` until ``limit`` has passed since it was asked to start, or
-    until Ctrl-C, and say which. Raises ``RefusedError``, before anything starts, for
-    a session that breaks a rule or does not fit in the budget."""
+    until Ctrl-C, SIGTERM or SIGHUP, and say which. Raises ``RefusedError``,
+    before anything starts, for a session that breaks a rule or does not fit in
+    the budget."""
     stream = out or sys.stdout
 
     def say(line: str) -> None:
-        print(line, file=stream, flush=True)
+        # A terminal that has closed must not change how the app is left.
+        with suppress(OSError):
+            print(line, file=stream, flush=True)
 
     _check_limits(app, limit)
     try:
@@ -157,38 +210,47 @@ def launch(
             f"spend was not read; budget {money(guard.budget.budget)}, reserve "
             f"{money(guard.budget.reserve)}."
         ) from error
-    session = guard.admit(app.name, ceiling, limit)
-    try:
-        deadline = guard.clock() + limit
-        say(
-            f"session {session}: starting {app.name} for at most {limit}, ceiling "
-            f"{money(ceiling)}, recorded in {guard.ledger}"
-        )
-        with app.run() as urls:
-            # Caught in here, so that the app is left the ordinary way, whatever
-            # its context does with an interrupt.
-            try:
-                say(f"{app.name} is running; Ctrl-C stops it")
-                for url in urls:
-                    say(f"  {url}")
-                while (left := (deadline - guard.clock()).total_seconds()) > 0:
-                    sleep(min(left, _TICK_SECONDS))
-            except KeyboardInterrupt:
-                say("Ctrl-C: stopping")
-                return "interrupt"
-            say("the session limit is reached: stopping")
-        return "limit"
-    except KeyboardInterrupt:
-        say("Ctrl-C while the app was starting or stopping")
-        return "interrupt"
-    finally:
+    with _signals_as_interrupts():
+        session = guard.admit(app.name, ceiling, limit)
         try:
-            guard.end(session)
-        # A failure here must not hide why the session ended.
-        except (RefusedError, OSError) as error:
+            # Two deadlines, and the first reached stops the app: the wall clock
+            # counts time the machine slept, and the monotonic one cannot be set
+            # back.
+            deadline = guard.clock() + limit
+            monotonic_deadline = monotonic() + limit.total_seconds()
+
+            def left() -> float:
+                wall = (deadline - guard.clock()).total_seconds()
+                return min(wall, monotonic_deadline - monotonic())
+
             say(
-                f"session {session} could not be recorded as ended, so it stays open "
-                f"in the ledger: {error}"
+                f"session {session}: starting {app.name} for at most {limit}, ceiling "
+                f"{money(ceiling)}, recorded in {guard.ledger}"
             )
-        else:
-            say(f"session {session} ended")
+            with app.run() as urls:
+                # Caught in here, so that the app is left the ordinary way, whatever
+                # its context does with an interrupt.
+                try:
+                    say(f"{app.name} is running; Ctrl-C stops it")
+                    for url in urls:
+                        say(f"  {url}")
+                    while (seconds := left()) > 0:
+                        sleep(min(seconds, _TICK_SECONDS))
+                except KeyboardInterrupt:
+                    say("interrupted: stopping")
+                    return "interrupt"
+                say("the session limit is reached: stopping")
+            return "limit"
+        except KeyboardInterrupt:
+            say("interrupted while the app was starting or stopping")
+            return "interrupt"
+        finally:
+            try:
+                guard.end(session)
+            except AlreadyEndedError:
+                say(f"session {session} was already ended in the ledger")
+            # A failure here must not hide why the session ended.
+            except (RefusedError, OSError) as error:
+                say(f"the end of session {session} was not recorded: {error}")
+            else:
+                say(f"session {session} ended")

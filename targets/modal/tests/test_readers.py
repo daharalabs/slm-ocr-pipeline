@@ -16,6 +16,7 @@ from slm_ocr_modal.budget import (
     Guard,
     LedgerSpendReader,
     RefusedError,
+    Session,
     SpendReader,
     create_ledger,
     modal_summary,
@@ -64,22 +65,22 @@ def month_spend(reader: SpendReader, ledger: Path, now: datetime) -> Decimal:
     return reader.month_spend(read_ledger(ledger), now)
 
 
-def run_session(
-    ledger: Path,
-    clock: Clock,
-    ceiling: str,
-    *,
-    started: datetime,
-    ended: datetime | None,
+def add_session(
+    ledger: Path, ceiling: str, *, started: datetime, ended: datetime | None
 ) -> None:
-    """A session in the ledger with these times, admitted whatever the budget."""
-    free = Guard(ledger, BillingSpendReader(Billing()), clock=clock)
-    clock.now = started
-    session = free.admit("engine", Decimal(ceiling), LIMIT)
-    if ended is not None:
-        clock.now = ended
-        free.end(session)
-    clock.now = NOW
+    """A session in the ledger with these times, written as it is: the sessions of
+    a test do not come in the order of their times."""
+    data = read_ledger(ledger)
+    session = Session(
+        id=ceiling,
+        app="engine",
+        started=started,
+        limit_seconds=1800,
+        ceiling=Decimal(ceiling),
+        ended=ended,
+    )
+    sessions = [*data.sessions, session]
+    ledger.write_text(data.model_copy(update={"sessions": sessions}).model_dump_json())
 
 
 def test_the_billing_reader_asks_for_the_month_and_takes_the_metered_cost(
@@ -94,16 +95,15 @@ def test_the_billing_reader_asks_for_the_month_and_takes_the_metered_cost(
 def test_the_billing_reader_adds_open_and_recently_ended_sessions(
     ledger: Path,
 ) -> None:
-    clock = Clock()
     hour = timedelta(hours=1)
-    run_session(ledger, clock, "1", started=NOW - hour, ended=None)
-    run_session(ledger, clock, "2", started=NOW - DAY, ended=NOW - DAY + hour)
+    add_session(ledger, "1", started=NOW - hour, ended=None)
+    add_session(ledger, "2", started=NOW - DAY, ended=NOW - DAY + hour)
     # Ended just under 24 hours ago, and just 24 hours ago.
     edge = NOW - DAY + timedelta(seconds=1)
-    run_session(ledger, clock, "4", started=edge - hour, ended=edge)
-    run_session(ledger, clock, "8", started=NOW - DAY - hour, ended=NOW - DAY)
+    add_session(ledger, "4", started=edge - hour, ended=edge)
+    add_session(ledger, "8", started=NOW - DAY - hour, ended=NOW - DAY)
     # Open since last month, so still counted: its end is not known.
-    run_session(ledger, clock, "16", started=NOW - 40 * DAY, ended=None)
+    add_session(ledger, "16", started=NOW - 40 * DAY, ended=None)
 
     spend = month_spend(BillingSpendReader(Billing("100")), ledger, NOW)
 
@@ -188,10 +188,9 @@ def test_a_session_across_the_months_end_counts_in_both(ledger: Path) -> None:
     after = datetime(2027, 1, 1, 0, 10, tzinfo=UTC)
     for moment in (before, after):
         record_outside_spend(ledger, Decimal(0), moment)
-    clock = Clock()
-    run_session(ledger, clock, "1", started=before, ended=after)
+    add_session(ledger, "1", started=before, ended=after)
     # Open: it could have run to its limit, past midnight.
-    run_session(ledger, clock, "2", started=before, ended=None)
+    add_session(ledger, "2", started=before, ended=None)
 
     assert month_spend(LedgerSpendReader(), ledger, before) == Decimal(3)
     assert month_spend(LedgerSpendReader(), ledger, after) == Decimal(3)
