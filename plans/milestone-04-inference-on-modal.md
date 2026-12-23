@@ -266,11 +266,11 @@ Spends GPU: planned about 45 minutes, $0.79; ceiling $2.24. Runs only after the 
 - `docs/modal.md`: a table of the three engines' cold-start timelines, with hardware, versions and commands, and the milestone's actual spend against this file's estimate.
 - Update the README's status and link `docs/modal.md`.
 - Mark this file's tasks done, then set the version (owner question 11) in `core/pyproject.toml`, `services/api/Cargo.toml` and, if milestone 7 has added it by then, `services/api-check/Cargo.toml`, and update `uv.lock` and `Cargo.lock`, following `CONTRIBUTING.md`'s release steps. `contract-suite/` and `targets/modal/` stay at `0.0.0`.
-- Name the milestone in the release's title (owner question 11): the title is the subject of the annotated tag, such as `vX.Y.0: milestone 4, Inference on Modal`. Milestone 7's task 7.7 changes `.github/workflows/release.yml` to read that subject; if it has not merged when this task runs, this task makes the same change (fetch the tag object; fail on a tag that is not annotated or whose subject does not begin with the tag's name) and updates `CONTRIBUTING.md`'s release steps.
+- Name the milestone in the release's title (owner question 11): tag with an annotated tag whose subject is, for example, `vX.Y.0: milestone 4, Inference on Modal`. Issue #84 changes `.github/workflows/release.yml` to read that subject, before either track's first close; this task depends on it.
 
 **Accept when**
 - Milestone 4 has no open issues other than this one, which the pull request closes.
 - No app of this project is running on Modal, shown by `modal app list`, and the Volumes are the two named here.
 - `just release-notes` lists the milestone's changes.
-- `release.yml` titles a release with the subject of its annotated tag; if this task made that change, the pull request shows the title step giving the subject of an annotated tag and failing for a lightweight one.
+- The release is titled with its annotated tag's subject, through #84's workflow.
 - After the owner merges and tags, the release exists with generated notes, and its title names milestone 4.
