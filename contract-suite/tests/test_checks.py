@@ -11,7 +11,11 @@ import httpx
 import pytest
 from jsonschema import ValidationError
 
-from slm_ocr_contract.suite.checks import CONTRACTS, check_response
+from slm_ocr_contract.suite.checks import (
+    CONTRACTS,
+    check_response,
+    check_transitions,
+)
 
 ACCEPTED = {"job_id": "j1", "status": "queued"}
 JOB = {
@@ -101,3 +105,43 @@ def test_a_result_is_checked_against_the_result_schema() -> None:
     check_response(result, "get", "/v1/jobs/{job_id}/result")
     with pytest.raises(ValidationError):
         check_response(unfinished, "get", "/v1/jobs/{job_id}/result")
+
+
+@pytest.mark.parametrize(
+    "statuses",
+    [
+        ["queued", "queued", "running", "running", "succeeded", "succeeded"],
+        # A client that polls may not see every state.
+        ["queued", "succeeded"],
+        ["queued", "partial"],
+        ["queued", "failed"],
+        ["running", "partial"],
+    ],
+    ids=["every-state", "skip-running", "skip-to-partial", "fail-unrun", "partial"],
+)
+def test_states_that_follow_the_transitions_are_allowed(statuses: list[str]) -> None:
+    check_transitions(statuses)
+
+
+@pytest.mark.parametrize(
+    "statuses",
+    [
+        ["queued", "succeeded", "running"],
+        ["running", "queued"],
+        ["partial", "succeeded"],
+        ["succeeded", "failed"],
+        ["failed", "running"],
+        ["queued", "running", "queued", "succeeded"],
+    ],
+    ids=[
+        "succeeded-to-running",
+        "running-to-queued",
+        "partial-to-succeeded",
+        "succeeded-to-failed",
+        "failed-to-running",
+        "back-in-the-middle",
+    ],
+)
+def test_a_step_that_no_transitions_lead_to_is_refused(statuses: list[str]) -> None:
+    with pytest.raises(AssertionError):
+        check_transitions(statuses)

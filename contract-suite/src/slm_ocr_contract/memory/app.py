@@ -1,15 +1,18 @@
 """The in-memory implementation: a Starlette application.
 
 It implements ``contracts/openapi.yaml`` with no engine and no storage, so that
-the contract suite has something to run against.
+the contract suite has something to run against. No document is worked on: every
+job ends with the outcome given at startup, after the delays given there, and a
+result is one of the examples in ``contracts/examples/valid/``.
 """
 
 import uuid
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
-from typing import cast
+from pathlib import Path
+from typing import Literal, cast
 
 from python_multipart.multipart import parse_options_header
 from starlette.applications import Starlette
@@ -27,11 +30,39 @@ DOCUMENT_LIMIT = 10 * 1024 * 1024
 # The largest request body that is read (C14). A larger one is refused unread.
 BODY_ALLOWANCE = DOCUMENT_LIMIT + 64 * 1024
 
+# How a job ends.
+Outcome = Literal["succeeded", "partial", "failed"]
+
+_EXAMPLES = Path(__file__).resolve().parents[4] / "contracts" / "examples" / "valid"
+# The result of each outcome that has one.
+_RESULTS: dict[Outcome, str] = {
+    "succeeded": "two-stage-pdf.json",
+    "partial": "partial-with-failed-elements.json",
+}
+
 
 @dataclass(frozen=True)
 class Job:
+    """A job and its schedule, fixed when its document is accepted. Its state at
+    any moment follows from the two, so nothing runs in the background."""
+
     job_id: str
     created_at: datetime
+    started_at: datetime
+    finished_at: datetime
+    outcome: Outcome
+
+    def status(self, now: datetime) -> str:
+        if now < self.started_at:
+            return "queued"
+        if now < self.finished_at:
+            return "running"
+        return self.outcome
+
+
+def _timestamp(moment: datetime) -> str:
+    """A moment in UTC as the contract writes it, ending in ``Z``."""
+    return moment.isoformat().removesuffix("+00:00") + "Z"
 
 
 class RefusalError(Exception):
@@ -145,7 +176,15 @@ def _check(document: bytes) -> None:
 
 async def submit(request: Request) -> Response:
     _check(await _read_document(request))
-    job = Job(job_id=str(uuid.uuid4()), created_at=datetime.now(UTC))
+    created_at = datetime.now(UTC)
+    started_at = created_at + request.app.state.delay_before_running
+    job = Job(
+        job_id=str(uuid.uuid4()),
+        created_at=created_at,
+        started_at=started_at,
+        finished_at=started_at + request.app.state.delay_before_end,
+        outcome=request.app.state.outcome,
+    )
     jobs: dict[str, Job] = request.app.state.jobs
     jobs[job.job_id] = job
     return JSONResponse(
@@ -153,6 +192,47 @@ async def submit(request: Request) -> Response:
         status_code=202,
         headers={"location": f"/v1/jobs/{job.job_id}"},
     )
+
+
+def _job(request: Request) -> Job:
+    jobs: dict[str, Job] = request.app.state.jobs
+    job = jobs.get(request.path_params["job_id"])
+    if job is None:
+        raise RefusalError(404, "job_not_found", "No job has this ID.")
+    return job
+
+
+async def read_job(request: Request) -> Response:
+    job = _job(request)
+    now = datetime.now(UTC)
+    status = job.status(now)
+    # A member that does not apply is absent.
+    body: dict[str, object] = {
+        "job_id": job.job_id,
+        "status": status,
+        "created_at": _timestamp(job.created_at),
+    }
+    if now >= job.started_at:
+        body["started_at"] = _timestamp(job.started_at)
+    if now >= job.finished_at:
+        body["finished_at"] = _timestamp(job.finished_at)
+    if status == "failed":
+        body["error"] = {
+            "code": "processing_failed",
+            "message": "The in-memory implementation was started to fail every job.",
+        }
+    return JSONResponse(body)
+
+
+async def read_result(request: Request) -> Response:
+    job = _job(request)
+    status = job.status(datetime.now(UTC))
+    if status in ("queued", "running"):
+        raise RefusalError(409, "job_not_finished", f"The job is {status}.")
+    if job.outcome == "failed":
+        raise RefusalError(409, "job_failed", "The job failed, so it has no result.")
+    results: dict[Outcome, bytes] = request.app.state.results
+    return Response(results[job.outcome], media_type="application/json")
 
 
 def _problem(
@@ -193,10 +273,22 @@ def _failed(_: Request, __: Exception) -> Response:
     return _problem(500, "The request could not be answered.", "internal_error")
 
 
-def create_app() -> Starlette:
-    """The application, with no jobs yet."""
+def create_app(
+    outcome: Outcome = "succeeded",
+    delay_before_running: float = 0.0,
+    delay_before_end: float = 0.0,
+) -> Starlette:
+    """The application, with no jobs yet.
+
+    Every job ends with ``outcome``. It is queued for ``delay_before_running``
+    seconds and then running for ``delay_before_end`` seconds.
+    """
     app = Starlette(
-        routes=[Route("/v1/jobs", submit, methods=["POST"])],
+        routes=[
+            Route("/v1/jobs", submit, methods=["POST"]),
+            Route("/v1/jobs/{job_id}", read_job, methods=["GET"]),
+            Route("/v1/jobs/{job_id}/result", read_result, methods=["GET"]),
+        ],
         exception_handlers={
             RefusalError: _refused,
             HTTPException: _not_an_operation,
@@ -207,4 +299,10 @@ def create_app() -> Starlette:
     app.router.redirect_slashes = False
     jobs: dict[str, Job] = {}
     app.state.jobs = jobs
+    app.state.outcome = outcome
+    app.state.delay_before_running = timedelta(seconds=delay_before_running)
+    app.state.delay_before_end = timedelta(seconds=delay_before_end)
+    app.state.results = {
+        name: (_EXAMPLES / file).read_bytes() for name, file in _RESULTS.items()
+    }
     return app

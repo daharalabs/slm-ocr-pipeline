@@ -1,0 +1,96 @@
+# Running the contract suite
+
+The **contract suite** holds a running **target** to the [contract](../contracts/README.md) over HTTP alone: it takes a base URL and, if the target's perimeter asks for them, headers. It runs from a checkout of this repository, with [`uv` and `just`](../CONTRIBUTING.md#running-the-checks-locally) installed, because it reads the files in [`contracts/`](../contracts/).
+
+```console
+$ just contract <base-url> [options]
+```
+
+The base URL is where the target serves `/v1/jobs`, without that path. It may hold a path prefix, such as `https://example.test/ocr`.
+
+To try it against the **in-memory implementation**, run `just serve-memory` in one terminal and `just contract http://127.0.0.1:18010` in another.
+
+## Headers
+
+The contract has no authentication, which is the job of each target's perimeter. Give each header the perimeter asks for as `--header NAME:VALUE`, repeated as needed; it is sent with every request. `just` joins the arguments into one shell line, so a value with a space needs its own quotes inside the argument:
+
+```console
+$ just contract https://example.test "--header 'Authorization: Bearer <token>'" --header Key:<key>
+```
+
+## Options
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--header NAME:VALUE` | none | A header to send with every request. Repeatable. |
+| `--document PATH` | [`two-page-text.pdf`](../contracts/examples/documents/two-page-text.pdf) | The document whose job is watched. A relative path starts at the root of the checkout, and one with a space needs its own quotes, as a header does. |
+| `--expect-outcome {succeeded,partial,failed}` | `succeeded` | How the target ends the watched job. It selects the test of that outcome; the tests of the other two are deselected. |
+| `--poll-interval SECONDS` | `1` | How long to wait between two reads of the watched job. |
+| `--poll-timeout SECONDS` | `300` | How long the watched job may take to finish. Past it, the tests of that job fail. |
+| `--require-unfinished` | off | Fail, rather than skip, if the watched job is finished before it can be asked for its result. |
+
+## What it does to a target
+
+The suite submits documents, so a target works on every one that it accepts: seventeen jobs in a run at present, two of them for a document of 10 MiB. On a target that is paid by use, a run costs what those jobs cost.
+
+The tests of reading a job watch one job. The suite asks for its result and reads its status until it has finished, then a few times more.
+
+The document of that job is [`contracts/examples/documents/two-page-text.pdf`](../contracts/examples/documents/two-page-text.pdf): two pages, each with several separate blocks of text, all of it pictures with no text layer. A target therefore has to recognise it, and has more than one piece of recognition to do, one for each page or one for each block it finds, so that it can fail some of them or all of them. `--document` watches another document instead. For the `partial` and `failed` outcomes it needs the same two properties: a page with a text layer may be read without any recognition, and a single small piece of work cannot partly fail.
+
+## What each run needs from a target
+
+A run checks one outcome. The target is set up beforehand so that the watched job ends that way:
+
+| `--expect-outcome` | The target has to | What is checked of the job |
+| --- | --- | --- |
+| `succeeded` | work normally | it ends `succeeded`, with a result in which no element failed |
+| `partial` | fail part of the work, such as some of the recognition requests of its **engine** | it ends `partial`, with a result in which at least one element failed |
+| `failed` | fail all of the work, such as when its engine answers only errors | it ends `failed`, its status read carries the error `processing_failed`, and its result is 409 `job_failed` |
+
+In every run the job also moves only through the allowed transitions, stays as it is once finished, and has no result while unfinished; its result validates against the result schema and passes the semantic check; a status read carries no result; and an unknown job is 404 `job_not_found`.
+
+The suite retries nothing. A single 503, on a read of the watched job as on any other request, fails the run, although the contract says such a request can be repeated. For a target behind a perimeter that answers so now and then, run the suite again, or put something that retries in front of it.
+
+Two things depend on time:
+
+- The job has to finish within `--poll-timeout`. Raise it for a target that starts cold.
+- That an unfinished job answers 409 `job_not_finished` can be seen only if the job is still unfinished when it is first asked for. A target fast enough to finish before that skips this test, with the reason. `--require-unfinished` turns the skip into a failure, for a target that is set up to take long enough, as the in-memory implementation is in CI.
+
+## The in-memory implementation
+
+No document is worked on: every job ends with the outcome given at startup, after the delays given there, and a result is one of the [example results](../contracts/examples/valid/).
+
+| Option of `just serve-memory` | Default |
+| --- | --- |
+| `--outcome {succeeded,partial,failed}` | `succeeded` |
+| `--delay-before-running SECONDS`, how long a job is `queued` | `0` |
+| `--delay-before-end SECONDS`, how long it is then `running` | `0` |
+| `--host`, `--port` | `127.0.0.1`, `18010` |
+
+## Schemathesis
+
+[Schemathesis](https://schemathesis.readthedocs.io/) generates requests from [`openapi.yaml`](../contracts/openapi.yaml), valid and not, and checks that none gets a 5xx or an answer the document does not describe. CI runs it against the in-memory implementation, once for each outcome, with no delays.
+
+```console
+$ just schemathesis <base-url>
+```
+
+`--header` is given as for `just contract`, with the same inner quotes for a value with a space:
+
+```console
+$ just schemathesis https://example.test "--header 'Authorization: Bearer <token>'" --header Key:<key>
+```
+
+The recipe does not print the command it runs, but Schemathesis prints each failing request as a `curl` command. It hides the value of a header only if it takes the name for a secret one: a few common names, such as `Authorization` and `Cookie`, and any name that contains `token`, `key`, `secret`, `password`, `passwd`, `auth`, `session` or `credential`. A perimeter header with another name, such as `CF-Access-Client-Id`, is printed as given, so the output of a failing run may hold it.
+
+**Cost.** One run creates about 80 jobs on the target, against the suite's seventeen, so on a target that is paid by use it is the larger bill. `--max-examples N`, the number of cases for each operation, bounds it: `just schemathesis <base-url> --max-examples 10` created 10 jobs, and still read jobs and results, with fewer cases tried. (Counted as accepted submissions against the in-memory implementation, with Schemathesis 4.36.5.) On a paid target, run the suite, and Schemathesis where its cost can be borne.
+
+Its settings are in [`contract-suite/schemathesis.toml`](../contract-suite/schemathesis.toml). No check that is on by default is switched off, and no status is excused from the checks of the answers. What is changed:
+
+- **Submissions carry documents.** The schema of the `document` part has no type, so Schemathesis would send a plain field, which is always refused, and it cannot make a PDF, PNG or JPEG: no job would be created, and no job read. [`contract-suite/schemathesis_hooks.py`](../contract-suite/schemathesis_hooks.py) marks the part as a file in the copy of the document that Schemathesis loads, and fills it with fixture documents, some accepted and some refused, or with random bytes. `openapi.yaml` itself is unchanged.
+- **No undocumented methods.** Schemathesis would also send each path the methods it does not document and expect 405. The contract says such a request is outside it, and so is its answer, so none is generated. Every request is for a documented operation.
+- **A valid submission may be refused.** The schema cannot say that `document` has to be a file part, of at most 10 MiB, holding a PDF, PNG or JPEG that opens. For that operation alone, the check that valid requests are accepted (`positive_data_acceptance`) expects a 2xx, 415 or 422. A 400 or a 413 fails the run: the document is always sent as a small file.
+- **A run that gets no job fails.** If most generated submissions are refused, there is little or nothing to read. Schemathesis calls that a validation mismatch, a warning by default, which here fails the run. Its warning about missing test data stays a warning.
+- **Repeatable.** The seed is fixed, and nothing is kept between runs.
+
+Against a failed job's instance, Schemathesis warns that reading a result mostly answered 404: a failed job has no result to reach.
