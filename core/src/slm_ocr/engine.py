@@ -1,0 +1,410 @@
+"""A client for an OpenAI-compatible **engine**.
+
+``EngineClient.complete`` sends one image and a prompt as a chat completion. It
+returns the engine's answer or raises an ``EngineError``: a failure is never an
+empty answer.
+
+A request is sent again after a connection error or a 429, 502, 503 or 504, as
+``RetryPolicy`` says, and within ``Timeouts.overall``. Nothing else is retried.
+"""
+
+import asyncio
+import base64
+import random as random_module
+import time
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from enum import StrEnum
+from types import TracebackType
+from typing import Self
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+_COMPLETIONS = "/v1/chat/completions"
+# vLLM and SGLang answer this once they serve, and so does the simulator.
+_HEALTH = "/health"
+
+_RETRIED_STATUSES = frozenset({429, 502, 503, 504})
+
+# The connection could not be made, or broke before the answer had arrived.
+# Another attempt can succeed, and repeating a completion changes nothing.
+_CONNECTION_ERRORS = (
+    httpx.NetworkError,
+    httpx.ConnectTimeout,
+    httpx.RemoteProtocolError,
+)
+
+# `stream` changes the form of the answer, which the client could then not read.
+_RESERVED_FIELDS = frozenset({"model", "messages", "stream"})
+
+
+class EngineError(Exception):
+    """A request to the engine failed."""
+
+
+class EngineTimeoutError(EngineError):
+    """The engine did not answer in time."""
+
+
+class EngineUnavailableError(EngineError):
+    """The engine could not be reached, or said that it cannot serve now.
+
+    ``status`` is the status the last attempt got, or ``None`` if it got no
+    answer.
+    """
+
+    def __init__(self, message: str, *, attempts: int, status: int | None) -> None:
+        super().__init__(message)
+        self.attempts = attempts
+        self.status = status
+
+
+class EngineRejectedError(EngineError):
+    """The engine answered with an error status that is not retried.
+
+    ``body`` is its answer. It is left out of the message, because it can quote
+    the request and messages reach logs.
+    """
+
+    def __init__(self, status: int, body: str) -> None:
+        super().__init__(f"the engine rejected the request with status {status}")
+        self.status = status
+        self.body = body
+
+
+class MalformedResponseError(EngineError):
+    """The engine reported success, but its answer is not a usable chat
+    completion.
+
+    The answer is in ``body``. It is left out of the message, because it can
+    quote the document and messages reach logs.
+    """
+
+    def __init__(self, reason: str, body: str) -> None:
+        super().__init__(f"the engine's answer is not a chat completion: {reason}")
+        self.body = body
+
+
+class FinishReason(StrEnum):
+    """Why the engine stopped writing."""
+
+    STOP = "stop"
+    LENGTH = "length"
+
+
+@dataclass(frozen=True)
+class Completion:
+    """The engine's answer to one request."""
+
+    text: str
+    finish_reason: FinishReason
+    prompt_tokens: int
+    completion_tokens: int
+
+    @property
+    def cut_off(self) -> bool:
+        """Whether the token limit ended the text before the engine had."""
+        return self.finish_reason is FinishReason.LENGTH
+
+
+@dataclass(frozen=True, kw_only=True)
+class Timeouts:
+    """How long the client waits, in seconds."""
+
+    connect: float = 10.0
+    """To open a connection."""
+
+    read: float = 120.0
+    """For the engine to send more, and to accept more of the request."""
+
+    overall: float = 300.0
+    """For one call, with all its attempts and the waits between them."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class RetryPolicy:
+    """How often a failed request is sent again, and how long after.
+
+    The wait before the next attempt is a random time between half of a step and
+    all of it. The step is ``initial_backoff`` seconds after the first attempt
+    and doubles after each, up to ``max_backoff``. An engine that names a wait in
+    ``Retry-After`` gets that wait instead.
+    """
+
+    max_attempts: int = 4
+    """How often a request is sent, the first time included."""
+
+    initial_backoff: float = 1.0
+    max_backoff: float = 30.0
+
+    def __post_init__(self) -> None:
+        if self.max_attempts < 1:
+            raise ValueError("max_attempts is at least 1")
+
+    def backoff(self, attempt: int, jitter: float) -> float:
+        """The wait after attempt number ``attempt``, with ``jitter`` in [0, 1]."""
+        doublings = min(attempt - 1, 62)  # Beyond this a float could overflow.
+        step = min(self.max_backoff, self.initial_backoff * 2.0**doublings)
+        return step * (1 + jitter) / 2
+
+
+class _Model(BaseModel):
+    # Strict, so that nothing is turned into the type that was expected.
+    model_config = ConfigDict(strict=True)
+
+
+class _Message(_Model):
+    content: str
+
+
+class _Choice(_Model):
+    message: _Message
+    # Any other reason, such as `abort`, means the text is not the engine's answer.
+    finish_reason: FinishReason
+
+
+class _Usage(_Model):
+    prompt_tokens: int
+    completion_tokens: int
+
+
+class _ChatCompletion(_Model):
+    choices: list[_Choice] = Field(min_length=1)
+    usage: _Usage
+
+
+def _read_completion(response: httpx.Response) -> Completion:
+    try:
+        answer = _ChatCompletion.model_validate_json(response.content)
+    except ValidationError as error:
+        reason = "; ".join(
+            ": ".join(
+                part
+                for part in (".".join(map(str, found["loc"])), found["msg"])
+                if part
+            )
+            for found in error.errors(include_input=False, include_url=False)
+        )
+        # `from None`: pydantic's own message quotes the answer.
+        raise MalformedResponseError(reason, response.text) from None
+    choice = answer.choices[0]
+    return Completion(
+        text=choice.message.content,
+        finish_reason=choice.finish_reason,
+        prompt_tokens=answer.usage.prompt_tokens,
+        completion_tokens=answer.usage.completion_tokens,
+    )
+
+
+def _retry_after(response: httpx.Response) -> float | None:
+    """The wait ``Retry-After`` asks for, in seconds, if it asks for one."""
+    value = response.headers.get("Retry-After", "")
+    if value.isascii() and value.isdigit():
+        return float(value)
+    retry_at = _http_date(value)
+    if retry_at is None:
+        return None
+    # Counted from the engine's clock when it sends one, as ours may differ.
+    now = _http_date(response.headers.get("Date", "")) or datetime.now(UTC)
+    return max(0.0, (retry_at - now).total_seconds())
+
+
+def _http_date(value: str) -> datetime | None:
+    try:
+        date = parsedate_to_datetime(value)
+    except ValueError:
+        return None
+    return date if date.tzinfo else date.replace(tzinfo=UTC)
+
+
+class EngineClient:
+    """Sends requests to one engine, for one served model.
+
+    ``base_url`` is where the engine is, without ``/v1``. ``headers`` go with
+    every request. Close the client with ``aclose``, or use it with
+    ``async with``.
+
+    ``transport``, ``sleep``, ``random`` and ``clock`` are for tests: how a
+    request is sent, how the client waits, the jitter in [0, 1] and the time in
+    seconds.
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        timeouts: Timeouts | None = None,
+        retry: RetryPolicy | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+        sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
+        random: Callable[[], float] = random_module.random,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._model = model
+        self._timeouts = timeouts or Timeouts()
+        self._retry = retry or RetryPolicy()
+        self._sleep = sleep
+        self._random = random
+        self._clock = clock
+        self._http = httpx.AsyncClient(
+            base_url=base_url,
+            headers=headers,
+            transport=transport,
+            timeout=httpx.Timeout(
+                connect=self._timeouts.connect,
+                read=self._timeouts.read,
+                write=self._timeouts.read,
+                # `overall` bounds the wait for a free connection.
+                pool=None,
+            ),
+            # How many requests run at once is the caller's choice.
+            limits=httpx.Limits(max_connections=None, max_keepalive_connections=20),
+            # Documents go to `base_url` and nowhere else, so no proxy is taken
+            # from the environment.
+            trust_env=False,
+        )
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        await self.aclose()
+
+    async def complete(
+        self,
+        image: bytes,
+        *,
+        media_type: str,
+        prompt: str,
+        sampling: Mapping[str, object] | None = None,
+    ) -> Completion:
+        """The engine's answer to ``prompt`` about ``image``.
+
+        ``media_type`` is that of ``image``, such as ``image/png``. ``sampling``
+        is added to the request as it is: ``max_tokens``, ``temperature`` and
+        vLLM's own fields such as ``repetition_penalty`` and ``top_k``.
+        """
+        fields = dict(sampling or {})
+        if reserved := _RESERVED_FIELDS & fields.keys():
+            raise ValueError(f"the client sets {', '.join(sorted(reserved))} itself")
+        url = f"data:{media_type};base64,{base64.b64encode(image).decode('ascii')}"
+        content = [
+            {"type": "image_url", "image_url": {"url": url}},
+            {"type": "text", "text": prompt},
+        ]
+        body = fields | {
+            "model": self._model,
+            "messages": [{"role": "user", "content": content}],
+        }
+        overall = self._timeouts.overall
+        try:
+            async with asyncio.timeout(overall):
+                response = await self._send(body)
+        except TimeoutError:
+            raise EngineTimeoutError(
+                f"the engine did not answer within the overall timeout of {overall:g} s"
+            ) from None
+        return _read_completion(response)
+
+    async def wait_until_ready(
+        self, *, timeout: float = 600.0, interval: float = 1.0
+    ) -> None:
+        """Return once the engine answers ``GET /health`` with success.
+
+        For a **cold start**: asks every ``interval`` seconds for up to
+        ``timeout`` seconds, through connection errors, timeouts and error
+        statuses. A 4xx other than 408 and 429 is raised at once, since waiting
+        does not mend the request.
+        """
+        last = "no answer yet"
+        try:
+            async with asyncio.timeout(timeout):
+                started = self._clock()
+                attempts = 0
+                while True:
+                    attempts += 1
+                    try:
+                        response = await self._http.get(_HEALTH)
+                    except (*_CONNECTION_ERRORS, httpx.TimeoutException) as error:
+                        last = type(error).__name__
+                    except httpx.HTTPError as error:
+                        raise EngineUnavailableError(
+                            f"the request could not be sent: {type(error).__name__}",
+                            attempts=attempts,
+                            status=None,
+                        ) from error
+                    else:
+                        if response.is_success:
+                            return
+                        status = response.status_code
+                        if response.is_client_error and status not in {408, 429}:
+                            raise EngineRejectedError(status, response.text)
+                        last = f"status {status}"
+                    if self._clock() - started + interval >= timeout:
+                        break
+                    await self._sleep(interval)
+        except TimeoutError:
+            pass  # A request was still running at the deadline.
+        raise EngineTimeoutError(
+            f"the engine was not ready within {timeout:g} s: {last}"
+        )
+
+    async def _send(self, body: Mapping[str, object]) -> httpx.Response:
+        """The first successful response to ``body``, retrying as the policy says."""
+        started = self._clock()
+        attempts = 0
+        while True:
+            attempts += 1
+            status, wait, cause = None, None, None
+            try:
+                response = await self._http.post(_COMPLETIONS, json=body)
+            except _CONNECTION_ERRORS as error:
+                failure, cause = type(error).__name__, error
+            except httpx.TimeoutException as error:
+                raise EngineTimeoutError(
+                    f"the engine did not answer in time: {type(error).__name__}"
+                ) from error
+            except httpx.DecodingError as error:
+                raise MalformedResponseError(type(error).__name__, "") from error
+            except httpx.HTTPError as error:
+                raise EngineUnavailableError(
+                    f"the request could not be sent: {type(error).__name__}",
+                    attempts=attempts,
+                    status=None,
+                ) from error
+            else:
+                if response.is_success:
+                    return response
+                status = response.status_code
+                if status not in _RETRIED_STATUSES:
+                    raise EngineRejectedError(status, response.text)
+                failure, wait = f"status {status}", _retry_after(response)
+
+            unavailable = f"the engine was unavailable: {failure}, attempt {attempts}"
+            if attempts >= self._retry.max_attempts:
+                raise EngineUnavailableError(
+                    unavailable, attempts=attempts, status=status
+                ) from cause
+            if wait is None:
+                wait = self._retry.backoff(attempts, self._random())
+            if self._clock() - started + wait >= self._timeouts.overall:
+                raise EngineUnavailableError(
+                    f"{unavailable}; the overall timeout of "
+                    f"{self._timeouts.overall:g} s leaves no time for another",
+                    attempts=attempts,
+                    status=status,
+                ) from cause
+            await self._sleep(wait)
