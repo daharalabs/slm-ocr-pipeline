@@ -6,6 +6,8 @@ the **simulator**.
 
 import base64
 import json
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -295,6 +297,51 @@ def test_the_report_is_one_line_of_json_on_standard_error(
         assert MARKER not in record.getMessage()
         assert "secret-token" not in record.getMessage()
     assert engine.completions[0].headers["authorization"] == "Bearer secret-token"
+
+
+# Runs the command in a process of its own, in which ONNX Runtime writes to the
+# standard error file descriptor as it is imported, as its native logger does
+# where it cannot make out a device of the machine.
+NOISY_ONNXRUNTIME = """
+import importlib.abc, os, sys
+
+class Noisy(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path, target=None):
+        if name == "onnxruntime":
+            os.write(2, b"[W:onnxruntime:Default] a native warning\\n")
+        return None
+
+sys.meta_path.insert(0, Noisy())
+from slm_ocr.pipeline import cli
+
+sys.exit(cli.main(sys.argv[1:]))
+"""
+
+
+def test_what_onnxruntime_writes_as_it_is_imported_is_not_the_commands_output(
+    document: Path,
+) -> None:
+    with engine_server(read) as engine:
+        ran = subprocess.run(  # noqa: S603 - this interpreter, on the code above
+            [
+                sys.executable,
+                "-c",
+                NOISY_ONNXRUNTIME,
+                "parse",
+                *single_stage(engine.base_url),
+                "--report",
+                str(document),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+
+    assert ran.returncode == 0, ran.stderr
+    [line] = ran.stderr.splitlines()
+    assert json.loads(line)["profile"] == "glm-ocr"
+    Result.model_validate_json(ran.stdout)
 
 
 def test_headers_of_the_variable_are_one_a_line(

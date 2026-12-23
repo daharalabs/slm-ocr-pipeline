@@ -33,6 +33,8 @@ uv run slm-ocr parse core/tests/documents/text-page.pdf \
   --output result.json --markdown result.md --report
 ```
 
+Standard error holds only what the command has to say: the parse report, why a parse failed, or what is wrong with the command line. ONNX Runtime's native logger can write a warning there as it is imported, on some virtual machines, so the command discards what is written to standard error during that one import. A program that uses the library sees it.
+
 The result goes to standard output unless `--output` names a file. It is UTF-8 JSON that validates against [`result.v1.schema.json`](../contracts/result.v1.schema.json). `--markdown` also writes the result's `markdown` to a file.
 
 ## Configuration

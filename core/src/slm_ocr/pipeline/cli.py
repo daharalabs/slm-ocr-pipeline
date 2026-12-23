@@ -19,7 +19,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import httpx
 from pydantic import SecretStr, ValidationError
@@ -27,10 +27,14 @@ from pydantic import SecretStr, ValidationError
 from slm_ocr.engine import EngineError, EngineTimeoutError, check_headers
 from slm_ocr.pipeline import models
 from slm_ocr.pipeline.config import PipelineConfig, Shape
-from slm_ocr.pipeline.parsing import Outcome, ParseOutcome, Pipeline
 from slm_ocr.pipeline.profiles import profile_names
 
-_EXIT_CODES = {Outcome.SUCCEEDED: 0, Outcome.PARTIAL: 3, Outcome.FAILED: 1}
+# Imported by ``_pipeline`` when a parse is made, and here only for its types.
+if TYPE_CHECKING:
+    from slm_ocr.pipeline.parsing import ParseOutcome, Pipeline
+
+# By ``Outcome``.
+_EXIT_CODES = {"succeeded": 0, "partial": 3, "failed": 1}
 
 # The characters of an HTTP header's name (RFC 9110, a token).
 _HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
@@ -401,8 +405,33 @@ class _CannotParseError(Exception):
     """Why a parse could not be made, for the person who asked for it."""
 
 
-async def _parsed(options: _Options, data: bytes) -> ParseOutcome:
-    async with Pipeline(options.config) as pipeline:
+def _pipeline() -> "type[Pipeline]":
+    """``Pipeline``, imported with what is written to the standard error file
+    descriptor discarded.
+
+    Importing it imports ONNX Runtime, whose native logger can write a warning
+    there as it starts, about a device of a virtual machine that it cannot make
+    out. Nothing can turn that down beforehand, and the command's standard error
+    holds its own output: the parse report and why it failed. An import that
+    fails still raises.
+    """
+    sys.stderr.flush()
+    kept = os.dup(2)
+    try:
+        with Path(os.devnull).open("wb") as nowhere:
+            os.dup2(nowhere.fileno(), 2)
+        from slm_ocr.pipeline.parsing import Pipeline
+    finally:
+        sys.stderr.flush()
+        os.dup2(kept, 2)
+        os.close(kept)
+    return Pipeline
+
+
+async def _parsed(
+    pipeline_type: "type[Pipeline]", options: _Options, data: bytes
+) -> "ParseOutcome":
+    async with pipeline_type(options.config) as pipeline:
         if options.wait_ready is not None:
             try:
                 await pipeline.wait_until_ready(timeout=options.wait_ready)
@@ -417,7 +446,7 @@ def _parse(arguments: argparse.Namespace, transport: httpx.BaseTransport | None)
     options = _options(arguments)
     try:
         data = arguments.file.read_bytes()
-        outcome = asyncio.run(_parsed(options, data))
+        outcome = asyncio.run(_parsed(_pipeline(), options, data))
         _write(arguments, options, outcome)
     except (_CannotParseError, models.ModelError, OSError) as error:
         print(f"slm-ocr: {error}", file=sys.stderr)
@@ -426,7 +455,7 @@ def _parse(arguments: argparse.Namespace, transport: httpx.BaseTransport | None)
 
 
 def _write(
-    arguments: argparse.Namespace, options: _Options, outcome: ParseOutcome
+    arguments: argparse.Namespace, options: _Options, outcome: "ParseOutcome"
 ) -> None:
     """Write what was asked for of ``outcome``: the report, and the result and
     its Markdown, or for a failed parse, which has no result, the error."""
