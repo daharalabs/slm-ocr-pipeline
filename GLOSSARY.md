@@ -52,6 +52,10 @@ _Avoid_: segmentation, layout analysis, layout parsing
 Turning the pixels of a region or page into text or markup.
 _Avoid_: OCR (names the whole field, not this step), inference, transcription
 
+**Recognition kind**:
+What a region or a whole page is to be read as: text, a table, a formula or a page. It chooses the prompt.
+_Avoid_: task, mode, prompt type
+
 **Two-stage**:
 A pipeline shape in which layout detection runs first and recognition runs once per region.
 _Avoid_: layout-first, hybrid

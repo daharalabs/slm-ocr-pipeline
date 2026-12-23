@@ -1,0 +1,647 @@
+"""Opening and rasterising documents: ``slm_ocr.pipeline.documents``."""
+
+import importlib
+import logging
+import struct
+import tempfile
+import zlib
+from collections.abc import Sequence
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+import pypdfium2 as pdfium
+import pytest
+from openapi_spec_validator.readers import read_from_filename
+from PIL import Image, PngImagePlugin
+
+from slm_ocr.pipeline.documents import (
+    DocumentConfig,
+    DocumentError,
+    ErrorCode,
+    PageImage,
+    SourceKind,
+    UnreadableDocumentError,
+    open_document,
+)
+from slm_ocr.result import PageUnit
+
+CONTRACT_DOCUMENTS = (
+    Path(__file__).resolve().parents[2] / "contracts" / "examples" / "documents"
+)
+DOCUMENTS = Path(__file__).resolve().parent / "documents"
+
+# The verdict the contract suite expects for each of its fixtures (test_submit.py):
+# the error code, or None for a document that is accepted.
+VERDICTS = {
+    "one-page.pdf": None,
+    "image.png": None,
+    "image.jpg": None,
+    "two-page-text.pdf": None,
+    "png-named.pdf": None,
+    "encrypted-owner-only.pdf": None,
+    "text-named.pdf": "unsupported_document_type",
+    "bytes-before-signature.pdf": "unsupported_document_type",
+    "truncated.png": "unreadable_document",
+    "truncated.jpg": "unreadable_document",
+    "no-structure.pdf": "unreadable_document",
+    "encrypted.pdf": "unreadable_document",
+}
+
+
+def test_every_error_code_is_one_of_the_contracts() -> None:
+    openapi, _ = read_from_filename(str(CONTRACT_DOCUMENTS.parents[1] / "openapi.yaml"))
+    codes: Any = openapi["components"]
+
+    assert set(ErrorCode) <= set(codes["schemas"]["ErrorCode"]["enum"])
+
+
+def test_every_contract_fixture_has_an_expected_verdict() -> None:
+    assert {path.name for path in CONTRACT_DOCUMENTS.iterdir()} == set(VERDICTS)
+
+
+@pytest.mark.parametrize(("name", "code"), VERDICTS.items())
+def test_a_contract_fixture_gets_the_contracts_verdict(
+    name: str, code: str | None
+) -> None:
+    data = (CONTRACT_DOCUMENTS / name).read_bytes()
+
+    if code is None:
+        assert open_document(data).pages
+        return
+    with pytest.raises(DocumentError) as raised:
+        open_document(data)
+
+    assert raised.value.code == ErrorCode(code)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(b"", id="empty"),
+        pytest.param(b"%PDF 1.7\n", id="pdf-signature-without-its-hyphen"),
+        pytest.param(b"\x89PNG\n\n", id="png-signature-damaged"),
+        pytest.param(b"\xff\xd8", id="jpeg-signature-cut-short"),
+    ],
+)
+def test_a_document_without_a_whole_signature_is_unsupported(data: bytes) -> None:
+    with pytest.raises(DocumentError) as raised:
+        open_document(data)
+
+    assert raised.value.code == ErrorCode.UNSUPPORTED_DOCUMENT_TYPE
+
+
+def refusal(data: bytes, config: DocumentConfig | None = None) -> DocumentError:
+    with pytest.raises(DocumentError) as raised:
+        open_document(data, config)
+    return raised.value
+
+
+def pdf_of(objects: Sequence[bytes]) -> bytes:
+    """A PDF of these objects, numbered from 1; the first is the catalogue."""
+    out = BytesIO()
+    out.write(b"%PDF-1.7\n")
+    offsets: list[int] = []
+    for number, content in enumerate(objects, start=1):
+        offsets.append(out.tell())
+        out.write(b"%d 0 obj\n%s\nendobj\n" % (number, content))
+    table = out.tell()
+    size = len(objects) + 1
+    out.write(b"xref\n0 %d\n0000000000 65535 f \n" % size)
+    out.writelines(b"%010d 00000 n \n" % offset for offset in offsets)
+    out.write(b"trailer\n<< /Size %d /Root 1 0 R >>\n" % size)
+    out.write(b"startxref\n%d\n%%%%EOF\n" % table)
+    return out.getvalue()
+
+
+CATALOGUE = b"<< /Type /Catalog /Pages 2 0 R >>"
+BLANK_PAGE = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 200] >>"
+
+
+def blank_pdf(pages: int) -> bytes:
+    kids = b" ".join(b"%d 0 R" % (3 + index) for index in range(pages))
+    tree = b"<< /Type /Pages /Kids [%s] /Count %d >>" % (kids, pages)
+    return pdf_of([CATALOGUE, tree, *[BLANK_PAGE] * pages])
+
+
+def test_a_pdf_lists_its_pages_in_points() -> None:
+    document = open_document(blank_pdf(2))
+
+    assert document.source is SourceKind.PDF
+    assert [
+        (page.number, page.width, page.height, page.unit, page.source)
+        for page in document.pages
+    ] == [
+        (1, 100, 200, PageUnit.POINT, SourceKind.PDF),
+        (2, 100, 200, PageUnit.POINT, SourceKind.PDF),
+    ]
+
+
+def test_an_image_is_one_page_in_pixels() -> None:
+    document = open_document((CONTRACT_DOCUMENTS / "image.jpg").read_bytes())
+
+    assert document.source is SourceKind.IMAGE
+    assert [
+        (page.number, page.width, page.height, page.unit, page.source)
+        for page in document.pages
+    ] == [(1, 32, 32, PageUnit.PIXEL, SourceKind.IMAGE)]
+
+
+def png_of_size(size: int) -> bytes:
+    """A PNG that opens and is exactly ``size`` bytes long, made so by a chunk
+    that decoders skip."""
+    png = (CONTRACT_DOCUMENTS / "image.png").read_bytes()
+    head, end = png[:-12], png[-12:]  # The last 12 bytes are the IEND chunk.
+    return head + png_chunk(b"paDd", bytes(size - len(png) - 12)) + end
+
+
+def png_chunk(name: bytes, data: bytes) -> bytes:
+    checked = name + data
+    return (
+        struct.pack(">I", len(data)) + checked + struct.pack(">I", zlib.crc32(checked))
+    )
+
+
+def test_a_document_of_exactly_10_mib_is_accepted() -> None:
+    document = png_of_size(10_485_760)
+    assert len(document) == 10_485_760
+
+    assert open_document(document).pages
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        pytest.param(png_of_size(10_485_761), id="a-png"),
+        # The size is judged before the type.
+        pytest.param(bytes(10_485_761), id="of-no-type"),
+    ],
+)
+def test_a_document_over_10_mib_is_too_large(document: bytes) -> None:
+    error = refusal(document)
+
+    assert error.code == ErrorCode.DOCUMENT_TOO_LARGE
+    assert "10485761 bytes" in str(error)
+
+
+def test_the_page_limit_is_500_by_default() -> None:
+    assert len(open_document(blank_pdf(500)).pages) == 500
+
+    error = refusal(blank_pdf(501))
+
+    assert error.code == ErrorCode.TOO_MANY_PAGES
+    assert str(error) == "the document has 501 pages, more than 500"
+
+
+def test_the_page_limit_is_configurable() -> None:
+    two_pages = blank_pdf(2)
+
+    assert open_document(two_pages, DocumentConfig(max_pages=2)).pages
+    assert refusal(two_pages, DocumentConfig(max_pages=1)).code == "too_many_pages"
+
+
+def image_header(width: int, height: int) -> bytes:
+    """A PNG that says it is this large, with next to no pixel data."""
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", header)
+        + png_chunk(b"IDAT", zlib.compress(b""))
+        + png_chunk(b"IEND", b"")
+    )
+
+
+def jpeg_header(width: int, height: int) -> bytes:
+    """The fixture JPEG, saying it is this large."""
+    jpeg = bytearray((CONTRACT_DOCUMENTS / "image.jpg").read_bytes())
+    frame = jpeg.index(b"\xff\xc0")  # The frame header: length, precision, size.
+    jpeg[frame + 5 : frame + 9] = struct.pack(">HH", height, width)
+    return bytes(jpeg)
+
+
+# Pillow warns above 89,478,485 pixels and raises above twice that. Warnings are
+# errors in these tests, so neither escaped if the document is refused as below.
+@pytest.mark.parametrize(
+    ("document", "size"),
+    [
+        pytest.param(image_header(9460, 9459), "9460 x 9459", id="just-over"),
+        pytest.param(image_header(20000, 10000), "20000 x 10000", id="over-twice"),
+        pytest.param(jpeg_header(9460, 9459), "9460 x 9459", id="jpeg-just-over"),
+    ],
+)
+def test_an_image_with_too_many_pixels_is_unreadable_and_named(
+    document: bytes, size: str
+) -> None:
+    error = refusal(document)
+
+    assert error.code == ErrorCode.UNREADABLE_DOCUMENT
+    assert str(error) == f"the image is {size} pixels, more than 89478485"
+
+
+def test_an_image_at_the_pixel_limit_is_judged_on_its_pixels() -> None:
+    # 17,895,697 x 5 is the limit exactly; the file then has no pixels to decode.
+    error = refusal(image_header(17_895_697, 5))
+
+    assert str(error) == "the image cannot be decoded"
+
+
+def test_running_out_of_memory_is_not_blamed_on_the_document(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def exhaust(image: PngImagePlugin.PngImageFile) -> None:
+        raise MemoryError
+
+    monkeypatch.setattr(PngImagePlugin.PngImageFile, "load", exhaust)
+
+    with pytest.raises(MemoryError):
+        open_document((CONTRACT_DOCUMENTS / "image.png").read_bytes())
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        pytest.param(
+            pdf_of([CATALOGUE, b"<< /Type /Pages /Kids [] /Count 0 >>"]),
+            id="no-pages",
+        ),
+        pytest.param(
+            pdf_of(
+                [
+                    CATALOGUE,
+                    b"<< /Type /Pages /Kids [3 0 R 9 0 R] /Count 2 >>",
+                    BLANK_PAGE,
+                ]
+            ),
+            id="a-page-is-missing",
+        ),
+        pytest.param(b"\x89PNG\r\n\x1a\n", id="png-signature-alone"),
+        pytest.param(b"\xff\xd8\xff", id="jpeg-signature-alone"),
+    ],
+)
+def test_a_broken_document_is_unreadable(document: bytes) -> None:
+    assert refusal(document).code == ErrorCode.UNREADABLE_DOCUMENT
+
+
+def render(
+    name: str, number: int = 1, config: DocumentConfig | None = None
+) -> PageImage:
+    return open_document((DOCUMENTS / name).read_bytes(), config).render(number)
+
+
+def colour(page_image: PageImage, x: int, y: int) -> tuple[int, ...]:
+    pixel = page_image.image.getpixel((x, y))
+    assert isinstance(pixel, tuple)
+    return pixel
+
+
+def near(found: tuple[int, ...], expected: tuple[int, int, int], by: int) -> bool:
+    return all(abs(a - b) <= by for a, b in zip(found, expected, strict=True))
+
+
+BLACK = (0, 0, 0)
+WHITE = (255, 255, 255)
+
+
+@pytest.mark.parametrize(
+    "path",
+    sorted(DOCUMENTS.iterdir())
+    + [CONTRACT_DOCUMENTS / name for name, code in VERDICTS.items() if code is None],
+    ids=lambda path: path.name,
+)
+def test_every_page_of_a_fixture_renders_as_8_bit_rgb(path: Path) -> None:
+    document = open_document(path.read_bytes())
+
+    for page in document.pages:
+        rendered = document.render(page.number)
+        assert rendered.page == page
+        assert rendered.image.mode == "RGB"
+        assert min(rendered.image.size) > 0
+
+
+# 595 x 842 points at 200 DPI is 1652.8 x 2338.9 pixels.
+@pytest.mark.parametrize(
+    ("dpi", "size"),
+    [(200, (1653, 2339)), (100, (827, 1170)), (72, (595, 842))],
+)
+def test_a_pdf_page_is_rendered_at_the_configured_dpi(
+    dpi: float, size: tuple[int, int]
+) -> None:
+    rendered = render("two-sizes.pdf", config=DocumentConfig(dpi=dpi))
+
+    assert rendered.image.size == size
+
+
+def test_the_dpi_is_200_by_default() -> None:
+    assert render("two-sizes.pdf").image.size == (1653, 2339)
+
+
+# 792 x 612 points are exactly 1650 x 1275 pixels at 150 DPI, which floating
+# point puts a hair over.
+def test_a_size_that_is_a_whole_number_of_pixels_is_not_rounded_up() -> None:
+    rendered = render("two-sizes.pdf", 2, DocumentConfig(dpi=150))
+
+    assert rendered.image.size == (1650, 1275)
+
+
+def test_pages_of_two_sizes_keep_their_own() -> None:
+    document = open_document((DOCUMENTS / "two-sizes.pdf").read_bytes())
+
+    assert [(page.width, page.height) for page in document.pages] == [
+        (595, 842),
+        (792, 612),
+    ]
+    assert document.render(2).image.size == (2200, 1700)
+
+
+def test_the_long_side_of_a_pdf_page_is_capped_exactly() -> None:
+    upright = render("two-sizes.pdf", 1, DocumentConfig(max_long_side=1000))
+    on_its_side = render("two-sizes.pdf", 2, DocumentConfig(max_long_side=1000))
+
+    # 1000 x 595 / 842 is 706.7, and 1000 x 612 / 792 is 772.7.
+    assert upright.image.size == (707, 1000)
+    assert on_its_side.image.size == (1000, 773)
+
+
+def test_the_long_side_is_capped_at_3500_by_default() -> None:
+    rendered = render("two-sizes.pdf", config=DocumentConfig(dpi=600))
+
+    assert max(rendered.image.size) == 3500
+
+
+def test_a_rotated_page_is_reported_and_rendered_as_displayed() -> None:
+    document = open_document((DOCUMENTS / "rotated-page.pdf").read_bytes())
+
+    # Stored as 595 x 842 and turned by 90 degrees.
+    assert (document.pages[0].width, document.pages[0].height) == (842, 595)
+    rendered = document.render(1)
+    assert rendered.image.size == (2339, 1653)
+    # The square that is shown at the top left, 20 to 60 points from both edges.
+    assert colour(rendered, 110, 110) == BLACK
+    assert colour(rendered, 2339 - 110, 110) == WHITE
+    assert colour(rendered, 110, 1653 - 110) == WHITE
+
+
+def test_an_image_page_keeps_its_size() -> None:
+    rendered = render("palette.png")
+
+    assert rendered.image.size == (200, 50)
+
+
+def test_an_image_over_the_cap_is_scaled_and_its_page_is_not() -> None:
+    document = open_document(
+        (DOCUMENTS / "palette.png").read_bytes(), DocumentConfig(max_long_side=120)
+    )
+
+    assert document.render(1).image.size == (120, 30)
+    assert (document.pages[0].width, document.pages[0].height) == (200, 50)
+
+
+def test_a_very_thin_image_keeps_a_pixel_of_its_short_side() -> None:
+    data = BytesIO()
+    Image.new("L", (3000, 1)).save(data, "PNG")
+
+    document = open_document(data.getvalue(), DocumentConfig(max_long_side=1000))
+
+    assert document.render(1).image.size == (1000, 1)
+
+
+def test_a_jpeg_is_reported_and_rendered_at_its_exif_orientation() -> None:
+    document = open_document((DOCUMENTS / "exif-orientation-6.jpg").read_bytes())
+
+    # Stored as 300 x 200.
+    assert (document.pages[0].width, document.pages[0].height) == (200, 300)
+    rendered = document.render(1)
+    assert rendered.image.size == (200, 300)
+    assert near(colour(rendered, 20, 20), (255, 0, 0), 8)
+    assert near(colour(rendered, 180, 20), WHITE, 8)
+    assert near(colour(rendered, 20, 280), WHITE, 8)
+
+
+def test_the_orientation_is_applied_beside_a_malformed_exif_tag() -> None:
+    jpeg = (DOCUMENTS / "exif-orientation-6.jpg").read_bytes()
+    # A second EXIF block: orientation 6, and a description that is a number,
+    # which Pillow cannot write back.
+    tags = struct.pack(">HHI4s", 0x0112, 3, 1, b"\0\6\0\0") + struct.pack(
+        ">HHI4s", 0x010E, 11, 1, b"\0\0\0\0"
+    )
+    exif = b"Exif\0\0MM\0*\0\0\0\x08\0\2" + tags + bytes(4)
+    segment = b"\xff\xe1" + struct.pack(">H", len(exif) + 2) + exif
+    start = jpeg.index(b"\xff\xe1")
+    length = struct.unpack(">H", jpeg[start + 2 : start + 4])[0]
+
+    document = open_document(jpeg[:start] + segment + jpeg[start + 2 + length :])
+
+    assert (document.pages[0].width, document.pages[0].height) == (200, 300)
+    assert document.render(1).image.size == (200, 300)
+
+
+def test_exif_that_cannot_be_read_does_not_refuse_the_image() -> None:
+    png = (CONTRACT_DOCUMENTS / "image.png").read_bytes()
+    head, end = png[:-12], png[-12:]
+
+    document = open_document(head + png_chunk(b"eXIf", b"not a TIFF block") + end)
+
+    assert document.render(1).image.size == (32, 32)
+
+
+def test_transparent_pixels_are_white() -> None:
+    rendered = render("transparent.png")
+
+    assert colour(rendered, 5, 5) == WHITE
+    assert colour(rendered, 100, 50) == WHITE
+    assert colour(rendered, 150, 50) == (0, 0, 255)
+    assert near(colour(rendered, 50, 50), (255, 127, 127), 1)
+
+
+def test_16_bit_greys_are_scaled_to_8_bits() -> None:
+    rendered = render("grey-16-bit.png")
+
+    # 0, 30,000, 65,535 and 10,000 of 65,535.
+    for x, grey in [(25, 0), (75, 117), (125, 255), (175, 39)]:
+        assert near(colour(rendered, x, 25), (grey, grey, grey), 1)
+
+
+def test_palette_pixels_have_their_palette_colours() -> None:
+    rendered = render("palette.png")
+
+    assert [colour(rendered, x, 25) for x in (25, 75, 125, 175)] == [
+        (10, 200, 30),
+        (250, 5, 90),
+        (17, 17, 17),
+        (255, 255, 255),
+    ]
+
+
+def test_cmyk_patches_come_out_in_their_rgb_colours() -> None:
+    rendered = render("cmyk.jpg")
+
+    expected = [
+        (0, 255, 255),
+        (255, 0, 255),
+        (255, 255, 0),
+        (0, 0, 0),
+        (255, 0, 0),
+        (127, 127, 127),
+    ]
+    for index, rgb in enumerate(expected):
+        assert near(colour(rendered, 64 * index + 32, 32), rgb, 8)
+
+
+def png(depth: int, colour_type: int, row: bytes, width: int, key: bytes) -> bytes:
+    """A PNG of one row of pixels, with ``key`` as its transparent colour."""
+    header = struct.pack(">IIBBBBB", width, 1, depth, colour_type, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", header)
+        + png_chunk(b"tRNS", key)
+        + png_chunk(b"IDAT", zlib.compress(b"\0" + row))
+        + png_chunk(b"IEND", b"")
+    )
+
+
+GREY, RGB = 0, 2
+
+
+# Each has two pixels: the first is the transparent colour, the second is not.
+@pytest.mark.parametrize(
+    ("document", "second"),
+    [
+        pytest.param(
+            png(
+                16,
+                GREY,
+                struct.pack(">HH", 30_000, 10_000),
+                2,
+                struct.pack(">H", 30_000),
+            ),
+            39,
+            id="16-bit-grey",
+        ),
+        pytest.param(
+            png(8, GREY, bytes([10, 200]), 2, struct.pack(">H", 10)),
+            200,
+            id="8-bit-grey",
+        ),
+        pytest.param(
+            png(4, GREY, bytes([0x5A]), 2, struct.pack(">H", 5)),
+            170,
+            id="4-bit-grey",
+        ),
+        pytest.param(
+            png(
+                16,
+                RGB,
+                struct.pack(">6H", 30_000, 30_000, 30_000, 0, 0, 0),
+                2,
+                struct.pack(">3H", 30_000, 30_000, 30_000),
+            ),
+            0,
+            id="16-bit-colour",
+        ),
+        pytest.param(
+            png(8, RGB, bytes([9, 9, 9, 4, 4, 4]), 2, struct.pack(">3H", 9, 9, 9)),
+            4,
+            id="8-bit-colour",
+        ),
+    ],
+)
+def test_a_transparent_colour_is_white(document: bytes, second: int) -> None:
+    rendered = open_document(document).render(1)
+
+    assert colour(rendered, 0, 0) == WHITE
+    assert colour(rendered, 1, 0) == (second, second, second)
+
+
+@pytest.mark.parametrize("number", [0, 3])
+def test_a_page_the_document_does_not_have_is_an_error(number: int) -> None:
+    document = open_document(blank_pdf(2))
+
+    with pytest.raises(ValueError, match="pages 1 to 2"):
+        document.render(number)
+
+
+def test_the_values_of_a_filled_form_are_drawn() -> None:
+    mark = b"0 0 60 60 re f"
+    form = pdf_of(
+        [
+            b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            BLANK_PAGE[:-2] + b"/Annots [4 0 R] >>",
+            b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (x) "
+            b"/Rect [20 20 80 80] /P 3 0 R /AP << /N 5 0 R >> >>",
+            b"<< /Type /XObject /Subtype /Form /BBox [0 0 60 60] /Length %d >>\n"
+            b"stream\n%s\nendstream" % (len(mark), mark),
+        ]
+    )
+
+    rendered = open_document(form, DocumentConfig(dpi=72)).render(1)
+
+    # The middle of the field, 20 to 80 points from the bottom of a 200-point page.
+    assert colour(rendered, 50, 150) == BLACK
+
+
+def test_opening_and_rendering_creates_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    documents = [path.read_bytes() for path in sorted(DOCUMENTS.iterdir())]
+    temporary, working = tmp_path / "temporary", tmp_path / "working"
+    temporary.mkdir()
+    working.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temporary))
+    monkeypatch.chdir(working)
+
+    for data in documents:
+        document = open_document(data)
+        for page in document.pages:
+            document.render(page.number)
+
+    assert list(temporary.iterdir()) == []
+    assert list(working.iterdir()) == []
+
+
+@pytest.fixture
+def pdfium_closes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make pypdfium2 report, on standard error, every object it closes and
+    whether it was closed by a call or left for the garbage collector."""
+    configuration: Any = importlib.import_module("pypdfium2_cfg")
+    monkeypatch.setattr(configuration.DEBUG_AUTOCLOSE, "value", logging.DEBUG)
+
+
+@pytest.mark.usefixtures("pdfium_closes")
+def test_no_pdfium_object_is_left_open(capfd: pytest.CaptureFixture[str]) -> None:
+    document = open_document((DOCUMENTS / "two-sizes.pdf").read_bytes())
+    document.render(2)
+    with pytest.raises(DocumentError):
+        open_document(blank_pdf(2), DocumentConfig(max_pages=1))
+
+    closes = capfd.readouterr().err
+
+    assert "Close (explicit) <PdfDocument" in closes
+    assert "Close (explicit) <PdfPage" in closes
+    assert "Close (auto)" not in closes
+
+
+@pytest.mark.usefixtures("pdfium_closes")
+def test_a_page_that_cannot_be_rendered_is_unreadable_and_left_closed(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    document = open_document(blank_pdf(1))
+
+    def fail(page: pdfium.PdfPage, *, scale: float) -> pdfium.PdfBitmap:
+        raise pdfium.PdfiumError("Failed to render page.")
+
+    monkeypatch.setattr(pdfium.PdfPage, "render", fail)
+    capfd.readouterr()
+
+    with pytest.raises(UnreadableDocumentError, match="cannot be rendered"):
+        document.render(1)
+
+    closes = capfd.readouterr().err
+    assert "Close (explicit) <PdfPage" in closes
+    assert "Close (auto)" not in closes
+
+
+def test_the_representation_of_a_document_does_not_hold_it() -> None:
+    document = open_document(blank_pdf(1))
+
+    assert "%PDF" not in repr(document)

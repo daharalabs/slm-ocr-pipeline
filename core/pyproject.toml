@@ -6,7 +6,9 @@ license = "Apache-2.0"
 requires-python = "==3.12.*"
 dependencies = [
     "httpx>=0.29.0",
+    "pillow>=13.0.0",
     "pydantic>=2.14.4",
+    "pypdfium2>=5.16.0",
 ]
 classifiers = [
   "Private :: Do Not Upload",
