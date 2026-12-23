@@ -60,11 +60,13 @@ class Repository:
     def tag(self, name: str, message: str) -> None:
         self.git("tag", "--annotate", name, "--message", message)
 
-    def check(self, tag: str) -> subprocess.CompletedProcess[str]:
+    def check(
+        self, tag: str, environment: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(  # noqa: S603 - this interpreter, on our script
             [sys.executable, str(SCRIPT), tag],
             cwd=self.root,
-            env=GIT_ENVIRONMENT,
+            env=GIT_ENVIRONMENT | (environment or {}),
             check=False,
             capture_output=True,
             encoding="utf-8",
@@ -275,3 +277,14 @@ def test_a_crate_that_is_staged_but_not_committed_is_not_read(
     result = repository.check("v0.4.0")
 
     assert result.returncode == 0, result.stderr
+
+
+def test_the_title_is_printed_as_utf_8_whatever_the_encoding_of_stdout(
+    repository: Repository,
+) -> None:
+    repository.tag("v0.4.0", "v0.4.0: milestone 7, Rust API €")
+
+    # As a piped Python writes on Windows.
+    result = repository.check("v0.4.0", {"PYTHONIOENCODING": "cp1252"})
+
+    assert result.stdout == "v0.4.0: milestone 7, Rust API €\n", result.stderr

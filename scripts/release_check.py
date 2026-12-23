@@ -13,6 +13,7 @@ Only the standard library is used, so the release workflow needs no
 environment to run it.
 """
 
+import io
 import re
 import subprocess
 import sys
@@ -107,6 +108,9 @@ def main(arguments: list[str]) -> int:
     if wrong:
         return 1
     print(f"version {want}: {', '.join(p for p, _ in versions)}", file=sys.stderr)
+    # The workflow and the tests read UTF-8; a pipe's default is not always it.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8")
     print(title)
     return 0
 
