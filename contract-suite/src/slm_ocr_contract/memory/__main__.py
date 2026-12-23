@@ -6,7 +6,7 @@ from typing import get_args
 
 import uvicorn
 
-from slm_ocr_contract.memory.app import Outcome, create_app
+from slm_ocr_contract.memory.app import PAGE_LIMIT, Outcome, create_app
 
 
 def _seconds(text: str) -> float:
@@ -14,6 +14,12 @@ def _seconds(text: str) -> float:
     if not math.isfinite(value) or value < 0:
         raise argparse.ArgumentTypeError(f"not a number of seconds from 0: {text!r}")
     return value
+
+
+def _pages(text: str) -> int:
+    if not text.isdecimal() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"not a number of pages from 1: {text!r}")
+    return int(text)
 
 
 def main(arguments: list[str] | None = None) -> None:
@@ -40,11 +46,19 @@ def main(arguments: list[str] | None = None) -> None:
         metavar="SECONDS",
         help="How long a job is then running (default: %(default)s).",
     )
+    parser.add_argument(
+        "--page-limit",
+        type=_pages,
+        default=PAGE_LIMIT,
+        metavar="PAGES",
+        help="The most pages a PDF may have (default: %(default)s).",
+    )
     options = parser.parse_args(arguments)
     app = create_app(
         outcome=options.outcome,
         delay_before_running=options.delay_before_running,
         delay_before_end=options.delay_before_end,
+        page_limit=options.page_limit,
     )
     uvicorn.run(app, host=options.host, port=options.port)
 

@@ -27,11 +27,12 @@ $ just contract https://example.test "--header 'Authorization: Bearer <token>'" 
 | `--expect-outcome {succeeded,partial,failed}` | `succeeded` | How the target ends the watched job. It selects the test of that outcome; the tests of the other two are deselected. |
 | `--poll-interval SECONDS` | `1` | How long to wait between two reads of the watched job. |
 | `--poll-timeout SECONDS` | `300` | How long the watched job may take to finish. Past it, the tests of that job fail. |
+| `--page-limit N` | none | The most pages the target accepts in a PDF, which the contract leaves to each target. With it, the suite checks that a PDF of N pages is accepted and that one of N + 1 pages is 422 `too_many_pages`. Without it, those two tests are skipped. |
 | `--require-unfinished` | off | Fail, rather than skip, if the watched job is finished before it can be asked for its result. |
 
 ## What it does to a target
 
-The suite submits documents, so a target works on every one that it accepts: seventeen jobs in a run at present, two of them for a document of 10 MiB. On a target that is paid by use, a run costs what those jobs cost.
+The suite submits documents, so a target works on every one that it accepts: eighteen jobs in a run at present, two of them for a document of 10 MiB and one for an image of 89,478,485 pixels, the most the contract allows. `--page-limit N` adds a nineteenth, for a PDF of N blank pages. On a target that is paid by use, a run costs what those jobs cost. The image and the PDFs for the limits are made as the suite runs, so no file in the repository is that large.
 
 The tests of reading a job watch one job. The suite asks for its result and reads its status until it has finished, then a few times more.
 
@@ -58,13 +59,14 @@ Two things depend on time:
 
 ## The in-memory implementation
 
-No document is worked on: every job ends with the outcome given at startup, after the delays given there, and a result is one of the [example results](../contracts/examples/valid/).
+No document is worked on: every job ends with the outcome given at startup, after the delays given there, and a result is one of the [example results](../contracts/examples/valid/). A document is still checked: an image over the pixel limit is refused from its header, before it is decoded, and a PDF with more pages than the page limit is refused.
 
 | Option of `just serve-memory` | Default |
 | --- | --- |
 | `--outcome {succeeded,partial,failed}` | `succeeded` |
 | `--delay-before-running SECONDS`, how long a job is `queued` | `0` |
 | `--delay-before-end SECONDS`, how long it is then `running` | `0` |
+| `--page-limit PAGES`, the most pages a PDF may have | `500` |
 | `--host`, `--port` | `127.0.0.1`, `18010` |
 
 ## Schemathesis
@@ -83,7 +85,7 @@ $ just schemathesis https://example.test "--header 'Authorization: Bearer <token
 
 The recipe does not print the command it runs, but Schemathesis prints each failing request as a `curl` command. It hides the value of a header only if it takes the name for a secret one: a few common names, such as `Authorization` and `Cookie`, and any name that contains `token`, `key`, `secret`, `password`, `passwd`, `auth`, `session` or `credential`. A perimeter header with another name, such as `CF-Access-Client-Id`, is printed as given, so the output of a failing run may hold it.
 
-**Cost.** One run creates about 80 jobs on the target, against the suite's seventeen, so on a target that is paid by use it is the larger bill. `--max-examples N`, the number of cases for each operation, bounds it: `just schemathesis <base-url> --max-examples 10` created 10 jobs, and still read jobs and results, with fewer cases tried. (Counted as accepted submissions against the in-memory implementation, with Schemathesis 4.36.5.) On a paid target, run the suite, and Schemathesis where its cost can be borne.
+**Cost.** One run creates about 80 jobs on the target, against the suite's eighteen or nineteen, so on a target that is paid by use it is the larger bill. `--max-examples N`, the number of cases for each operation, bounds it: `just schemathesis <base-url> --max-examples 10` created 10 jobs, and still read jobs and results, with fewer cases tried. (Counted as accepted submissions against the in-memory implementation, with Schemathesis 4.36.5.) On a paid target, run the suite, and Schemathesis where its cost can be borne.
 
 Its settings are in [`contract-suite/schemathesis.toml`](../contract-suite/schemathesis.toml). No check that is on by default is switched off, and no status is excused from the checks of the answers. What is changed:
 

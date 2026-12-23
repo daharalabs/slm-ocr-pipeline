@@ -4,12 +4,16 @@ target. The suite covers the rest, over real HTTP (``just contract``)."""
 import asyncio
 import json
 import time
+import warnings
 from datetime import datetime, timedelta
+from io import BytesIO
 from typing import Any
 
 import httpx
 import pytest
 import uvicorn
+from PIL import Image, PngImagePlugin
+from pypdf import PdfReader
 from starlette.applications import Starlette
 
 from slm_ocr_contract.memory import __main__ as serve
@@ -22,6 +26,8 @@ from slm_ocr_contract.suite.documents import (
     document_part,
     fixture,
     multipart,
+    pdf_of_pages,
+    png_of_pixels,
 )
 
 SUBMISSION = multipart(document_part(fixture("one-page.pdf")))
@@ -84,7 +90,7 @@ def test_an_unexpected_failure_is_an_internal_error(
     def fail(*_: object) -> bool:
         raise RuntimeError("secret detail")
 
-    monkeypatch.setattr(memory, "can_be_opened", fail)
+    monkeypatch.setattr(memory, "count_pages", fail)
 
     response = send(memory.create_app(), "POST", "/v1/jobs", SUBMISSION)
 
@@ -111,6 +117,105 @@ def test_a_body_over_the_allowance_is_refused_unread() -> None:
 
     body = check_response(response, "post", "/v1/jobs")
     assert (response.status_code, body["code"]) == (413, "document_too_large")
+
+
+def submit_document(app: Starlette, document: bytes) -> httpx.Response:
+    return send(app, "POST", "/v1/jobs", multipart(document_part(document)))
+
+
+@pytest.mark.parametrize(("width", "height"), [(1_026, 87_211), (16_385, 5_461)])
+def test_the_suites_images_are_the_sizes_they_say(width: int, height: int) -> None:
+    document = png_of_pixels(width, height)
+
+    # Small as a file, though large to decode.
+    assert len(document) < 64 * 1024
+    with (
+        warnings.catch_warnings(action="ignore"),
+        Image.open(BytesIO(document), formats=["PNG"]) as image,
+    ):
+        image.load()
+        assert image.size == (width, height)
+
+
+def test_an_image_one_pixel_over_the_limit_is_unreadable() -> None:
+    response = submit_document(memory.create_app(), png_of_pixels(1_026, 87_211))
+
+    body = check_response(response, "post", "/v1/jobs")
+    assert (response.status_code, body["code"]) == (422, "unreadable_document")
+
+
+def test_pillow_is_not_left_to_judge_the_size_of_an_image(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # So low that Pillow's own guard would refuse any image, if it were asked.
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1)
+
+    response = submit_document(memory.create_app(), fixture("image.png"))
+
+    assert response.status_code == 202
+
+
+def test_an_image_at_the_pixel_limit_is_accepted() -> None:
+    response = submit_document(memory.create_app(), png_of_pixels(16_385, 5_461))
+
+    check_response(response, "post", "/v1/jobs")
+    assert response.status_code == 202
+
+
+def test_an_image_over_the_limit_is_refused_before_it_is_decoded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    decoded: list[object] = []
+
+    def load(image: object) -> None:
+        decoded.append(image)
+
+    monkeypatch.setattr(PngImagePlugin.PngImageFile, "load", load)
+
+    response = submit_document(memory.create_app(), png_of_pixels(1_026, 87_211))
+
+    assert response.status_code == 422
+    assert decoded == []
+
+
+@pytest.mark.parametrize("pages", [1, 501])
+def test_the_suites_pdfs_have_the_pages_they_say(pages: int) -> None:
+    assert len(PdfReader(BytesIO(pdf_of_pages(pages))).pages) == pages
+
+
+def test_by_default_a_pdf_of_500_pages_is_accepted() -> None:
+    response = submit_document(memory.create_app(), pdf_of_pages(500))
+
+    check_response(response, "post", "/v1/jobs")
+    assert response.status_code == 202
+
+
+def test_by_default_a_pdf_of_501_pages_has_too_many() -> None:
+    app = memory.create_app()
+
+    response = submit_document(app, pdf_of_pages(501))
+
+    body = check_response(response, "post", "/v1/jobs")
+    assert (response.status_code, body["code"]) == (422, "too_many_pages")
+    assert body["detail"] == "The document has 501 pages, more than the limit of 500."
+    assert app.state.jobs == {}
+
+
+def test_the_page_limit_is_set_when_it_starts(monkeypatch: pytest.MonkeyPatch) -> None:
+    app = served(monkeypatch, "--page-limit", "2")
+
+    assert submit_document(app, pdf_of_pages(2)).status_code == 202
+    assert submit_document(app, pdf_of_pages(3)).json()["code"] == "too_many_pages"
+
+
+@pytest.mark.parametrize("limit", ["0", "-1", "1.5", "many"])
+def test_a_page_limit_is_a_whole_number_from_one(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], limit: str
+) -> None:
+    with pytest.raises(SystemExit):
+        served(monkeypatch, f"--page-limit={limit}")
+
+    assert "argument --page-limit" in capsys.readouterr().err
 
 
 def test_an_accepted_document_has_its_job_kept_in_memory() -> None:

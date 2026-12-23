@@ -24,6 +24,13 @@ def _seconds(text: str) -> float:
     return value
 
 
+def _pages(text: str) -> int:
+    pages = int(text)
+    if pages < 1:
+        raise ValueError(text)
+    return pages
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     group = parser.getgroup("contract", "the contract suite")
     group.addoption("--base-url", help="Where the target under test is served.")
@@ -63,6 +70,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=300.0,
         metavar="SECONDS",
         help="How long a job may take to finish (default: %(default)s).",
+    )
+    group.addoption(
+        "--page-limit",
+        type=_pages,
+        metavar="N",
+        help="The most pages the target under test accepts in a PDF. Without it, "
+        "the tests of the page limit are skipped.",
     )
     group.addoption(
         "--require-unfinished",
@@ -121,3 +135,12 @@ def client(pytestconfig: pytest.Config) -> Iterator[httpx.Client]:
         timeout=120,
     ) as client:
         yield client
+
+
+@pytest.fixture
+def page_limit(pytestconfig: pytest.Config) -> int:
+    """The target's page limit, which the contract leaves to each target."""
+    limit = cast("int | None", pytestconfig.getoption("--page-limit"))
+    if limit is None:
+        pytest.skip("--page-limit was not given, so the target's limit is not known")
+    return limit
