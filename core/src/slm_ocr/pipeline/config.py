@@ -11,6 +11,7 @@ from typing import Self
 
 from pydantic import Field, SecretStr, model_validator
 
+from slm_ocr.engine import Timeouts
 from slm_ocr.pipeline._model import ConfigModel
 from slm_ocr.pipeline.documents import DocumentConfig
 from slm_ocr.pipeline.layout import LayoutConfig
@@ -35,6 +36,13 @@ class EngineConfig(ConfigModel):
 
     headers: dict[str, SecretStr] = Field(default_factory=dict[str, SecretStr])
     """Sent with every request. They can be secrets, so they are not shown."""
+
+    read_timeout: float = Field(default=Timeouts.read, gt=0, allow_inf_nan=False)
+    """Seconds to wait for the engine to send more, as ``Timeouts.read``."""
+
+    overall_timeout: float = Field(default=Timeouts.overall, gt=0, allow_inf_nan=False)
+    """Seconds for one recognition request with all its retries and redirects, as
+    ``Timeouts.overall``."""
 
 
 class PipelineConfig(ConfigModel):

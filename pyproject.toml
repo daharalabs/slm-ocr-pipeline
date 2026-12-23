@@ -61,9 +61,12 @@ select = [
 # pytest asserts are how tests state their expectations.
 "**/tests/**" = ["S101"]
 "contract-suite/src/slm_ocr_contract/suite/**" = ["S101"]
+# The README figure generator is mostly SVG markup in f-strings, which reads
+# better whole than split to fit 88 columns.
+"docs/assets/readme_assets.py" = ["E501"]
 
 [tool.pyright]
-include = ["core", "contract-suite", "scripts", "targets/modal"]
+include = ["core", "contract-suite", "scripts", "targets/modal", "docs/assets"]
 # Resolve slm_ocr from the project environment even when pyright is started
 # outside `uv run`, for example by an editor.
 venvPath = "."
@@ -78,9 +81,11 @@ testpaths = [
   "contract-suite/tests",
   "scripts/tests",
   "targets/modal/tests",
+  "docs/assets/tests",
 ]
-# Lets tests import the shared support modules that sit beside them.
-pythonpath = ["core/tests"]
+# Lets tests import the shared support modules that sit beside them, and the
+# README figure generator.
+pythonpath = ["core/tests", "docs/assets"]
 markers = [
   "simulator: needs the engine simulator, which runs in Docker; added to every test that uses the fixture",
   "layout_model: needs the layout model's weights (just fetch-models); added to every test that uses the fixture",
