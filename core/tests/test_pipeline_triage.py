@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from document_verdicts import ACCEPTED_FIXTURES
 from slm_ocr.pipeline.documents import Document, DocumentPage, open_document
 from slm_ocr.pipeline.triage import (
     PageTriage,
@@ -61,7 +62,7 @@ def test_an_image_documents_page_is_all_picture_and_says_so(name: str) -> None:
     assert triage.signals.image_coverage == 1.0
 
 
-@pytest.mark.parametrize("name", sorted(path.name for path in DOCUMENTS.iterdir()))
+@pytest.mark.parametrize("name", [path.name for path in ACCEPTED_FIXTURES])
 def test_every_page_is_sent_to_be_recognised(name: str) -> None:
     decisions = [triage.decision for triage in triaged(name)]
 

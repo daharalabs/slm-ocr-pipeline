@@ -3,6 +3,7 @@
 use std::future::IntoFuture;
 use std::process::ExitCode;
 
+use slm_ocr_api::checks::Checker;
 use slm_ocr_api::config::Config;
 use slm_ocr_api::store::JobStore;
 use slm_ocr_api::{health, logging};
@@ -25,6 +26,10 @@ async fn main() -> ExitCode {
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
     let store = JobStore::new(&config)?;
+
+    // A checker that cannot work stops the API now, and does not wait for a
+    // client's document.
+    Checker::new(&config).probe().await?;
 
     // The consumer group, so that the API and the worker need not start in
     // order. Without a server the API still starts: `/readyz` creates the group

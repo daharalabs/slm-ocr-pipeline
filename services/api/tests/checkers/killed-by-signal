@@ -1,0 +1,3 @@
+#!/bin/sh
+# Dies by a signal, as a checker over a cap or one that PDFium faults in does.
+kill -KILL $$

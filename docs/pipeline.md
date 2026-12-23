@@ -33,7 +33,7 @@ Both are judged from the image's header, before a pixel is decoded, and an image
 
 One more is met only while the pixels are decoded: libjpeg refuses a JPEG with a side over 65,500 pixels, although its header can say up to 65,535. Such a JPEG is `unreadable_document` too, with the message "the image cannot be decoded". Contract 1.1.0 states both side limits.
 
-A real shortage of memory while the pixels are decoded is not blamed on the document: the `MemoryError` propagates as a fault.
+A real shortage of memory while the pixels are decoded is not blamed on the document: the `MemoryError` propagates as a fault. The API's [checker](api.md#document-checks) is the exception: it runs under a cap on its memory, so there a document that needs more is unreadable.
 
 ## Running it
 

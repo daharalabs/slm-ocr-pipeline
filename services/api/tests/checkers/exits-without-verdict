@@ -1,0 +1,4 @@
+#!/bin/sh
+# Fails of its own accord, as when the pipeline cannot be imported.
+echo "no pipeline here" >&2
+exit 1

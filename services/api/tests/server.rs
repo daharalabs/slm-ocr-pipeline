@@ -14,7 +14,15 @@ use redis::streams::{StreamInfoGroupsReply, StreamReadOptions, StreamReadReply};
 use serde_json::Value;
 use support::Valkey;
 
-/// The API's command, with no `API_*` variable but those of `vars`.
+/// The stand-in checker `name` of `tests/checkers`.
+#[cfg(unix)]
+fn stand_in(name: &str) -> String {
+    format!("{}/tests/checkers/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The API's command, with no `API_*` variable but those of `vars`, and on Unix
+/// a checker that accepts anything, so that the tests of the process do not need
+/// the Python one. Elsewhere it is the one on `PATH`.
 fn command(vars: &[(&str, &str)]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_slm-ocr-api"));
     for (name, _) in std::env::vars_os() {
@@ -22,6 +30,8 @@ fn command(vars: &[(&str, &str)]) -> Command {
             command.env_remove(name);
         }
     }
+    #[cfg(unix)]
+    command.env("API_CHECKER", stand_in("accepts"));
     command.envs(vars.iter().copied());
     command.stdin(Stdio::null()).stdout(Stdio::piped());
     command
@@ -378,4 +388,50 @@ fn an_address_that_cannot_be_bound_stops_the_api_naming_the_variable() {
     let entry = stopped_by(&[("API_LISTEN_ADDR", &address), ("API_REDIS_URL", &url)]);
 
     assert!(entry.to_string().contains("API_LISTEN_ADDR"), "{entry}");
+}
+
+#[test]
+fn an_api_whose_checker_cannot_check_stops_at_startup_naming_the_variable() {
+    let url = format!("redis://127.0.0.1:{}", support::free_port());
+    let mut programs = vec!["/no/such/checker".to_owned()];
+    #[cfg(unix)]
+    programs.extend(["exits-without-verdict", "answers-something-else"].map(stand_in));
+
+    for program in &programs {
+        let entry = stopped_by(&[
+            ("API_LISTEN_ADDR", "127.0.0.1:0"),
+            ("API_REDIS_URL", &url),
+            ("API_CHECKER", program),
+        ]);
+
+        assert_eq!(entry["level"], "ERROR", "{entry}");
+        assert!(entry.to_string().contains("API_CHECKER: "), "{entry}");
+        assert!(entry.to_string().contains(program.as_str()), "{entry}");
+    }
+}
+
+#[test]
+fn the_api_starts_with_the_project_s_checker() {
+    if support::real_checker().is_none() {
+        return;
+    }
+    let url = format!("redis://127.0.0.1:{}", support::free_port());
+
+    // The default, found on `PATH`.
+    let api = Api::start_with(&url, &[("API_CHECKER", "slm-ocr-check-document")]);
+
+    assert_eq!(api.get("/healthz").0, 200);
+}
+
+// The checker parses untrusted documents, and has no use for the job store's
+// password.
+#[cfg(unix)]
+#[test]
+fn the_checker_is_not_given_the_job_store_s_url() {
+    let url = format!("redis://:secret@127.0.0.1:{}", support::free_port());
+    let program = stand_in("accepts-without-the-store-url");
+
+    let api = Api::start_with(&url, &[("API_CHECKER", &program)]);
+
+    assert_eq!(api.get("/healthz").0, 200);
 }

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Accepts anything, without reading it: a checker need not read all it is sent.
+echo '{"verdict": "accepted", "pages": 1}'

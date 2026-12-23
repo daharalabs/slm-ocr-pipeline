@@ -1,0 +1,4 @@
+#!/bin/sh
+# Far more than a verdict, and then an end.
+cat > /dev/null
+head -c 1000000 /dev/zero

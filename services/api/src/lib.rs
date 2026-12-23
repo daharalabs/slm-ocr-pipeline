@@ -1,5 +1,6 @@
 //! The Kubernetes target's HTTP API. `docs/api.md` describes it.
 
+pub mod checks;
 pub mod config;
 pub mod health;
 pub mod logging;

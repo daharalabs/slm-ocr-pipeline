@@ -86,6 +86,10 @@ _Avoid_: mock, stub, fake engine
 Where the Kubernetes target keeps documents and jobs and hands jobs to workers: a Redis-compatible server and the layout on it (`docs/job-store.md`).
 _Avoid_: Redis, database, queue, cache
 
+**Checker**:
+The program that judges one document and exits, run by the Kubernetes target's API in a process of its own.
+_Avoid_: validator, parser, scanner
+
 **Stand-in worker**:
 A worker stand-in that moves a job through its life by the job store's layout, without parsing the document.
 _Avoid_: mock worker, fake worker, stub

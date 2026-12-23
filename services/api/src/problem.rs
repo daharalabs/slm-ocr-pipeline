@@ -5,6 +5,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
+use crate::checks::{CheckError, Refusal};
 use crate::store::{JobId, StoreError};
 
 const CONTENT_TYPE: &str = "application/problem+json";
@@ -16,6 +17,12 @@ const CONTENT_TYPE: &str = "application/problem+json";
 pub enum ErrorCode {
     /// The document is over 10 MiB.
     DocumentTooLarge,
+    /// The document is not of a type the contract has.
+    UnsupportedDocumentType,
+    /// The document cannot be opened.
+    UnreadableDocument,
+    /// The document has more pages than the target accepts.
+    TooManyPages,
     /// The API failed while answering.
     InternalError,
     /// The API cannot answer now; the request can be repeated later.
@@ -28,6 +35,9 @@ impl ErrorCode {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::DocumentTooLarge => "document_too_large",
+            Self::UnsupportedDocumentType => "unsupported_document_type",
+            Self::UnreadableDocument => "unreadable_document",
+            Self::TooManyPages => "too_many_pages",
             Self::InternalError => "internal_error",
             Self::ServiceUnavailable => "service_unavailable",
         }
@@ -100,6 +110,38 @@ impl Problem {
             Some(ErrorCode::DocumentTooLarge),
             "The document is over the limit of 10485760 bytes.",
         )
+    }
+
+    /// What the client is told when the check refuses its document: 413, 415 or
+    /// 422 with the refusal's code.
+    #[must_use]
+    pub fn refused(refusal: Refusal) -> Self {
+        let unprocessable =
+            |code, detail| Self::new(StatusCode::UNPROCESSABLE_ENTITY, Some(code), detail);
+        match refusal {
+            Refusal::DocumentTooLarge => Self::document_too_large(),
+            Refusal::UnsupportedDocumentType => Self::new(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                Some(ErrorCode::UnsupportedDocumentType),
+                "The document is not a PDF, a PNG or a JPEG.",
+            ),
+            Refusal::UnreadableDocument => unprocessable(
+                ErrorCode::UnreadableDocument,
+                "The document cannot be opened.",
+            ),
+            Refusal::TooManyPages => unprocessable(
+                ErrorCode::TooManyPages,
+                "The document has more pages than are accepted.",
+            ),
+        }
+    }
+
+    /// What the client is told when a check gives no verdict: 503, as the
+    /// document is not at fault. The cause goes to the log only.
+    #[must_use]
+    pub fn for_check(error: &CheckError) -> Self {
+        tracing::error!(error = %error, "a document could not be checked");
+        Self::service_unavailable("The document cannot be checked. Try again later.")
     }
 
     /// What the client is told when the job store fails on job `job_id`. The
