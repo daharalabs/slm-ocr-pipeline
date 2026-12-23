@@ -11,15 +11,15 @@ Tasks run in the order of the table. 3.1 comes first, because it fixes what the 
 
 | Task | Issue | Status |
 |---|---|---|
-| 3.0 Write the milestone 3 task breakdown | #40 | In review |
-| 3.1 Documents, pages and the pipeline's types | #41 | Open |
-| 3.2 Page triage | #42 | Open |
-| 3.3 Layout detection on CPU | #43 | Open |
-| 3.4 Cropping and recognition | #44 | Open |
-| 3.5 Assembly into elements and Markdown | #45 | Open |
-| 3.6 The pipeline: both shapes, concurrency and failure | #46 | Open |
-| 3.7 The `parse` command, end to end against the simulator | #47 | Open |
-| 3.8 Close the milestone | #48 | Open |
+| 3.0 Write the milestone 3 task breakdown | #40 | Done (#49) |
+| 3.1 Documents, pages and the pipeline's types | #41 | Done (#50) |
+| 3.2 Page triage | #42 | Done (#51) |
+| 3.3 Layout detection on CPU | #43 | Done (#52) |
+| 3.4 Cropping and recognition | #44 | Done (#53) |
+| 3.5 Assembly into elements and Markdown | #45 | Done (#54) |
+| 3.6 The pipeline: both shapes, concurrency and failure | #46 | Done (#55) |
+| 3.7 The `parse` command, end to end against the simulator | #47 | Done (#57) |
+| 3.8 Close the milestone | #48 | In review |
 
 GitHub issues are the live record of status; this table is a convenience and may lag.
 
