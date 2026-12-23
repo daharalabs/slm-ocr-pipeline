@@ -1,0 +1,34 @@
+# Model card: https://huggingface.co/zai-org/GLM-OCR/blob/2e85a62840ccac27daa451df36c736c4636b8628/README.md
+# GLM-OCR, MIT. Not tuned until it runs on a real engine (milestones 4 and 5).
+
+# The card states no token limit; this one is ours. Milestone 4 sizes the
+# engine's context length for it, and watches there how often an answer is cut
+# off.
+max_tokens = 8192
+# The card's table prompt names no format. Used when a table comes back as
+# neither HTML nor Markdown.
+table_format = "html"
+image_format = "png"
+
+# preprocessor_config.json of the same revision: a side is a multiple of
+# `patch_size` (14) times `merge_size` (2), and `size.shortest_edge` (12,544) and
+# `size.longest_edge` (9,633,792) limit frames x height x width, where an image
+# is `temporal_patch_size` (2) frames. So one image has at most half of
+# `longest_edge`. `min_pixels` keeps the whole of `shortest_edge`, twice what the
+# processor asks of one image, so only very small crops are scaled up further.
+[geometry]
+multiple = 28
+min_pixels = 12544
+max_pixels = 4816896
+
+# generation_config.json of the same revision has `do_sample` false.
+[sampling]
+temperature = 0.0
+
+# The card's prompts for document parsing. It has none for a whole page, which
+# is read with the text prompt.
+[prompts]
+text = "Text Recognition:"
+table = "Table Recognition:"
+formula = "Formula Recognition:"
+page = "Text Recognition:"
