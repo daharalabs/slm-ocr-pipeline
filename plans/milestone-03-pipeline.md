@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Version | v1 draft — 2026-12-23 (not yet agreed by the owner) |
+| Version | v1 — 2026-12-23 (agreed by the owner) |
 | Goal | A **document** becomes Markdown and **elements**, with no GPU involved |
 | Exit evidence | `slm-ocr parse <file>` produces schema-valid output against the **simulator**; a failed **region** is reported as failed, never as empty success; golden-file tests cover assembly; `v0.3.0` tagged |
 | Real GPU | None |
@@ -11,15 +11,15 @@ Tasks run in the order of the table. 3.1 comes first, because it fixes the types
 
 | Task | Issue | Status |
 |---|---|---|
-| 3.0 Write the milestone 3 task breakdown | #40 | In progress |
-| 3.1 Documents, pages and the pipeline's types | — | |
-| 3.2 Page triage | — | |
-| 3.3 Layout detection on CPU | — | |
-| 3.4 Cropping and recognition | — | |
-| 3.5 Assembly into elements and Markdown | — | |
-| 3.6 The pipeline: both shapes, concurrency and failure | — | |
-| 3.7 The `parse` command, end to end against the simulator | — | |
-| 3.8 Close the milestone | — | |
+| 3.0 Write the milestone 3 task breakdown | #40 | In review |
+| 3.1 Documents, pages and the pipeline's types | #41 | Open |
+| 3.2 Page triage | #42 | Open |
+| 3.3 Layout detection on CPU | #43 | Open |
+| 3.4 Cropping and recognition | #44 | Open |
+| 3.5 Assembly into elements and Markdown | #45 | Open |
+| 3.6 The pipeline: both shapes, concurrency and failure | #46 | Open |
+| 3.7 The `parse` command, end to end against the simulator | #47 | Open |
+| 3.8 Close the milestone | #48 | Open |
 
 GitHub issues are the live record of status; this table is a convenience and may lag.
 
@@ -32,7 +32,7 @@ GitHub issues are the live record of status; this table is a convenience and may
 
 ## Choices this breakdown assumes
 
-The IDs continue the project's numbering from C15, so that a C number means one thing across milestones. None is agreed yet. None changes a settled decision; the questions for the owner are listed after the table. **ADR** marks a choice that is hard to reverse, surprising and a real trade-off, whose record goes in the named task's pull request.
+The IDs continue the project's numbering from C15, so that a C number means one thing across milestones. The owner agreed C16–C30 on 2026-12-23, with every question below answered as recommended. None changes a settled decision; the questions for the owner are listed after the table. **ADR** marks a choice that is hard to reverse, surprising and a real trade-off, whose record goes in the named task's pull request.
 
 | ID | Choice | Used by |
 |---|---|---|
@@ -53,6 +53,8 @@ The IDs continue the project's numbering from C15, so that a C number means one 
 | C30 | `slm-ocr parse` writes the result JSON to standard output or `--output`, the Markdown to `--markdown`, and the parse report as JSON to standard error with `--report`. Exit codes: 0 succeeded, 3 partial, 1 failed, 2 a usage error, so a script cannot mistake a partial result for success. Configuration comes from flags and `SLM_OCR_*` environment variables only; engine headers, which can be secrets such as Modal's proxy credentials (D22), are read from the environment as well as from repeatable flags. | 3.7 |
 
 ### Questions for the owner
+
+Answered by the owner on 2026-12-23: each as recommended.
 
 1. **C17, the layout runtime.** Recommended: ONNX Runtime with the official export. The cost is that pre-processing (resize to 800 × 800, scale to [0, 1]) and the reading of the output rows are ours, against a less documented export, where `transformers` would give a documented model class. The benefit is a dependency the size of a small library instead of PyTorch, less memory per worker, and no OpenCV. Either way, the reference's NMS and merging heuristics are ours to write.
 2. **C22, figures.** Recommended: recognise them with the plain-text prompt, because the schema says a figure's text is whatever can be read in it, and empty text from a skipped figure would claim there was nothing to read. The reference skips them, which is cheaper. The mapping is configuration, so milestone 10's numbers can change it.
