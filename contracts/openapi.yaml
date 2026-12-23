@@ -68,7 +68,9 @@ paths:
         without one and is accepted like any other PDF.
 
         An image of more than 89,478,485 pixels, its width times its height, is
-        `unreadable_document`, however small it is as a file. A target may have
+        `unreadable_document`, however small it is as a file. A target may also
+        answer it for an image within that limit that is more than 33,554,424
+        pixels wide, because a row can be too long to decode. A target may have
         a page limit, and then refuses a PDF with more pages as
         `too_many_pages`. The value of that limit is the target's configuration;
         the contract does not fix it.
