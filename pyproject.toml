@@ -8,10 +8,13 @@ members = ["core"]
 dev = [
   "git-cliff>=2.14.2",
   "jsonschema>=4.26.0",
+  "openapi-spec-validator>=0.9.0",
   "pre-commit>=4.7.0",
   "pyright[nodejs]>=1.1.414",
   "pytest>=9.2.0",
   "pytest-cov>=7.1.0",
+  "referencing>=0.37.0",
+  "rfc3339-validator>=0.1.4",
   "ruff>=0.17.8",
   "shellcheck-py>=0.12.0.1",
 ]

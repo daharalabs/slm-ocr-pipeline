@@ -1,0 +1,6 @@
+{
+  "title": "Conflict",
+  "status": 409,
+  "detail": "The job failed and has no result. Its status read carries the error.",
+  "code": "job_failed"
+}

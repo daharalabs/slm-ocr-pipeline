@@ -1,0 +1,6 @@
+{
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "The request has more than one part named document.",
+  "code": "multiple_documents"
+}
