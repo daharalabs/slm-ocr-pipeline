@@ -45,7 +45,7 @@ def page_image(number: int) -> PageImage:
 def recognise(recogniser: Recogniser, ref: RegionRef) -> Recognition:
     return asyncio.run(
         recogniser.recognise(
-            Image.new("RGB", (8, 8)),
+            recogniser.prepare(Image.new("RGB", (8, 8))),
             kind=RecognitionKind.TEXT,
             element_type=ElementType.TITLE,
             ref=ref,

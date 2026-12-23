@@ -1,7 +1,8 @@
 """**Recognition**: turning the pixels of a region or page into text.
 
 ``crop_region`` cuts a region out of its page image. ``Recogniser`` is the
-interface the pipeline reads a crop through. What comes back is a
+interface the pipeline reads a crop through: it prepares the pixels as a
+payload, and recognises from the payload. What comes back is a
 ``Recognition``: text, or a failure that says why. A failure is never an empty
 text.
 """
@@ -85,21 +86,35 @@ Recognition = RecognisedText | RecognitionFailure
 
 
 class Recogniser(Protocol):
-    """Reads one image."""
+    """Reads one image, in two steps: ``prepare``, then ``recognise``.
+
+    They are apart so that what waits its turn to be sent is the payload and not
+    the pixels, which are many times its size (C29).
+    """
+
+    def prepare(self, image: Image.Image) -> bytes:
+        """``image`` as ``recognise`` takes it, resized and encoded as it will be
+        sent.
+
+        ``image`` is the crop of a region, or a whole page image, in RGB. It
+        blocks, so the pipeline calls it in a worker thread, from more than one
+        at a time.
+        """
+        ...
 
     async def recognise(
         self,
-        image: Image.Image,
+        payload: bytes,
         *,
         kind: RecognitionKind,
         element_type: ElementType,
         ref: RegionRef,
     ) -> Recognition:
-        """What ``image`` holds, read as ``kind``.
+        """What the image behind ``payload`` holds, read as ``kind``.
 
-        ``image`` is the crop of a region, or a whole page image, in RGB. The
-        answer is normalised for an element of ``element_type``. ``ref`` names
-        the region for the caller's own use and is not sent anywhere.
+        ``payload`` is what ``prepare`` gave for it. The answer is normalised for
+        an element of ``element_type``. ``ref`` names the region for the caller's
+        own use and is not sent anywhere.
 
         A request that fails comes back as a ``RecognitionFailure``; any other
         exception is a bug and propagates. Calls run concurrently.

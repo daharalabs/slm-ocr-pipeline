@@ -36,6 +36,8 @@ class StageSeconds(_Model):
     pipeline."""
 
     crop: float
+    """Cutting out what is to be read and preparing it to be sent: the resizing
+    and encoding. A single-stage pipeline only prepares."""
 
     recognise: float
     """Each recognition from when it was sent, so without the wait for its turn,
@@ -99,7 +101,8 @@ class ParseReport(_Model):
     """The regions, or whole pages, sent to the recogniser."""
 
     retries: int
-    """The requests sent again, over and above ``recognition_requests``."""
+    """The requests sent again, over and above ``recognition_requests``, as the
+    answers say: a request cancelled when the parse failed has none counted."""
 
     failures: tuple[RegionFailure, ...]
     """In reading order."""

@@ -1,12 +1,12 @@
 """The **pipeline** as a whole: ``slm_ocr.pipeline.parsing``."""
 
 import asyncio
+import threading
 from collections.abc import Mapping
 from pathlib import Path
 
 import httpx
 import pytest
-from PIL import Image
 
 from pipeline_support import (
     ScriptedRecogniser,
@@ -116,6 +116,42 @@ async def test_a_parse_whose_every_region_failed_failed_and_has_no_result() -> N
     )
 
 
+class AnswersTheFirstLast(ScriptedRecogniser):
+    """Answers page 1's first region only after page 2's second."""
+
+    def __init__(self, table: Mapping[RegionRef, Recognition]) -> None:
+        super().__init__(table)
+        self.later_one_answered = asyncio.Event()
+
+    async def recognise(
+        self,
+        payload: bytes,
+        *,
+        kind: RecognitionKind,
+        element_type: ElementType,
+        ref: RegionRef,
+    ) -> Recognition:
+        if ref == RegionRef(1, 0):
+            async with asyncio.timeout(10):
+                await self.later_one_answered.wait()
+        if ref == RegionRef(2, 1):
+            self.later_one_answered.set()
+        return await super().recognise(
+            payload, kind=kind, element_type=element_type, ref=ref
+        )
+
+
+async def test_the_reports_failures_are_in_reading_order() -> None:
+    recogniser = AnswersTheFirstLast(scripted((1, 0), (2, 1)).table)
+
+    outcome = await parsed(recogniser)
+
+    assert [failure.element_id for failure in outcome.report.failures] == [
+        "p1-1",
+        "p2-2",
+    ]
+
+
 async def test_a_document_with_no_region_succeeded_with_no_element() -> None:
     outcome = await parsed(scripted(), regions={})
 
@@ -130,7 +166,7 @@ class BuggyRecogniser(ScriptedRecogniser):
 
     async def recognise(
         self,
-        image: Image.Image,
+        payload: bytes,
         *,
         kind: RecognitionKind,
         element_type: ElementType,
@@ -139,7 +175,7 @@ class BuggyRecogniser(ScriptedRecogniser):
         if ref == RegionRef(1, 1):
             raise KeyError("a bug")
         return await super().recognise(
-            image, kind=kind, element_type=element_type, ref=ref
+            payload, kind=kind, element_type=element_type, ref=ref
         )
 
 
@@ -185,6 +221,44 @@ async def test_a_page_that_cannot_be_rendered_fails_the_parse(
     assert outcome.error.code is ErrorCode.UNREADABLE_DOCUMENT
     assert outcome.report.pages == 2
     assert asyncio.all_tasks() == before
+
+
+async def test_a_parse_that_fails_part_way_reports_the_requests_it_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    arrived = 0
+    all_arrived = threading.Event()
+
+    async def engine(request: httpx.Request) -> httpx.Response:
+        nonlocal arrived
+        arrived += 1
+        if arrived == 3:
+            all_arrived.set()
+        await asyncio.Event().wait()  # Never answered.
+        raise AssertionError("unreachable")
+
+    render = Document.render
+
+    def second_page_breaks_late(document: Document, number: int) -> PageImage:
+        if number == 2:
+            assert all_arrived.wait(10), "page 1 was not sent"
+            raise UnreadableDocumentError("a page of the PDF cannot be rendered")
+        return render(document, number)
+
+    monkeypatch.setattr(Document, "render", second_page_breaks_late)
+    async with Pipeline(
+        pipeline_config(documents=DocumentConfig(dpi=72)),
+        layout=StandInLayout(TWO_PAGE_REGIONS),
+        transport=httpx.MockTransport(engine),
+    ) as pipeline:
+        outcome = await pipeline.parse(TWO_PAGES)
+
+    assert outcome.outcome is Outcome.FAILED
+    assert arrived == 3
+    assert outcome.report.regions == 3
+    assert outcome.report.recognition_requests == 3
+    assert outcome.report.retries == 0
+    assert outcome.report.failures == ()
 
 
 class UnlabelledLayout(StandInLayout):
@@ -241,6 +315,39 @@ async def test_a_region_that_is_not_to_be_read_is_not_sent() -> None:
     assert [element.text for element in outcome.result.elements] == [""] * 5
 
 
+# Pictures are not sent; two regions of text are.
+PICTURES_UNREAD = LayoutConfig(
+    label_mappings={"image": LabelMapping(element_type=ElementType.FIGURE, kind=None)}
+)
+TEXT_AND_A_PICTURE = {1: [*grid_of_regions(2), grid_of_regions(3, label="image")[2]]}
+
+
+@pytest.mark.parametrize(
+    ("failing", "outcome"),
+    [([(1, 0), (1, 1)], Outcome.FAILED), ([(1, 0)], Outcome.PARTIAL)],
+    ids=["all that were sent", "one of those sent"],
+)
+async def test_an_element_that_was_not_sent_does_not_save_a_parse(
+    failing: list[tuple[int, int]], outcome: Outcome
+) -> None:
+    parse = await parsed(
+        scripted(*failing), regions=TEXT_AND_A_PICTURE, layout=PICTURES_UNREAD
+    )
+
+    assert parse.outcome is outcome
+    if outcome is Outcome.FAILED:
+        assert parse.result is None
+        assert parse.error is not None
+        assert parse.error.code is ErrorCode.PROCESSING_FAILED
+        assert parse.error.message == (
+            "recognition failed for all 2 elements sent to the recogniser; "
+            "the first: the engine is down"
+        )
+    else:
+        assert parse.result is not None
+        assert len(parse.result.elements) == 3
+
+
 async def test_the_recogniser_is_given_each_regions_crop_kind_and_type() -> None:
     table = RecognisedText(
         text="<table></table>", text_format=TextFormat.HTML, attempts=1
@@ -294,10 +401,11 @@ def test_without_the_layout_weights_a_pipeline_says_how_to_get_them(
         Pipeline(config)
 
 
-async def test_a_single_stage_pipeline_needs_no_layout_weights(tmp_path: Path) -> None:
-    config = pipeline_config(shape=Shape.SINGLE_STAGE).model_copy(
-        update={"models_dir": tmp_path}
-    )
+async def test_a_single_stage_pipeline_needs_no_layout_weights(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(models.MODELS_DIR_VARIABLE, str(tmp_path))
+    config = pipeline_config(shape=Shape.SINGLE_STAGE)
 
     async with Pipeline(config) as pipeline:
         assert isinstance(pipeline, Pipeline)

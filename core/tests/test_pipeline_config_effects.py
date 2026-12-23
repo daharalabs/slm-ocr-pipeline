@@ -14,12 +14,12 @@ import weakref
 from collections.abc import Iterator, Mapping
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
 from PIL import Image
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, SecretStr, ValidationError
 
 from pipeline_support import StandInLayout, completion
 from slm_ocr.pipeline import layout_onnx
@@ -29,6 +29,9 @@ from slm_ocr.pipeline.layout import Region
 from slm_ocr.pipeline.parsing import Pipeline
 
 pytestmark = pytest.mark.anyio
+
+# The real one: each observation wraps it, and not the wrapper before it.
+RENDER = Document.render
 
 # An A4 page upright, then a Letter page on its side: at 72 DPI, 595 x 842 and
 # 792 x 612 pixels.
@@ -115,9 +118,32 @@ def fields(model: type[BaseModel], prefix: str = "") -> Iterator[str]:
             yield prefix + name
 
 
-def changed(path: str, value: object) -> dict[str, Any]:
-    """``BASE`` with the field at ``path`` set to ``value``."""
-    config: dict[str, Any] = {key: dict(part) for key, part in BASE.items()}
+SINGLE_STAGE_BASE: dict[str, Any] = BASE | {"shape": "single-stage"}
+
+# A single-stage pipeline detects no layout and crops nothing, so it refuses
+# what would configure that.
+REFUSED_BY_SINGLE_STAGE = [
+    path
+    for path in CASES
+    if path.startswith("layout.") or path in ("models_dir", "recognition.crop_margin")
+]
+
+# Every other field, from the single-stage base.
+SINGLE_STAGE_CASES: dict[str, tuple[object, str]] = {
+    path: case for path, case in CASES.items() if path not in REFUSED_BY_SINGLE_STAGE
+} | {
+    "shape": ("two-stage", "requests"),
+    # The document's two pages are all there is to have in flight.
+    "concurrency": (1, "peak"),
+}
+
+
+def changed(path: str, value: object, base: Mapping[str, Any] = BASE) -> dict[str, Any]:
+    """``base`` with the field at ``path`` set to ``value``."""
+    config: dict[str, Any] = {
+        key: dict(cast("Mapping[str, Any]", part)) if isinstance(part, dict) else part
+        for key, part in base.items()
+    }
     *parents, name = path.split(".")
     part = config
     for parent in parents:
@@ -146,7 +172,6 @@ async def observed(
             super().__init__(REGIONS)
 
         def detect(self, page_image: PageImage) -> list[Region]:
-            page_sizes[page_image.page.number] = page_image.image.size
             time.sleep(0.1)  # So that the next page is rasterised meanwhile.
             return super().detect(page_image)
 
@@ -154,14 +179,15 @@ async def observed(
 
     alive: set[int] = set()
     most_alive = 0
-    render = Document.render
 
     def tracked(document: Document, number: int) -> PageImage:
         nonlocal most_alive
-        page_image = render(document, number)
+        page_image = RENDER(document, number)
+        page_sizes[number] = page_image.image.size
         alive.add(number)
         most_alive = max(most_alive, len(alive))
         weakref.finalize(page_image.image, alive.discard, number)
+        time.sleep(0.1)  # So that two pages are held at once, if they may be.
         return page_image
 
     monkeypatch.setattr(Document, "render", tracked)
@@ -219,3 +245,24 @@ async def test_changing_a_field_changes_what_a_parse_does(
     after = await observed(changed(path, value), monkeypatch)
 
     assert before[part] != after[part]
+
+
+@pytest.mark.parametrize("path", SINGLE_STAGE_CASES)
+async def test_changing_a_field_of_a_single_stage_pipeline_changes_what_it_does(
+    path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    value, part = SINGLE_STAGE_CASES[path]
+
+    before = await observed(SINGLE_STAGE_BASE, monkeypatch)
+    after = await observed(changed(path, value, SINGLE_STAGE_BASE), monkeypatch)
+
+    assert before[part] != after[part]
+
+
+@pytest.mark.parametrize("path", REFUSED_BY_SINGLE_STAGE)
+def test_a_single_stage_pipeline_refuses_what_it_would_not_use(path: str) -> None:
+    value, _ = CASES[path]
+    config = changed(path, value, SINGLE_STAGE_BASE)
+
+    with pytest.raises(ValidationError, match=f"single-stage.*{path}"):
+        PipelineConfig.model_validate(config)

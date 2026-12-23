@@ -5,21 +5,24 @@
 
 The document is opened and checked, and each page goes through page triage and
 rasterisation, then layout detection and cropping (**two-stage**) or goes whole
-to the recogniser (**single-stage**). Both shapes read through the same
-recogniser interface. Assembly makes the result from what was read.
+to the recogniser (**single-stage**). What is to be read is prepared by the
+recogniser, resized and encoded, before the page image is let go of. Both shapes
+read through the same recogniser interface. Assembly makes the result from what
+was read.
 
 What is bounded:
 
 - recognition requests in flight, by ``concurrency``, over every parse the
   pipeline runs (C24);
-- page images a parse holds that are not yet cut up, by ``page_images``;
+- page images a parse holds, by ``page_images``, and with them the crops, each of
+  which is let go of as soon as it is prepared;
 - rasterising ahead: a page is rasterised only while fewer crops of its parse
   than ``concurrency`` wait for recognition or are in it (C29).
 
-So the crops held are bounded by ``concurrency`` and the regions of the pages in
-hand, and nothing grows with the page count but the text that was read. With a
-single-stage recogniser a page is its own crop, so a parse holds up to
-``concurrency`` + ``page_images`` page images.
+So what waits for recognition is payloads, not pixels, in both shapes: a whole
+page counts as a crop here. The payloads a parse holds are bounded by
+``concurrency`` and the regions of the pages in hand, and nothing grows with the
+page count but the text that was read.
 
 An element is failed only if the recogniser says so: an engine error or an
 answer cut off. Any other exception fails the parse (C25). No file is written
@@ -37,7 +40,6 @@ from types import TracebackType
 from typing import Self, cast
 
 import httpx
-from PIL import Image
 
 from slm_ocr.engine import EngineClient
 from slm_ocr.pipeline import layout_onnx, models
@@ -109,9 +111,9 @@ class _Cut:
     region: Region
     element_type: ElementType
 
-    reading: tuple[Image.Image, RecognitionKind] | None
-    """The crop and what to read it as; ``None`` if it is not sent to the
-    recogniser."""
+    reading: tuple[bytes, RecognitionKind] | None
+    """What the recogniser prepared of the region, and what to read it as;
+    ``None`` if it is not sent."""
 
 
 class _Backlog:
@@ -166,7 +168,7 @@ class _Tally:
             self.seconds[stage] = self.seconds.get(stage, 0.0) + taken
 
     def recognised(self, page: int, position: int, answer: Recognition) -> None:
-        self.requests += 1
+        """Count what the answer to a request says."""
         self.retries += answer.attempts - 1
         if isinstance(answer, RecognitionFailure):
             self.failures[page, position] = RegionFailure(
@@ -273,9 +275,11 @@ class Pipeline:
         """The result of the document in ``data``, the outcome and a report.
 
         The outcome is ``succeeded`` with no failed element, a document with no
-        region among them; ``partial`` with at least one failed and at least one
-        succeeded; and ``failed``, with no result, for a document that cannot be
-        processed or whose every element failed. Only a fault raises.
+        region among them; ``partial`` with at least one element sent to the
+        recogniser failed and at least one read; and ``failed``, with no result,
+        for a document that cannot be processed or one of which every element
+        sent to the recogniser failed, whatever elements were not sent. Only a
+        fault raises.
 
         Cancelling it cancels its requests.
         """
@@ -291,12 +295,15 @@ class Pipeline:
         ]
         if not failed:
             return self._outcome(tally, Outcome.SUCCEEDED, result=result)
-        if len(failed) < len(result.elements):
+        # Of what was sent: an element that was not is succeeded, and says
+        # nothing about whether the recogniser could be reached (question 4).
+        if len(failed) < tally.requests:
             return self._outcome(tally, Outcome.PARTIAL, result=result)
+        sent = "" if len(failed) == len(result.elements) else " sent to the recogniser"
         return self._failed(
             tally,
             ErrorCode.PROCESSING_FAILED,
-            f"recognition failed for all {len(failed)} elements; "
+            f"recognition failed for all {len(failed)} elements{sent}; "
             f"the first: {failed[0].message}",
         )
 
@@ -376,7 +383,7 @@ class Pipeline:
                 group.create_task(self._read_region(parse, page.number, position, cut))
                 for position, cut in enumerate(cuts, start=1)
             ]
-            # Each task holds its own crop, and only until it is done with it.
+            # Each task holds its own payload, and only until it is done with it.
             del cuts
         return ReadPage(
             page=page, size=size, regions=[task.result() for task in regions]
@@ -385,8 +392,8 @@ class Pipeline:
     async def _cut_page(
         self, parse: _Parse, page: DocumentPage
     ) -> tuple[tuple[int, int], list[_Cut]]:
-        """The size of the page image of ``page``, and its regions cut out of it,
-        in reading order. The page image is let go of on return."""
+        """The size of the page image of ``page``, and its regions cut out of it
+        and prepared, in reading order. The page image is let go of on return."""
         tally = parse.tally
         with tally.timing("triage"):
             triage = await asyncio.to_thread(self._triage.triage, parse.document, page)
@@ -408,10 +415,14 @@ class Pipeline:
         size = page_image.image.size
         if self._layout is None:
             # The page is its own crop.
+            with tally.timing("crop"):
+                payload = await asyncio.to_thread(
+                    self._recogniser.prepare, page_image.image
+                )
             cut = _Cut(
                 Region.whole_page(page_image),
                 ElementType.OTHER,
-                (page_image.image, RecognitionKind.PAGE),
+                (payload, RecognitionKind.PAGE),
             )
             return size, [cut]
         # In a worker thread, so that recognition of earlier pages goes on.
@@ -434,12 +445,15 @@ class Pipeline:
             mapping = self._config.layout.label_mappings[region.label]
             reading = None
             if mapping.kind is not None:
-                crop = crop_region(
-                    page_image.image,
-                    region.box,
-                    margin=self._config.recognition.crop_margin,
+                # The crop is not named, so that it is gone once it is prepared.
+                payload = self._recogniser.prepare(
+                    crop_region(
+                        page_image.image,
+                        region.box,
+                        margin=self._config.recognition.crop_margin,
+                    )
                 )
-                reading = (crop, mapping.kind)
+                reading = (payload, mapping.kind)
             cuts.append(_Cut(region, mapping.element_type, reading))
         return cuts
 
@@ -448,12 +462,15 @@ class Pipeline:
     ) -> ReadRegion:
         if cut.reading is None:
             return ReadRegion(region=cut.region, recognition=None)
-        image, kind = cut.reading
+        payload, kind = cut.reading
         try:
             async with self._slots:
+                # Counted as it is sent: a parse that fails part-way cancels
+                # requests the engine has had.
+                parse.tally.requests += 1
                 with parse.tally.timing("recognise"):
                     recognition = await self._recogniser.recognise(
-                        image,
+                        payload,
                         kind=kind,
                         element_type=cut.element_type,
                         ref=RegionRef(page, cut.region.order),

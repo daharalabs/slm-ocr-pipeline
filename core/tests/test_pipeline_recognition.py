@@ -160,7 +160,10 @@ async def recognise(
     element_type: ElementType = ElementType.PARAGRAPH,
 ) -> Recognition:
     return await recogniser.recognise(
-        image, kind=kind, element_type=element_type, ref=RegionRef(1, 0)
+        recogniser.prepare(image),
+        kind=kind,
+        element_type=element_type,
+        ref=RegionRef(1, 0),
     )
 
 

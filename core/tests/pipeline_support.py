@@ -127,7 +127,10 @@ class RecogniserCall:
 
 
 class ScriptedRecogniser:
-    """A recogniser that answers each region as its table says."""
+    """A recogniser that answers each region as its table says.
+
+    What it prepares of an image is its size, which is all it records of one.
+    """
 
     def __init__(
         self,
@@ -168,17 +171,21 @@ class ScriptedRecogniser:
         """Make the region at ``ref`` fail from now on."""
         self._table[ref] = RecognitionFailure(message=message, attempts=1)
 
+    def prepare(self, image: Image.Image) -> bytes:
+        return b"%d %d" % image.size
+
     async def recognise(
         self,
-        image: Image.Image,
+        payload: bytes,
         *,
         kind: RecognitionKind,
         element_type: ElementType,
         ref: RegionRef,
     ) -> Recognition:
+        width, height = (int(side) for side in payload.split())
         self.calls.append(
             RecogniserCall(
-                size=image.size, kind=kind, element_type=element_type, ref=ref
+                size=(width, height), kind=kind, element_type=element_type, ref=ref
             )
         )
         # A fault of the test, not a failed region, so it is raised.

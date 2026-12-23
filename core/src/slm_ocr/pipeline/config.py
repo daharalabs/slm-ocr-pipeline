@@ -7,8 +7,9 @@ defined with the step: ``DocumentConfig``, ``LayoutConfig`` and
 
 from enum import StrEnum
 from pathlib import Path
+from typing import Self
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 
 from slm_ocr.pipeline._model import ConfigModel
 from slm_ocr.pipeline.documents import DocumentConfig
@@ -52,3 +53,26 @@ class PipelineConfig(ConfigModel):
 
     models_dir: Path | None = Field(default=None, strict=False)
     """Where the layout model's weights are; ``None`` is the default place."""
+
+    @model_validator(mode="after")
+    def _nothing_without_effect(self) -> Self:
+        """A single-stage pipeline detects no layout and crops nothing, so it
+        refuses any other value than the default of what configures that (P2)."""
+        if self.shape is Shape.TWO_STAGE:
+            return self
+        defaults = LayoutConfig()
+        ignored = [
+            f"layout.{name}"
+            for name in LayoutConfig.model_fields
+            if getattr(self.layout, name) != getattr(defaults, name)
+        ]
+        if self.recognition.crop_margin:
+            ignored.append("recognition.crop_margin")
+        if self.models_dir is not None:
+            ignored.append("models_dir")
+        if ignored:
+            raise ValueError(
+                "a single-stage pipeline detects no layout and crops nothing, so "
+                f"these would do nothing: {', '.join(ignored)}"
+            )
+        return self

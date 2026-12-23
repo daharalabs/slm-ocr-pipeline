@@ -39,18 +39,59 @@ def every_page(regions: int, pages: int = 50) -> Mapping[int, list[Region]]:
     return {number: grid_of_regions(regions) for number in range(1, pages + 1)}
 
 
+class Alive:
+    """The objects made that are still referred to, and the most there ever
+    were at once."""
+
+    def __init__(self) -> None:
+        self.made = 0
+        self.now = 0
+        self.most = 0
+        self._lock = threading.Lock()
+
+    def track(self, made: object) -> None:
+        with self._lock:
+            self.made += 1
+            self.now += 1
+            self.most = max(self.most, self.now)
+        weakref.finalize(made, self._gone)
+
+    def _gone(self) -> None:
+        with self._lock:
+            self.now -= 1
+
+
+class _Token:
+    pass
+
+
+class _Payload(bytes):
+    """A payload whose end can be seen: ``bytes`` take no weak reference, but
+    what is kept on them does."""
+
+    token: _Token
+
+
 class GatedRecogniser:
-    """Holds every call until the gate opens, and counts those in flight."""
+    """Holds every call until the gate opens, and counts those in flight and the
+    payloads that are still referred to."""
 
     def __init__(self) -> None:
         self.gate = asyncio.Event()
         self.calls = 0
         self.in_flight = 0
         self.peak = 0
+        self.payloads = Alive()
+
+    def prepare(self, image: Image.Image) -> bytes:
+        payload = _Payload(b"prepared")
+        payload.token = _Token()
+        self.payloads.track(payload.token)
+        return payload
 
     async def recognise(
         self,
-        image: Image.Image,
+        payload: bytes,
         *,
         kind: RecognitionKind,
         element_type: ElementType,
@@ -145,28 +186,6 @@ async def test_two_parses_at_once_on_one_pipeline_share_the_limit() -> None:
     assert [outcome.outcome for outcome in outcomes] == [Outcome.SUCCEEDED] * 2
 
 
-class Alive:
-    """The images made that are still referred to, and the most there ever
-    were at once."""
-
-    def __init__(self) -> None:
-        self.made = 0
-        self.now = 0
-        self.most = 0
-        self._lock = threading.Lock()
-
-    def track(self, image: Image.Image) -> None:
-        with self._lock:
-            self.made += 1
-            self.now += 1
-            self.most = max(self.most, self.now)
-        weakref.finalize(image, self._gone)
-
-    def _gone(self) -> None:
-        with self._lock:
-            self.now -= 1
-
-
 @pytest.fixture
 def page_images(monkeypatch: pytest.MonkeyPatch) -> Alive:
     """Every page image rasterised."""
@@ -214,7 +233,9 @@ async def test_while_recognition_is_blocked_few_pages_are_rasterised(
     assert recogniser.in_flight == 8
     # Three crops a page: after the third page, nine wait or are being read.
     assert 3 <= page_images.made <= 5
-    assert 9 <= crops.now <= 15
+    assert 9 <= crops.made <= 15
+    assert recogniser.payloads.now == crops.made
+    assert (page_images.now, crops.now) == (0, 0)
     assert page_images.most <= 2
 
     recogniser.gate.set()
@@ -224,8 +245,9 @@ async def test_while_recognition_is_blocked_few_pages_are_rasterised(
     assert page_images.made == 50
     assert crops.made == 150
     assert page_images.most <= 2
-    assert crops.most <= 15
-    assert (page_images.now, crops.now) == (0, 0)
+    assert crops.most <= 2
+    assert recogniser.payloads.most <= 15
+    assert (page_images.now, crops.now, recogniser.payloads.now) == (0, 0, 0)
 
 
 class HoldsTheFirstRegion(GatedRecogniser):
@@ -233,7 +255,7 @@ class HoldsTheFirstRegion(GatedRecogniser):
 
     async def recognise(
         self,
-        image: Image.Image,
+        payload: bytes,
         *,
         kind: RecognitionKind,
         element_type: ElementType,
@@ -242,50 +264,69 @@ class HoldsTheFirstRegion(GatedRecogniser):
         if ref.order > 0:
             return RecognisedText(text="read", attempts=1)
         return await super().recognise(
-            image, kind=kind, element_type=element_type, ref=ref
+            payload, kind=kind, element_type=element_type, ref=ref
         )
 
 
-async def test_a_crop_is_let_go_as_soon_as_it_has_been_read(crops: Alive) -> None:
+async def test_a_payload_is_let_go_as_soon_as_it_has_been_read() -> None:
     recogniser = HoldsTheFirstRegion()
     pipeline = pipeline_of(recogniser, every_page(12), concurrency=8, page_images=2)
 
     parse = asyncio.create_task(pipeline.parse(FIFTY_PAGES))
     await until(lambda: recogniser.in_flight >= 8)
-    await settle(lambda: (recogniser.calls, crops.made))
+    await settle(lambda: (recogniser.calls, recogniser.payloads.made))
 
-    # The eight that wait, and no more than the crops of two pages beside them,
-    # not all the crops of the eight pages that have one waiting.
-    assert crops.made >= 8 * 12
-    assert crops.now <= 8 + 2 * 12
+    # The eight that wait, and no more than the payloads of two pages beside
+    # them, not all those of the eight pages that have one waiting.
+    assert recogniser.payloads.made >= 8 * 12
+    assert recogniser.payloads.now <= 8 + 2 * 12
 
     recogniser.gate.set()
     assert (await parse).outcome is Outcome.SUCCEEDED
 
 
-async def test_a_single_stage_page_is_its_own_crop(page_images: Alive) -> None:
-    recogniser = GatedRecogniser()
-    pipeline = Pipeline(
-        config(concurrency=4, page_images=2, shape=Shape.SINGLE_STAGE),
+def whole_page_parses(
+    recogniser: Recogniser, shape: Shape, concurrency: int
+) -> Pipeline:
+    """A pipeline for which what is read of a page is as large as the page: the
+    page itself, or one region that covers it."""
+    covering = [Region(label="image", box=(0, 0, 200, 200), score=0.9, order=0)]
+    return Pipeline(
+        config(concurrency, page_images=2, shape=shape),
+        layout=StandInLayout(dict.fromkeys(range(1, 51), covering))
+        if shape is Shape.TWO_STAGE
+        else None,
         recogniser=recogniser,
     )
 
-    parse = asyncio.create_task(pipeline.parse(FIFTY_PAGES))
-    await until(lambda: recogniser.in_flight >= 4)
-    await settle(lambda: (recogniser.calls, page_images.made))
 
-    # The page images that wait are crops in recognition, which the limit on
-    # requests bounds, not the limit on page images.
-    assert recogniser.in_flight == 4
-    assert page_images.now <= 4 + 2
+@pytest.mark.parametrize("parses", [1, 4])
+@pytest.mark.parametrize("shape", list(Shape))
+async def test_a_request_that_waits_holds_no_pixels(
+    shape: Shape, parses: int, page_images: Alive, crops: Alive
+) -> None:
+    recogniser = GatedRecogniser()
+    pipeline = whole_page_parses(recogniser, shape, concurrency=8)
+
+    running = [asyncio.create_task(pipeline.parse(FIFTY_PAGES)) for _ in range(parses)]
+    await until(lambda: recogniser.in_flight >= 8)
+    await settle(lambda: (recogniser.calls, page_images.made, recogniser.payloads.made))
+
+    # Requests reach their limit, far past the limit on page images, and what
+    # each parse holds for them is the payloads, of which there are at most the
+    # limit and the pages in hand.
+    assert recogniser.in_flight == 8
+    assert (page_images.now, crops.now) == (0, 0)
+    assert 8 * parses <= recogniser.payloads.now <= (8 + 2) * parses
 
     recogniser.gate.set()
-    outcome = await parse
+    outcomes = await asyncio.gather(*running)
 
-    assert outcome.outcome is Outcome.SUCCEEDED
-    assert page_images.made == 50
-    assert page_images.most <= 4 + 2
-    assert page_images.now == 0
+    assert [outcome.outcome for outcome in outcomes] == [Outcome.SUCCEEDED] * parses
+    assert page_images.made == 50 * parses
+    assert page_images.most <= 2 * parses
+    assert crops.most <= 2 * parses
+    assert (page_images.now, crops.now, recogniser.payloads.now) == (0, 0, 0)
 
 
 class WaitingLayout(StandInLayout):
@@ -312,7 +353,7 @@ class WaitingRecogniser(GatedRecogniser):
 
     async def recognise(
         self,
-        image: Image.Image,
+        payload: bytes,
         *,
         kind: RecognitionKind,
         element_type: ElementType,
@@ -323,7 +364,7 @@ class WaitingRecogniser(GatedRecogniser):
                 await asyncio.sleep(0.01)
         self.layout.recognised.set()
         return await super().recognise(
-            image, kind=kind, element_type=element_type, ref=ref
+            payload, kind=kind, element_type=element_type, ref=ref
         )
 
 
@@ -356,7 +397,7 @@ class BreaksOnce(GatedRecogniser):
 
     async def recognise(
         self,
-        image: Image.Image,
+        payload: bytes,
         *,
         kind: RecognitionKind,
         element_type: ElementType,
@@ -365,7 +406,7 @@ class BreaksOnce(GatedRecogniser):
         if ref == RegionRef(2, 2):
             raise KeyError("a bug")
         return await super().recognise(
-            image, kind=kind, element_type=element_type, ref=ref
+            payload, kind=kind, element_type=element_type, ref=ref
         )
 
 
@@ -397,3 +438,25 @@ async def test_the_slots_of_a_cancelled_parse_are_free_for_the_next() -> None:
         outcome = await pipeline.parse(data)
 
     assert outcome.outcome is Outcome.SUCCEEDED
+
+
+class SaysWherePrepared(GatedRecogniser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.gate.set()
+        self.prepared_in: list[threading.Thread] = []
+
+    def prepare(self, image: Image.Image) -> bytes:
+        self.prepared_in.append(threading.current_thread())
+        return super().prepare(image)
+
+
+@pytest.mark.parametrize("shape", list(Shape))
+async def test_nothing_is_prepared_on_the_event_loop(shape: Shape) -> None:
+    recogniser = SaysWherePrepared()
+    pipeline = whole_page_parses(recogniser, shape, concurrency=8)
+
+    await pipeline.parse(small_pdf(["one", "two"]))
+
+    assert len(recogniser.prepared_in) == 2
+    assert threading.current_thread() not in recogniser.prepared_in

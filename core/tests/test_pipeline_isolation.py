@@ -13,6 +13,7 @@ import tempfile
 import threading
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -47,22 +48,28 @@ Answer = tuple[int, dict[str, str], str]
 READS: Answer = (200, {}, json.dumps(completion(f"It says {MARKER}.")))
 
 
+@dataclass
+class EngineServer:
+    base_url: str = ""
+    served: int = 0
+    """The requests answered so far."""
+
+
 @contextmanager
-def engine_server(answer: Callable[[int], Answer]) -> Generator[str]:
-    """The base URL of a server that answers its request number ``n``, from 0,
-    with ``answer(n)``."""
+def engine_server(answer: Callable[[int], Answer]) -> Generator[EngineServer]:
+    """A server that answers its request number ``n``, from 0, with
+    ``answer(n)``."""
     lock = threading.Lock()
-    served = 0
+    engine = EngineServer()
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def do_POST(self) -> None:
-            nonlocal served
             self.rfile.read(int(self.headers["Content-Length"]))
             with lock:
-                number = served
-                served += 1
+                number = engine.served
+                engine.served += 1
             status, headers, body = answer(number)
             self.send_response(status)
             for name, value in headers.items():
@@ -78,7 +85,8 @@ def engine_server(answer: Callable[[int], Answer]) -> Generator[str]:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{server.server_address[1]}"
+        engine.base_url = f"http://127.0.0.1:{server.server_address[1]}"
+        yield engine
     finally:
         server.shutdown()
         server.server_close()
@@ -96,7 +104,7 @@ def config_for(base_url: str) -> PipelineConfig:
 async def parsed(base_url: str, data: bytes = MARKED) -> ParseOutcome:
     async with Pipeline(
         config_for(base_url),
-        layout=StandInLayout({1: grid_of_regions(3), 2: grid_of_regions(2)}),
+        layout=StandInLayout({1: grid_of_regions(3), 2: grid_of_regions(3)}),
     ) as pipeline:
         return await pipeline.parse(data)
 
@@ -124,18 +132,21 @@ def one_region_fails(number: int) -> Answer:
     return rejects(f"cannot read {MARKER}") if number == 1 else READS
 
 
+# Six regions, each failing its own way. The retried status is sent four times
+# for its region.
+EVERY_FAILURE_IN_TURN = [0, 1, 1, 1, 1, 2, 3, 4, 5]
+
+
 def every_region_fails(number: int) -> Answer:
-    # Five regions. The retried status is sent four times for its region.
-    order = [0, 1, 1, 1, 1, 2, 3, 4]
-    return FAILURES[order[number]] if number < len(order) else FAILURES[5]
+    return FAILURES[EVERY_FAILURE_IN_TURN[number]]
 
 
 @pytest.mark.parametrize(
-    ("answer", "outcome", "failed"),
+    ("answer", "outcome", "failed", "served"),
     [
-        (every_region_reads, Outcome.SUCCEEDED, 0),
-        (one_region_fails, Outcome.PARTIAL, 1),
-        (every_region_fails, Outcome.FAILED, 5),
+        (every_region_reads, Outcome.SUCCEEDED, 0, 6),
+        (one_region_fails, Outcome.PARTIAL, 1, 6),
+        (every_region_fails, Outcome.FAILED, 6, len(EVERY_FAILURE_IN_TURN)),
     ],
     ids=["succeeded", "partial", "failed"],
 )
@@ -143,13 +154,15 @@ async def test_no_document_text_reaches_a_report_or_a_log(
     answer: Callable[[int], Answer],
     outcome: Outcome,
     failed: int,
+    served: int,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(1)
 
-    with engine_server(answer) as base_url:
-        parse = await parsed(base_url)
+    with engine_server(answer) as engine:
+        parse = await parsed(engine.base_url)
 
+    assert engine.served == served
     assert parse.outcome is outcome
     assert len(parse.report.failures) == failed
     # The marker did go through the pipeline.
@@ -201,10 +214,10 @@ async def test_a_parse_creates_no_file(
     documents = [MARKED, (DOCUMENTS / "exif-orientation-6.jpg").read_bytes()]
     global _written
 
-    with engine_server(every_region_reads) as base_url:
+    with engine_server(every_region_reads) as engine:
         _written = []
         try:
-            outcomes = [await parsed(base_url, data) for data in documents]
+            outcomes = [await parsed(engine.base_url, data) for data in documents]
             written = _written
         finally:
             _written = None
@@ -262,8 +275,8 @@ async def test_no_proxy_is_taken_from_the_environment(
     cloud_environment: None,
 ) -> None:
     # A request that went through the proxy named would reach no one.
-    with engine_server(every_region_reads) as base_url:
-        outcome = await parsed(base_url)
+    with engine_server(every_region_reads) as engine:
+        outcome = await parsed(engine.base_url)
 
     assert outcome.outcome is Outcome.SUCCEEDED
 
