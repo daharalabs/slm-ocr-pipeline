@@ -31,6 +31,8 @@ Both are judged from the image's header, before a pixel is decoded, and an image
 
   An animated PNG whose first frame is narrower than the image is judged on the frame.
 
+One more is met only while the pixels are decoded: libjpeg refuses a JPEG with a side over 65,500 pixels, although its header can say up to 65,535. Such a JPEG is `unreadable_document` too, with the message "the image cannot be decoded". Contract 1.1.0 states both side limits.
+
 A real shortage of memory while the pixels are decoded is not blamed on the document: the `MemoryError` propagates as a fault.
 
 ## Running it
