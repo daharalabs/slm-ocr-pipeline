@@ -7,6 +7,8 @@ import importlib.metadata
 import os
 import platform
 import socket
+import subprocess
+import sys
 import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +17,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from layout_model_support import environment_of_a_user
 from slm_ocr.pipeline import cli, layout_onnx
 from slm_ocr.pipeline.documents import PageImage, open_document
 from slm_ocr.pipeline.layout import (
@@ -142,6 +145,36 @@ def test_one_detector_serves_several_threads(
         results = list(pool.map(detector.detect, [page] * 4))
 
     assert results == [once] * 4
+
+
+# Load the detector and read one page, in a process of its own.
+_READ_A_PAGE = """
+import sys
+from pathlib import Path
+from slm_ocr.pipeline.layout_onnx import OnnxLayoutDetector
+from slm_ocr.pipeline.documents import open_document
+page = open_document(Path(sys.argv[1]).read_bytes()).render(1)
+assert OnnxLayoutDetector().detect(page)
+"""
+
+
+def test_reading_a_page_writes_nothing_in_the_home_directory(
+    tmp_path: Path, layout_weights: Path
+) -> None:
+    # A parse writes no file (R9) and contacts no host but the engine (C18).
+    # ONNX Runtime's telemetry would do both, and keeps what it has to send in
+    # the home directory.
+    environment = environment_of_a_user(tmp_path)
+    # The weights stay where they are; the default would be under the new home.
+    environment["SLM_OCR_MODELS_DIR"] = str(layout_weights.parents[1])
+
+    subprocess.run(  # noqa: S603 - this interpreter, running the code above
+        [sys.executable, "-c", _READ_A_PAGE, str(TEXT_PAGE)],
+        env=environment,
+        check=True,
+    )
+
+    assert [path.name for path in tmp_path.rglob("*") if path.is_file()] == []
 
 
 def _no_network(*arguments: object, **options: object) -> None:

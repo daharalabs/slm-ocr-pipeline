@@ -40,7 +40,7 @@ def _parser() -> argparse.ArgumentParser:
 def _fetch(arguments: argparse.Namespace, transport: httpx.BaseTransport | None) -> int:
     try:
         directory = models.fetch_layout_model(arguments.models_dir, transport=transport)
-    except models.ModelError as error:
+    except (models.ModelError, OSError) as error:
         print(f"slm-ocr: {error}", file=sys.stderr)
         return 1
     print(directory)

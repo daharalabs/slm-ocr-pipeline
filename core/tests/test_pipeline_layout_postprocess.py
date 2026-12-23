@@ -327,6 +327,32 @@ def test_a_box_inside_an_inline_formula_that_stands_alone_is_dropped() -> None:
     assert kept([formula, number, smaller]) == [("inline_formula", formula.box)]
 
 
+def test_an_inline_formula_that_gives_way_takes_nothing_with_it() -> None:
+    # The formula and the text each hold the other, so the formula gives way.
+    # The number lies in the formula, but only half in the text.
+    formula = region("inline_formula", (0, 0, 100, 100))
+    text = region("text", (0, 0, 100, 90))
+    number = region("formula_number", (0, 80, 100, 100))
+
+    assert kept([formula, text, number]) == [
+        ("text", text.box),
+        ("formula_number", number.box),
+    ]
+
+
+def test_an_inline_formula_inside_only_a_dropped_box_is_kept() -> None:
+    # The text is read with the table, and takes the formula nowhere with it:
+    # the formula lies in the text but not in the table.
+    table = region("table", (0, 0, 100, 125))
+    text = region("text", (0, 40, 100, 140))
+    formula = region("inline_formula", (0, 125, 100, 140))
+
+    assert kept([table, text, formula]) == [
+        ("table", table.box),
+        ("inline_formula", formula.box),
+    ]
+
+
 # What comes out.
 
 

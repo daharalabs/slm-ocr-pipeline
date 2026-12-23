@@ -10,6 +10,8 @@ ONNX Runtime is reached through this module only.
 """
 
 import os
+import sys
+import warnings
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -23,10 +25,23 @@ from slm_ocr.pipeline.layout import Region
 
 # ONNX Runtime's official builds send telemetry to Microsoft over HTTPS unless
 # this is set before it starts. A parse contacts no host but the engine (C18),
-# so it is set here, whatever it was, before the import.
+# so it is set here, whatever it was, before the import. That is too late if the
+# process has imported ONNX Runtime already without it: then it is told.
+_started_with_telemetry = "onnxruntime" in sys.modules and os.environ.get(
+    "ORT_DISABLE_TELEMETRY", ""
+).strip().lower() not in {"1", "true", "yes", "on", "y"}  # What it takes as true.
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
-import onnxruntime
+import onnxruntime  # noqa: E402 - only once the variable is set
+
+if _started_with_telemetry:
+    warnings.warn(
+        "ONNX Runtime was imported before slm_ocr.pipeline.layout_onnx without "
+        "ORT_DISABLE_TELEMETRY set, so its telemetry is already running in this "
+        "process. Set ORT_DISABLE_TELEMETRY=1 before the process starts.",
+        RuntimeWarning,
+        stacklevel=2,
+    )
 
 INPUT_SIZE = 800
 """The side of the square the model reads a page at."""
@@ -103,8 +118,10 @@ class OnnxLayoutDetector:
         self._labels = read_labels(
             (directory / "inference.yml").read_text(encoding="utf-8")
         )
-        # For a process that had loaded ONNX Runtime before this module could
-        # set the variable.
+        # In a process that imported ONNX Runtime before this module set the
+        # variable, this stops the non-essential events from here on, and no
+        # more: the uploader, the device identifier and what it has already
+        # queued stay. Only the variable, set before the import, prevents those.
         onnxruntime.disable_telemetry_events()
         options = onnxruntime.SessionOptions()
         if threads is not None:

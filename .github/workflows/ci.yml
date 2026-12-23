@@ -51,13 +51,14 @@ jobs:
       - name: Install the locked environment
         run: uv sync --locked
 
-      # The layout model's weights are kept in a cache named after their
-      # SHA-256s, which the code holds. Only main saves, as with the other caches.
-      - name: Name the weights cache after the checksums
+      # The layout model's weights are kept in a cache named after their revision,
+      # which names their directory, and their SHA-256s, both held by the code.
+      # Only main saves, as with the other caches.
+      - name: Name the weights cache after the revision and the checksums
         id: weights-key
         run: |
-          checksums=$(uv run --locked python -c 'from slm_ocr.pipeline import models; print("-".join(file.sha256 for file in models.LAYOUT_FILES))')
-          echo "key=layout-model-$checksums" >> "$GITHUB_OUTPUT"
+          name=$(uv run --locked python -c 'from slm_ocr.pipeline import models; print("-".join([models.LAYOUT_REVISION, *(file.sha256 for file in models.LAYOUT_FILES)]))')
+          echo "key=layout-model-$name" >> "$GITHUB_OUTPUT"
 
       - name: Restore the layout model's weights
         id: weights

@@ -305,7 +305,28 @@ def _without_page_sized_images(
 
 
 def _without_contained(regions: list[Region], containment: float) -> list[Region]:
-    # Larger boxes first, so that a box is only dropped for one that stays.
+    """``regions`` without the boxes that lie inside another, and without the
+    inline formulas that are read with a region around them."""
+    given_way: list[Region] = []
+    while True:
+        kept = _outermost([r for r in regions if r not in given_way], containment)
+        # An inline formula inside another region that stays is read with it.
+        others = [r for r in kept if r.label != _INLINE_FORMULA]
+        inside = [
+            region
+            for region in kept
+            if region.label == _INLINE_FORMULA
+            and any(_inside(region.box, other.box) >= containment for other in others)
+        ]
+        if not inside:
+            return kept
+        # It takes nothing with it, so what was dropped for it is judged again.
+        given_way += inside
+
+
+def _outermost(regions: list[Region], containment: float) -> list[Region]:
+    """``regions`` without those that lie inside another that is kept."""
+    # Larger boxes first, so that a box is only dropped for one that is kept.
     kept: list[Region] = []
     for region in sorted(
         regions,
@@ -315,14 +336,7 @@ def _without_contained(regions: list[Region], containment: float) -> list[Region
             _covers(other, region, containment) for other in kept
         ):
             kept.append(region)
-    # An inline formula inside another region is read with that region.
-    others = [r for r in kept if r.label != _INLINE_FORMULA]
-    return [
-        region
-        for region in kept
-        if region.label != _INLINE_FORMULA
-        or not any(_inside(region.box, other.box) >= containment for other in others)
-    ]
+    return kept
 
 
 def _covers(other: Region, region: Region, containment: float) -> bool:

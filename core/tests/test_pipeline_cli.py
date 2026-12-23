@@ -28,6 +28,25 @@ def test_models_fetch_exits_1_and_says_why_when_a_download_fails(
     assert out.out == ""
 
 
+def test_models_fetch_exits_1_and_says_why_when_the_files_cannot_be_written(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    models_dir = tmp_path / "a-file"
+    models_dir.write_text("not a directory")
+
+    code = cli.main(
+        ["models", "fetch", "--models-dir", str(models_dir)],
+        transport=httpx.MockTransport(_refuse),
+    )
+
+    out = capsys.readouterr()
+    assert code == 1
+    [line] = out.err.splitlines()
+    assert line.startswith("slm-ocr: ")
+    assert str(models_dir) in line
+    assert out.out == ""
+
+
 def test_models_fetch_reads_the_directory_from_the_environment(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
