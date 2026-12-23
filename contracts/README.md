@@ -26,7 +26,7 @@ The document is written by hand and implementations are tested against it ([ADR 
 - **Size.** The 10 MiB limit is on the document. A target accepts a request body of at least 10 MiB + 64 KiB (10,551,296 bytes); above that it may answer 413 `document_too_large` before reading the fields.
 - **Timestamps** are RFC 3339 date-times in UTC, ending in `Z`. In JSON Schema `format` is only an annotation unless the validator is told to check it, so a validator must enable format checking for `date-time`, as the contract suite does. In JSON Schema the `$` of a pattern means the very end of the string; a validator whose `$` also matches before a final newline, as Python's does, has to anchor it.
 
-The contract suite, in [`contract-suite/`](../contract-suite/), checks a running target over HTTP: `just contract <base-url>` ([`CONTRIBUTING.md`](../CONTRIBUTING.md#running-the-checks-locally)). So far it covers submitting a document.
+The contract suite, in [`contract-suite/`](../contract-suite/), checks a running target over HTTP: `just contract <base-url>`. It covers submitting a document and reading its job; [running the contract suite](../docs/contract.md) says how.
 
 ## The result
 

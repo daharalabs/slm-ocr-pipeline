@@ -1,0 +1,31 @@
+# Schemathesis, run against the in-memory implementation in CI's `contract` job:
+# no generated request may get a 5xx, or an answer that
+# `contracts/openapi.yaml` does not describe. Every check is on unless it is
+# changed here. `docs/contract.md` says why.
+
+# Lets submissions carry real documents, so that jobs exist to be read.
+hooks = "contract-suite/schemathesis_hooks.py"
+
+# The same requests on every run, so that a red run can be run again.
+seed = 26
+
+# Nothing is kept between runs, or written into the checkout.
+cache.enabled = false
+generation.database = "none"
+
+# A request for a method the document does not describe is outside the
+# contract, and so is its answer: none is generated.
+phases.coverage.unexpected-methods = []
+
+# The schema cannot say that `document` has to be a file part, of at most
+# 10 MiB, holding a PDF, PNG or JPEG that opens. So a submission that satisfies
+# the schema may be refused, with the statuses the operation documents.
+[[operations]]
+include-operation-id = "submitDocument"
+checks.positive_data_acceptance.expected-statuses = [
+  "2xx",
+  "400",
+  "413",
+  "415",
+  "422",
+]

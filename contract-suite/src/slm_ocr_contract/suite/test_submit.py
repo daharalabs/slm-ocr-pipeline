@@ -1,12 +1,8 @@
 """Submitting a document: ``POST /v1/jobs``."""
 
-from typing import Any
-from urllib.parse import urljoin
-
 import httpx
 import pytest
 
-from slm_ocr_contract.suite.checks import check_response
 from slm_ocr_contract.suite.documents import (
     BODY_ALLOWANCE,
     DOCUMENT_LIMIT,
@@ -17,30 +13,7 @@ from slm_ocr_contract.suite.documents import (
     multipart,
     png_of_size,
 )
-
-
-def post(client: httpx.Client, body: bytes, content_type: str) -> httpx.Response:
-    return client.post("/v1/jobs", content=body, headers={"content-type": content_type})
-
-
-def submit(client: httpx.Client, *parts: Part) -> httpx.Response:
-    return post(client, multipart(*parts), MULTIPART)
-
-
-def assert_accepted(response: httpx.Response) -> str:
-    """Check the answer to an accepted document, and give its job ID."""
-    body: dict[str, Any] = check_response(response, "post", "/v1/jobs")
-    assert response.status_code == 202, body
-    # `Location` is resolved against the URL the document was posted to.
-    url = str(response.request.url)
-    assert urljoin(url, response.headers["location"]) == f"{url}/{body['job_id']}"
-    return body["job_id"]
-
-
-def assert_refused(response: httpx.Response, status: int, code: str) -> None:
-    body: dict[str, Any] = check_response(response, "post", "/v1/jobs")
-    assert (response.status_code, body["code"]) == (status, code), body
-
+from slm_ocr_contract.suite.jobs import assert_accepted, assert_refused, post, submit
 
 ACCEPTED = ["one-page.pdf", "image.png", "image.jpg", "png-named.pdf"]
 
@@ -136,7 +109,7 @@ def test_a_document_over_10_mib_is_too_large(
 ) -> None:
     response = submit(client, document_part(document))
 
-    assert_refused(response, 413, "document_too_large")
+    assert_refused(response, "post", "/v1/jobs", 413, "document_too_large")
 
 
 @pytest.mark.parametrize(
@@ -155,7 +128,9 @@ def test_a_document_of_no_accepted_type_is_unsupported(
 ) -> None:
     part = document_part(document, "document.pdf", "application/pdf")
 
-    assert_refused(submit(client, part), 415, "unsupported_document_type")
+    assert_refused(
+        submit(client, part), "post", "/v1/jobs", 415, "unsupported_document_type"
+    )
 
 
 @pytest.mark.parametrize(
@@ -166,7 +141,7 @@ def test_a_document_that_cannot_be_opened_is_unreadable(
 ) -> None:
     response = submit(client, document_part(fixture(name), filename=name))
 
-    assert_refused(response, 422, "unreadable_document")
+    assert_refused(response, "post", "/v1/jobs", 422, "unreadable_document")
 
 
 PDF = fixture("one-page.pdf")
@@ -193,7 +168,9 @@ PDF = fixture("one-page.pdf")
 def test_a_request_without_a_document_file_part_is_missing_a_document(
     client: httpx.Client, body: bytes, content_type: str
 ) -> None:
-    assert_refused(post(client, body, content_type), 400, "missing_document")
+    assert_refused(
+        post(client, body, content_type), "post", "/v1/jobs", 400, "missing_document"
+    )
 
 
 @pytest.mark.parametrize(
@@ -221,4 +198,6 @@ def test_a_request_without_a_document_file_part_is_missing_a_document(
 def test_more_than_one_part_named_document_is_refused(
     client: httpx.Client, parts: list[Part]
 ) -> None:
-    assert_refused(submit(client, *parts), 400, "multiple_documents")
+    assert_refused(
+        submit(client, *parts), "post", "/v1/jobs", 400, "multiple_documents"
+    )

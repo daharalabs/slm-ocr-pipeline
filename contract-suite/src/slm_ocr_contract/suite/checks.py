@@ -2,6 +2,7 @@
 
 import json
 import re
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, cast
 
@@ -64,6 +65,42 @@ _REGISTRY = Registry[Any]().with_resources(
         ),
     ]
 )
+
+
+# The job states, each with the states it may move to (`x-transitions`). A
+# finished state has none.
+TRANSITIONS: dict[str, list[str]] = DOCUMENT["components"]["schemas"]["JobStatus"][
+    "x-transitions"
+]
+
+
+def is_finished(status: str) -> bool:
+    return not TRANSITIONS[status]
+
+
+def _reachable(status: str) -> set[str]:
+    """Every state a job can be in some time after it is in ``status``."""
+    found: set[str] = set()
+    remaining = [status]
+    while remaining:
+        for step in TRANSITIONS[remaining.pop()]:
+            if step not in found:
+                found.add(step)
+                remaining.append(step)
+    return found
+
+
+def check_transitions(statuses: list[str]) -> None:
+    """Check the states of one job, in the order they were seen.
+
+    A client that polls may not see every state, so a change is allowed if the
+    transitions lead from the one state to the other.
+    """
+    for before, after in pairwise(statuses):
+        assert after == before or after in _reachable(before), (
+            f"the job was {before} and then {after}, which no transitions lead to; "
+            f"seen: {', '.join(statuses)}"
+        )
 
 
 def _pointer(*parts: str) -> str:

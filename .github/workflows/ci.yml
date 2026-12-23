@@ -1,6 +1,7 @@
 # On every pull request and every push to main, runs the two halves of
 # `just check`, one job per language, `just hooks` in a third job, and the
-# contract suite against the in-memory implementation in a fourth. `ci-ok`
+# contract suite and Schemathesis against the in-memory implementation in a
+# fourth. `ci-ok`
 # stands for every job in this workflow, so it is the one check from this
 # workflow that branch protection needs.
 #
@@ -135,10 +136,16 @@ jobs:
           path: ~/.cache/pre-commit
           key: ${{ steps.hook-cache.outputs.cache-primary-key }}
 
-  # The contract suite over real HTTP, against the in-memory implementation.
+  # The contract suite and Schemathesis over real HTTP, against the in-memory
+  # implementation.
   contract:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      # List every test, so the log shows what ran.
+      PYTEST_ADDOPTS: --verbose
+      # So that the logs are complete while the servers are still running.
+      PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,19 +164,53 @@ jobs:
       - name: Install the locked environment
         run: uv sync --locked
 
-      - name: just contract, against just serve-memory
-        env:
-          # List every test, so the log shows what ran.
-          PYTEST_ADDOPTS: --verbose
+      # One instance for each outcome. The delays keep a job unfinished long
+      # enough for the suite to see it so.
+      - name: Start the in-memory implementation, once for each outcome
         run: |
-          just serve-memory > "$RUNNER_TEMP/serve-memory.log" 2>&1 &
-          curl --silent --show-error --output /dev/null \
-            --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:18010/
-          just contract http://127.0.0.1:18010
+          for instance in succeeded:18010 partial:18011 failed:18012; do
+            outcome=${instance%:*} port=${instance#*:}
+            just serve-memory --port "$port" --outcome "$outcome" \
+              --delay-before-running 1 --delay-before-end 1 \
+              > "$RUNNER_TEMP/serve-memory-$outcome.log" 2>&1 &
+          done
+          for port in 18010 18011 18012; do
+            curl --silent --show-error --output /dev/null --retry 30 \
+              --retry-delay 1 --retry-connrefused "http://127.0.0.1:$port/"
+          done
 
-      - name: Show the log of the in-memory implementation
+      - name: just contract, expecting succeeded
+        run: >-
+          just contract http://127.0.0.1:18010 --expect-outcome succeeded
+          --poll-interval 0.2 --require-unfinished
+
+      - name: just contract, expecting partial
+        run: >-
+          just contract http://127.0.0.1:18011 --expect-outcome partial
+          --poll-interval 0.2 --require-unfinished
+
+      - name: just contract, expecting failed
+        run: >-
+          just contract http://127.0.0.1:18012 --expect-outcome failed
+          --poll-interval 0.2 --require-unfinished
+
+      # Instances with no delays, so that the generated requests reach
+      # results, which the delayed ones mostly answer with "not finished".
+      - name: just schemathesis, once for each outcome
+        run: |
+          for instance in succeeded:18020 partial:18021 failed:18022; do
+            outcome=${instance%:*} port=${instance#*:}
+            just serve-memory --port "$port" --outcome "$outcome" \
+              > "$RUNNER_TEMP/schemathesis-memory-$outcome.log" 2>&1 &
+            curl --silent --show-error --output /dev/null --retry 30 \
+              --retry-delay 1 --retry-connrefused "http://127.0.0.1:$port/"
+            echo "== outcome $outcome"
+            just schemathesis "http://127.0.0.1:$port"
+          done
+
+      - name: Show the logs of the in-memory implementation
         if: always()
-        run: cat "$RUNNER_TEMP/serve-memory.log"
+        run: tail --lines=200 "$RUNNER_TEMP"/*-memory-*.log
 
   ci-ok:
     if: always()

@@ -29,6 +29,7 @@ def imports(module: Path) -> Iterator[str]:
 def test_the_suite_imports_nothing_of_its_package_but_itself() -> None:
     modules = sorted(SUITE.rglob("*.py"))
     assert SUITE / "test_submit.py" in modules
+    assert SUITE / "test_read.py" in modules
 
     outside = [
         (module.name, name)
@@ -72,6 +73,15 @@ def test_a_header_without_a_name_is_refused_and_not_repeated(header: str) -> Non
     assert finished.returncode == pytest.ExitCode.USAGE_ERROR
     assert "NAME:VALUE" in finished.stderr
     assert "s3cret" not in finished.stderr + finished.stdout
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "soon"])
+@pytest.mark.parametrize("option", ["--poll-interval", "--poll-timeout"])
+def test_polling_takes_a_positive_number_of_seconds(option: str, value: str) -> None:
+    finished = run_suite("--base-url", "http://127.0.0.1:9", f"{option}={value}")
+
+    assert finished.returncode == pytest.ExitCode.USAGE_ERROR
+    assert option in finished.stderr
 
 
 def test_every_request_goes_under_the_base_url_with_the_headers_given() -> None:

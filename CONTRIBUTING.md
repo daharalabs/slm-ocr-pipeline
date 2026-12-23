@@ -75,9 +75,10 @@ actionlint also checks the shell in workflow `run:` steps with shellcheck, but o
 | `just sim` | Runs the [engine simulator](docs/simulator.md) in the foreground, on `127.0.0.1:18000`, with a second, strict one on `127.0.0.1:18001`. Needs Docker. |
 | `just serve-memory` | Runs the in-memory implementation of the [contract](contracts/README.md) in the foreground, on `127.0.0.1:18010`. |
 | `just contract <base-url>` | Runs the contract suite against the target served at `<base-url>`. Not part of `check`: it needs a running target, such as `just serve-memory` in another terminal. |
+| `just schemathesis <base-url>` | Sends requests generated from the OpenAPI document to the target served at `<base-url>`, and checks the answers against it. Needs a running target, like `contract`. |
 | `just release-notes` | Prints the release notes that the commits since the last tag would produce. |
 
-A target behind a perimeter may ask for headers: give each as `--header NAME:VALUE` after the base URL. `just` joins the arguments into one shell line, so a value with a space needs its own quotes inside the argument: `just contract <base-url> "--header 'Authorization: Bearer <token>'"`.
+[Running the contract suite](docs/contract.md) says how to run it against any target, with the headers its perimeter asks for, its options and what each run needs from the target, and how Schemathesis is set up.
 
 `lint`, `test` and `check` each split into a `-python` and a `-rust` recipe, such as `just check-rust`, to run one language on its own.
 
@@ -85,7 +86,7 @@ Every recipe runs Python tools through `uv run --locked` and runs each Cargo com
 
 ### Continuous integration
 
-Every pull request and every push to `main` runs the workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml). It runs the recipes you run locally: one job each for `just check-python` and `just check-rust`, the two halves of `just check`, and one for `just hooks`, all on Ubuntu, with uv and `just` at versions pinned in the workflow and Rust from `rust-toolchain.toml`. The Python job also runs the [simulator](docs/simulator.md): it sets `SLM_OCR_REQUIRE_SIMULATOR=1`, so the simulator tests fail there instead of being skipped. The `contract` job starts the in-memory implementation on a port and runs the contract suite against it over HTTP, with `just serve-memory` and `just contract`. A final job, `ci-ok`, passes only if every other job passed, so it is the one check that stands for this workflow and the one the ruleset requires. A newer push to a pull request cancels its run still in progress, while every commit on `main` keeps its run.
+Every pull request and every push to `main` runs the workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml). It runs the recipes you run locally: one job each for `just check-python` and `just check-rust`, the two halves of `just check`, and one for `just hooks`, all on Ubuntu, with uv and `just` at versions pinned in the workflow and Rust from `rust-toolchain.toml`. The Python job also runs the [simulator](docs/simulator.md): it sets `SLM_OCR_REQUIRE_SIMULATOR=1`, so the simulator tests fail there instead of being skipped. The `contract` job starts the in-memory implementation with `just serve-memory` and runs, over HTTP, the contract suite against it with `just contract`, once for each outcome a job can have, and then [Schemathesis](docs/contract.md#schemathesis) with `just schemathesis`. A final job, `ci-ok`, passes only if every other job passed, so it is the one check that stands for this workflow and the one the ruleset requires. A newer push to a pull request cancels its run still in progress, while every commit on `main` keeps its run.
 
 A second workflow, [`.github/workflows/pr-title.yml`](.github/workflows/pr-title.yml), runs the `PR title` check described in step 4. It is separate so that editing a title re-runs only that check.
 
