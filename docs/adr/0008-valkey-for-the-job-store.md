@@ -13,5 +13,6 @@ The reason is the licence. Redis Open Source 7.4 and later is under RSALv2 or SS
 
 - Clients are ordinary Redis clients, and nothing in the project's code is specific to Valkey. Another server that speaks the protocol can stand in, at the operator's choice and under its licence.
 - The stream commands the project needs answered the same on Valkey 9.2.2 and Redis 8.12.2; the commands are in the breakdown's "The job-store check". `XACKDEL` and `XDELEX` exist on both but are newer than Redis 7.2, and are not relied on.
-- Valkey reports `redis_version:7.2.4`, which KEDA's `lagCount` (Redis 7 and later) accepts (milestone 9).
+- Valkey reports `redis_version:7.2.4`. The breakdown noted that KEDA's `lagCount` (Redis 7 and later) accepts that. The autoscaler of milestone 9 no longer reads the lag ([ADR 0003](0003-redis-streams-for-job-delivery.md)'s amendment).
+- The server's image, `valkey/valkey`, is built on Debian and carries GNU tools under the GPL beside Valkey. [ADR 0005](0005-licence-and-terms-constraints.md)'s amendment of 2026-12-24 allows it, pinned by digest, unmodified and never redistributed.
 - The two projects are diverging. A newer feature of either is used only after checking that the project still runs on what it pins.

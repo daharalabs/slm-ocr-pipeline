@@ -58,3 +58,17 @@ The layout post-processing in core/src/slm_ocr/pipeline/layout.py follows the
 rules and thresholds of its glmocr/utils/layout_postprocess_utils.py: the two
 duplicate thresholds, the limits on a page-sized image, and containment with
 pictures, charts and seals kept. It is written anew; no source code is copied.
+
+---
+
+The job store's server, the official `valkey/valkey` image, version 9.2.2, is
+pulled from its publisher for local work and tests and is not redistributed by
+the project:
+
+    valkey/valkey:9.2.2 at index digest
+    sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
+
+Valkey is under the BSD 3-Clause License. The image is built on Debian 13 and
+carries, among its 79 packages, GNU Bash, coreutils, grep, gzip, sed, tar and
+findutils, each under the GNU General Public License, version 3 or later. It is
+allowed by the amendment of 2026-12-24 to docs/adr/0005.

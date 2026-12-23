@@ -69,7 +69,7 @@ The API and the worker each create the group at startup, so neither has to start
 
 The job stream has no `MAXLEN`: trimming removes entries that no worker has read, and those jobs would be lost. Instead an entry is deleted when it is acknowledged, with `XACK` and `XDEL` in one of the worker's [scripts](#what-a-worker-does). The stream therefore holds only unfinished jobs: `XLEN` is the number of jobs unfinished, and `XLEN` less the group's pending count is the number waiting.
 
-The group's `lag` is **not** that number. When an entry is deleted while an older one is still pending, as when a second worker finishes before the first, the server can report `lag` as null, and it stays null until a consumer reads past the deleted entry. Which signal the autoscaler of milestone 9 reads is an open question for the owner ([finding 2 of the review of #89](https://github.com/daharalabs/slm-ocr-pipeline/pull/89#discussion_r5037905083)).
+The group's `lag` is **not** that number. When an entry is deleted while an older one is still pending, as when a second worker finishes before the first, the server can report `lag` as null, and it stays null until a consumer reads past the deleted entry. So the autoscaler of milestone 9 reads the number waiting, `XLEN` less the pending count, not `lag` ([ADR 0003](adr/0003-redis-streams-for-job-delivery.md#amendment-2026-12-24-autoscaling-reads-the-jobs-waiting-not-the-lag)).
 
 The **dead-letter stream** `slm-ocr:jobs:dead` arrives with the worker's retries (milestone 8). Each entry holds at least the `job_id`, and the stream is trimmed with `MAXLEN ~`.
 

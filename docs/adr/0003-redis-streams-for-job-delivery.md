@@ -11,3 +11,12 @@ The reference pushes job IDs onto a Redis list and pops them, so a worker that c
 
 - Delivery is at-least-once, so a worker may see a job twice; processing a job must be safe to repeat.
 - Autoscaling reads consumer-group lag rather than list length.
+
+## Amendment, 2026-12-24: autoscaling reads the jobs waiting, not the lag
+
+The last consequence above no longer holds. Autoscaling reads the number of jobs waiting: the job stream's length less the consumer group's pending entries. The owner decided this after finding 2 of the review of [pull request #89](https://github.com/daharalabs/slm-ocr-pipeline/pull/89#discussion_r5037905083).
+
+- The server reports a group's lag as null once an entry is deleted while an older one is still pending, as when a second worker finishes before the first, and it stays null until a consumer reads past the deleted entry. Seen on Valkey 9.2.2; a test in [`worker_scripts.rs`](../../services/api/tests/worker_scripts.rs) holds it.
+- An entry is deleted when its job is acknowledged, so the stream holds only unfinished jobs, and the subtraction is exact.
+- An entry still pending for a worker that died is not counted as waiting. Milestone 9 must see that it is reclaimed even when no worker is running.
+- How KEDA is given the figure is for milestone 9 to settle.

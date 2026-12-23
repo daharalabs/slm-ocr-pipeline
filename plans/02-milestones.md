@@ -113,7 +113,7 @@ Terms in **bold** are defined in `GLOSSARY.md`. "Ref. week" is the reference cou
 
 **Goal.** Scale from zero and back, proven without a GPU.
 
-**Scope.** Kustomize base and overlays; KEDA scaling the worker on consumer-group lag and the engine on a signal that exists at zero replicas; metrics scraping configured; fake GPUs on kind so scheduling, taints and tolerations are exercised; the simulator as engine; non-root containers, probes, pinned images, Redis with persistence and authentication.
+**Scope.** Kustomize base and overlays; KEDA scaling the worker on the jobs waiting (the job stream's length less its pending entries) and the engine on a signal that exists at zero replicas; metrics scraping configured; fake GPUs on kind so scheduling, taints and tolerations are exercised; the simulator as engine; non-root containers, probes, pinned images, Redis with persistence and authentication.
 
 **Exit evidence.** A CI job on kind that submits jobs to an idle cluster and asserts replicas go 0 → N → 0 with every job completed; dashboards committed.
 
