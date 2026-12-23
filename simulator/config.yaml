@@ -1,0 +1,13 @@
+# Settings of the engine simulator, shared by both services in compose.yaml.
+# docs/simulator.md says why each one has its value. The simulator refuses to
+# start on a key it does not know.
+
+engine: vllm
+port: 8000
+model: test/recogniser
+mode: echo
+max-model-len: 4000000
+max-request-body-size-mb: 16
+max-num-seqs: 2
+time-to-first-token: 0s
+inter-token-latency: 0s

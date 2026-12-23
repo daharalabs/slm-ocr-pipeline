@@ -42,6 +42,17 @@ updates:
       prefix: build
       include: scope
 
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      docker-compose:
+        patterns: ["*"]
+    commit-message:
+      prefix: build
+      include: scope
+
   - package-ecosystem: pre-commit
     directory: /
     schedule:
