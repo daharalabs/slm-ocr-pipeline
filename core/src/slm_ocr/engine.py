@@ -471,6 +471,11 @@ class EngineClient:
                     try:
                         response = await self._ask_health(attempts)
                     except (*_CONNECTION_ERRORS, httpx.TimeoutException) as error:
+                        if _unreadable_redirect(error):
+                            raise EngineError(
+                                "the engine redirected to what is not a URL",
+                                attempts=attempts,
+                            ) from None
                         last, cause = type(error).__name__, error
                         if message := str(error):
                             last = f"{last}: {message}"

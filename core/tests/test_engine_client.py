@@ -998,6 +998,22 @@ async def test_a_redirect_to_what_is_not_a_url_does_not_send_the_post_again() ->
 HEALTH_FOLLOW_UP = f"http://engine:8000/health{FOLLOW_UP}"
 
 
+async def test_the_readiness_check_does_not_wait_out_a_location_that_is_not_a_url() -> (
+    None
+):
+    location = "http://engine:secret-from-engine/x"
+    engine, time = ScriptedEngine(redirect(location), httpx.Response(200)), FakeTime()
+
+    async with client_for(engine, time) as client:
+        with pytest.raises(EngineError, match="not a URL") as raised:
+            await client.wait_until_ready()
+
+    assert raised.value.attempts == 1
+    assert len(engine.requests) == 1
+    assert time.sleeps == []
+    assert "secret-from-engine" not in printed(raised.value)
+
+
 async def test_the_readiness_check_follows_a_303_with_the_extra_headers() -> None:
     engine = ScriptedEngine(redirect(), httpx.Response(200))
 
