@@ -111,21 +111,21 @@ The full rules are in [`contracts/README.md`](contracts/README.md#the-result), a
 
 Standing GPU clusters are out of reach, and the only real-GPU venue is Modal, which has no node pools or KEDA. So the system has two targets that satisfy one contract ([ADR 0001](docs/adr/0001-two-targets-one-contract.md)): a Kubernetes target, the reference's subject, proven in CI on kind with a simulator and fake GPUs; and a Modal target, the only place real GPUs run. Only the contract and the pipeline are shared; queueing and scaling differ by design.
 
-A **job**, as the [OpenAPI document](contracts/openapi.yaml) describes it:
+A **job**, as the [OpenAPI document](contracts/openapi.yaml) describes it: the client submits one document as multipart and gets `202` with the job's ID and `Location`, reads its status (`queued`, `running`, then `succeeded`, `partial` or `failed`) until it is finished, then reads the result, Markdown and elements, on a target of either kind.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as Client
-    participant T as Target (Kubernetes or Modal)
-    C->>T: POST /v1/jobs (one document, multipart)
-    T-->>C: 202 Accepted, the job's ID and Location
-    loop until the job is finished
-        C->>T: GET /v1/jobs/{job_id}
-        T-->>C: 200, queued, running, then succeeded, partial or failed
+    participant T as Target
+    C->>T: POST /v1/jobs
+    T-->>C: 202, job ID
+    loop until finished
+        C->>T: GET /v1/jobs/{id}
+        T-->>C: 200, status
     end
-    C->>T: GET /v1/jobs/{job_id}/result
-    T-->>C: 200, result.v1: Markdown and elements
+    C->>T: GET /v1/jobs/{id}/result
+    T-->>C: 200, result.v1
 ```
 
 The contract was written before any implementation ([ADR 0006](docs/adr/0006-contracts-are-written-first.md)). Errors are Problem Details (RFC 9457) with a stable code, a status read never carries the result, and the [contract suite](docs/contract.md) holds any running target to all of it over HTTP: `just contract <base-url>`.
