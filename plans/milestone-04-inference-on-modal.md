@@ -177,7 +177,7 @@ Spends nothing. Needs 4.1. May run beside 4.2 and 4.4.
 - `timeline`, the container side (C60): the wrapper that starts the engine as a child process, passes its output through, checks the weights' marker before it starts the engine, records its points and writes them to the `modal.Dict`.
 - Pick the current releases of vLLM and SGLang and pin their images by digest, after confirming from their release notes that they serve both recognisers' architectures; record the images' licences and notable contents.
 - Add each pinned image to `NOTICE`, by digest, with its notable contents, as ADR 0005's amendment for engine images asks (owner question 6): for vLLM's, NVIDIA's CUDA base under NVIDIA's container licence, FFmpeg from Ubuntu and from `opencv-python-headless`, and CRIU (GPL-2.0, with its library under LGPL-2.1) on amd64.
-- New rows in `docs/deviations.md`: V25 (engine settings: the context length sized per recogniser, batching at the engine's defaults until milestone 11, no `--trust-remote-code`, engines pinned by digest; cites P3, P5, S1, S6) and V26 (the engine's GPU: an L4 instead of an A100 80GB), both planned.
+- Rows V25 (engine settings) and V26 (an L4 instead of an A100 80GB) were added as planned by the breakdown's pull request (D34); keep them current with what this task defines.
 
 **Accept when**
 - For each engine, the command line has the context length, one image and no video per prompt, prefix caching and the multimodal processor cache off, no speculative decoding or multi-token prediction, no `--trust-remote-code`, the served name, and, for Qwen, thinking off; a test fails on any flag it does not expect.
@@ -185,7 +185,7 @@ Spends nothing. Needs 4.1. May run beside 4.2 and 4.4.
 - With `MODAL_SERVER_URL` at a closed port, every app builds, and a test reads from the specifications that `min_containers` is unset, `buffer_containers` is 0, `max_containers` is 1, `scaledown_window` is 60, the GPU is `L4` with no fallback, proxy authentication is required and the weights are mounted read-only.
 - Every image names its digest, and its environment holds the variables of C58.
 - With a small local HTTP server as the engine, the wrapper records its points in order, passes the engine's exit status on, and refuses to start the engine when the marker is missing or names another manifest.
-- Rows V25 and V26 are in the pull request, and `NOTICE` names each engine image by its digest with its notable contents.
+- Rows V25 and V26 match what this task defines, and `NOTICE` names each engine image by its digest with its notable contents.
 
 ## 4.4 The engine client behind Modal's proxy
 
