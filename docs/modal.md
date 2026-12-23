@@ -27,7 +27,7 @@ just modal-spend --create-ledger
 
 ## The budget guard
 
-Before an app starts, the guard adds the session's ceiling to what the month has cost, and refuses the session if the sum passes the budget less a reserve. By default the budget is $50 and the reserve $5, so $45 can be spent. It **fails closed**: a ledger that is missing or cannot be read, a billing read that fails, or a function whose cost has no bound, refuses. [ADR 0009](adr/0009-budget-guard-fails-closed.md) records why it is made this way.
+Before an app starts, the guard adds the session's ceiling to what the month has cost, and refuses the session if the sum passes the budget less a reserve. By default the budget is $50 and the reserve $5, so $45 can be spent. It **fails closed**: a ledger that is missing or cannot be read, a billing read that fails, a clock that is behind the ledger, or a function whose cost has no bound, refuses. [ADR 0009](adr/0009-budget-guard-fails-closed.md) records why it is made this way.
 
 ### The ceiling of a session
 
@@ -39,9 +39,9 @@ For each function of the app, the price a second of its GPU, its CPU **limit** a
 | One physical CPU core | 0.0000131 |
 | One GiB of memory | 0.00000222 |
 
-These are the prices on <https://modal.com/pricing> as of 2026-12-23, for preemptible functions with no region pinned. The table the guard uses is in [`budget.py`](../targets/modal/src/slm_ocr_modal/budget.py). `just modal-spend` prints it beside the rates Modal returns, where the plan offers them; nothing compares the two by itself.
+These are the prices on <https://modal.com/pricing> as of 2026-12-23, for preemptible functions with no region pinned. The table the guard uses is in [`budget.py`](../targets/modal/src/slm_ocr_modal/budget.py). `just modal-spend` prints it beside the rates Modal returns, where the plan offers them. They are compared by eye for now; before the first GPU spend (task 4.5) the guard is to refuse a rate above the table's.
 
-For example, one L4 container limited to 4 cores and 24 GiB costs at most $1.12 in an hour.
+For example, one L4 container limited to 4 cores and 24 GiB costs at most $1.13 in an hour ($1.122048, rounded up to the cent as the guard rounds).
 
 ### The session
 
@@ -50,13 +50,19 @@ The launcher runs an app as an ephemeral app, never a deployed one (C52). It:
 1. refuses a session limit above 90 minutes (30 is the default), or a function with a `scaledown_window` above 300 s;
 2. computes the ceiling, and asks the guard, which writes the session to the ledger;
 3. starts the app and prints its URLs;
-4. stops it when the limit has passed, or on Ctrl-C, and records the end.
+4. stops it when the limit has passed, on Ctrl-C, or when it is asked to end by SIGTERM (`kill`, a supervisor or a command's timeout) or SIGHUP (a closed terminal), and records the end.
 
-The limit runs from when the start is asked for, so a slow start shortens the time the app serves. A start that hangs is not interrupted by the limit; stop it with Ctrl-C. A launcher that is killed leaves its session open in the ledger. Its app is ephemeral, which Modal ties to the launching client, so Modal should stop it; this has not been observed on Modal yet, so check with `uv run modal app list`.
+The limit runs from when the start is asked for, so a slow start shortens the time the app serves. It is kept on the wall clock, which counts time the machine slept, and on a monotonic clock, which cannot be set back; whichever reaches it first stops the app. A start that hangs is not interrupted by the limit; stop it with Ctrl-C.
+
+SIGTERM and SIGHUP take the same path as Ctrl-C. A second of them is dropped, so that it does not cut short the stop the first began, and one that is ignored, as under `nohup`, stays ignored. Windows has no SIGHUP, and ending a process from outside it there runs none of this.
+
+A launcher that is killed (SIGKILL), or whose machine stops, leaves its session open in the ledger. Its app is ephemeral, which Modal ties to the launching client, so Modal should stop it; this has not been observed on Modal yet, so check with `uv run modal app list`.
 
 ### The ledger
 
 The ledger is `~/.config/slm-ocr/modal-ledger.json`, outside the repository, so every clone and worktree of one machine reads the same one. A session is written to it **before** its app starts, under a lock that every launcher takes: a killed launcher still counts, and two started side by side cannot both take the last of the budget. A month is a calendar month in UTC.
+
+The guard refuses a clock more than five minutes behind the latest time in the ledger, as it could read an earlier month, whose spend says nothing of this one. A clock that was once ahead while a session was recorded is refused the same way until the real time passes that session's, unless its times in the ledger are corrected by hand.
 
 ### Where the month's cost comes from
 
@@ -91,7 +97,7 @@ An empty variable counts as not set.
 
 ## Commands
 
-`just modal-spend` prints the month's metered and billed cost, the sessions the guard adds to it, and the largest ceiling it would allow. It spends nothing, and unless asked to, writes nothing. It exits with 1 if the guard would refuse every session.
+`just modal-spend` prints the month's metered and billed cost, the sessions the guard adds to it, and the largest ceiling it would allow. It spends nothing, and unless asked to, writes nothing. It exits with 1 if the guard would allow no session: it would refuse every one, or less than a cent of the budget is left.
 
 | Command | What it also does |
 | --- | --- |

@@ -6,6 +6,7 @@ Every command that spends on Modal goes through a launcher that asks a budget gu
 
 - **The ceiling uses limits, not requests.** Without a limit a container may use, and is billed for, 16 cores above its request and any amount of memory, so a function without one has no ceiling and is refused (C54). The ceiling is every resource at its limit, in `max_containers` containers, for the whole session limit.
 - **The ledger is written before the app starts.** It is a file on the owner's machine, outside the repository, so every clone and worktree shares it. A session is written under a lock before its app is started, so a launcher that is killed still counts, and two side by side cannot both take the last of the budget. No launch creates the ledger: one that is missing means the record of what was spent is missing.
+- **The clock is checked against the ledger.** It picks the month that is read, so one more than five minutes behind the latest time in the ledger refuses, where it would otherwise find an earlier month's room.
 - **One reader, fixed by configuration.** The month's cost comes from Modal's billing summary, which the workspace's plan was found to allow, plus the ceilings of the sessions the billing data may not hold yet (open, or ended less than 24 hours ago). On a plan that refuses the read, it comes from the ledger plus the owner's figure for the month's other spend, and no figure is not zero. A failed read never turns into a read of the other source.
 
 ## Considered options
