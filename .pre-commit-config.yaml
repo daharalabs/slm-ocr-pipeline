@@ -13,6 +13,9 @@ repos:
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
       - id: end-of-file-fixer
+        # The vendored logos are kept byte for byte as Simple Icons ships them,
+        # without a final newline; docs/assets/readme_assets.py checks their SHA-256.
+        exclude: ^docs/assets/logos/.*\.svg$
       - id: mixed-line-ending
         args: [--fix=lf]
       - id: check-json
@@ -52,6 +55,14 @@ repos:
         entry: uv run --locked ruff format --force-exclude
         language: system
         types_or: [python, pyi]
+      - id: readme-check
+        name: README figures, logos, tapes and links
+        # The figures are generated from these sources, so a change to any of
+        # them can leave a figure stale. Fast; checks the whole set each time.
+        entry: uv run --locked python docs/assets/readme_assets.py --check
+        language: system
+        files: ^(README\.md|CONTRIBUTING\.md|docs/|plans/|contracts/examples/valid/|core/src/slm_ocr/)
+        pass_filenames: false
       - id: cargo-fmt
         name: cargo fmt
         entry: cargo fmt --all
