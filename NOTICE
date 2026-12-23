@@ -10,3 +10,23 @@ taught in the "Production-Grade SLM-Powered OCR Course" by The Neural Maze
 
 No source code from that repository is included. Material later adapted from
 it, or from any other project, will be listed below with its licence.
+
+Recogniser profiles (core/src/slm_ocr/pipeline/recogniser_profiles/):
+
+  - glm-ocr.toml takes its prompts, its greedy decoding and its image sizes
+    from the model card and configuration files of GLM-OCR, MIT License:
+    https://huggingface.co/zai-org/GLM-OCR at revision
+    2e85a62840ccac27daa451df36c736c4636b8628
+
+  - qwen3.5-4b.toml takes its sampling values, the setting that turns thinking
+    off and its image sizes from the model card and configuration files of
+    Qwen3.5-4B, Apache License, Version 2.0:
+    https://huggingface.co/Qwen/Qwen3.5-4B at revision
+    851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a
+
+The rule that resizes a crop to a recogniser's geometry (CropGeometry.resized
+in core/src/slm_ocr/pipeline/profiles.py) follows the approach of smart_resize
+in the Qwen2-VL image processor of Hugging Face Transformers, Apache License,
+Version 2.0; the code is our own:
+
+    https://github.com/huggingface/transformers
