@@ -6,8 +6,9 @@ fields. These types read as a consumer: an element type they do not know is
 minor version still parses (``contracts/README.md``).
 
 Parsing also runs the semantic check, the rules JSON Schema cannot express:
-element IDs, reading-order positions and page numbers are unique, every element
-is on a page of the document, and ``x0 < x1`` and ``y0 < y1``.
+pages are numbered 1 to n in order, element IDs and reading-order positions are
+unique, every element is on a page of the document, and ``x0 < x1`` and
+``y0 < y1``.
 """
 
 from collections import Counter
@@ -56,7 +57,7 @@ class ElementStatus(StrEnum):
 
 
 class TextFormat(StrEnum):
-    """The markup of a table's or formula's text."""
+    """The markup of an element's text."""
 
     HTML = "html"
     MARKDOWN = "markdown"
@@ -105,7 +106,7 @@ Fraction = Annotated[float, Field(ge=0, le=1)]
 BoundingBox = Annotated[
     tuple[Fraction, Fraction, Fraction, Fraction], Field(strict=False)
 ]
-"""``(x0, y0, x1, y1)`` as fractions of the page, origin top left."""
+"""``(x0, y0, x1, y1)`` as fractions of the page as displayed, origin top left."""
 
 
 class Page(_Model):
@@ -167,10 +168,10 @@ class Element(_Model):
                 raise ValueError(
                     f"the text format of a {self.type} is {' or '.join(allowed)}"
                 )
-        # `other` may carry one: a newer type, read as `other`, can have text in
-        # a markup.
+        # `other` may carry one: a whole page read by a single-stage recogniser,
+        # or a newer type read as `other`.
         elif self.text_format is not None and self.type is not ElementType.OTHER:
-            raise ValueError("only tables and formulas have a text format")
+            raise ValueError("only a table, a formula or other has a text format")
         return self
 
 
@@ -182,17 +183,35 @@ class Result(_Model):
     """The result of one job."""
 
     schema_version: str = Field(pattern=_VERSION_1)
-    pages: list[Page] = Field(min_length=1)
+    # Tuples, so that what the semantic check passed cannot be changed afterwards.
+    # Strict mode would ask for tuples, and JSON has only arrays.
+    pages: tuple[Page, ...] = Field(strict=False)
     markdown: str
-    elements: list[Element]
+    elements: tuple[Element, ...] = Field(strict=False)
+
+    # Not Field(min_length=1): on a tuple, pydantic also reports "not 0 items" when
+    # the only page is invalid.
+    @field_validator("pages")
+    @classmethod
+    def _has_a_page(cls, pages: tuple[Page, ...]) -> tuple[Page, ...]:
+        if not pages:
+            raise ValueError("a document has at least one page")
+        return pages
 
     @model_validator(mode="after")
     def _semantic_check(self) -> Self:
         numbers = [page.number for page in self.pages]
+        misnumbered = [
+            (number, expected)
+            for expected, number in enumerate(numbers, start=1)
+            if number != expected
+        ]
         broken = [
+            # The first is enough: one missing page shifts all that follow.
             *(
-                f"page numbers must be unique: {number}"
-                for number in _repeated(numbers)
+                "pages must be numbered 1 to n in order: "
+                f"found page {number} where page {expected} belongs"
+                for number, expected in misnumbered[:1]
             ),
             *(
                 f"element IDs must be unique: {element_id!r}"

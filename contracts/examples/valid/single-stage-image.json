@@ -22,7 +22,8 @@
       ],
       "reading_order": 0,
       "status": "succeeded",
-      "text": "# Delivery note\n\nThree crates received in good order.\n"
+      "text": "# Delivery note\n\nThree crates received in good order.\n",
+      "text_format": "markdown"
     }
   ]
 }

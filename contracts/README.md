@@ -6,11 +6,15 @@ The files both **targets** are held to. They are language-neutral and written by
 - [`examples/valid/`](examples/valid/): results that satisfy version 1.
 - [`examples/invalid/`](examples/invalid/): results that each break one rule. [`core/tests/test_result.py`](../core/tests/test_result.py) names the rule each one breaks.
 
+Both example directories hold results only.
+
 Python code reads and writes a result with the types in [`slm_ocr.result`](../core/src/slm_ocr/result.py). Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
 ## The result
 
-A result holds `schema_version`, the **document**'s `pages` (each with its `number`, counted from 1, its `width` and `height`, and their `unit`: `point`, 1/72 inch, for a PDF, or `pixel` for an image), the whole document's `markdown`, and its `elements`.
+A result holds `schema_version`, the **document**'s `pages` (each with its `number`, counted from 1, its `width` and `height`, and their `unit`: `point`, 1/72 inch, for a PDF, or `pixel` for an image), the whole document's `markdown`, and its `elements`. `pages` holds every page of the document, numbered 1 to n, in order.
+
+A page's `width` and `height`, and every bounding box on it, refer to the page as displayed, after PDF rotation and image orientation are applied.
 
 Each **element** has:
 
@@ -22,18 +26,23 @@ Each **element** has:
 - `reading_order`, its position in the reading order of the whole document, lower first. Positions are unique but need not be consecutive;
 - `status`, `succeeded` or `failed`.
 
-A succeeded element has `text`, which is empty when there is nothing to read, as in a figure with no lettering. A table also has `text_format`, `html` or `markdown`, and a formula has `text_format` `latex`; no other type has one. It has `confidence`, in [0, 1], only when the **recogniser** provides it; an absent confidence means unknown, not low.
+A succeeded element has `text`, which is empty when there is nothing to read, as in a figure with no lettering. A table also has `text_format`, `html` or `markdown`, and a formula has `text_format` `latex`. An `other` element may have a `text_format`, as when a single-stage recogniser returns a whole page as Markdown. No other type has one.
+
+A formula's `text` is LaTeX without math delimiters: no `$$…$$`, `\[…\]` or `$…$`. The `text` of an element without a `text_format` is plain text with no markup: no heading markers, list markers or emphasis. Markup lives in the document-level `markdown`, in tables, in formulas, and in `other` elements that declare a `text_format`.
+
+A succeeded element has `confidence`, in [0, 1], only when the **recogniser** provides it; an absent confidence means unknown, not low.
 
 A failed element has an `error` with a `message`, and no `text`, `text_format` or `confidence`, so a failure cannot pass for empty content.
 
 A field that does not apply is absent. The schema accepts no nulls.
 
-Some rules are beyond JSON Schema. The semantic check, which the Python types run when they parse a result, requires that element IDs, reading-order positions and page numbers are unique, that every element is on a page of the document, and that `x0 < x1` and `y0 < y1`.
+Some rules are beyond JSON Schema. The semantic check, which the Python types run when they parse a result, requires that pages are numbered 1 to n in order, that element IDs and reading-order positions are unique, that every element is on a page of the document, and that `x0 < x1` and `y0 < y1`.
 
 ## Versioning
 
-`schema_version` is a semantic version, `MAJOR.MINOR.PATCH`. Each major version has its own file, `result.v<MAJOR>.schema.json`.
+`schema_version` is a semantic version, `MAJOR.MINOR.PATCH`. Each major version has its own file, `result.v<MAJOR>.schema.json`. Producers write the schema file's version as `MAJOR.MINOR.0`, and consumers accept any patch.
 
+- A patch changes only descriptions and documentation, never what a result may hold.
 - A **new element type** or a **new optional field** is a minor version. It is made in the same file, and the new version is added to the `schema_version` list there, so earlier results stay valid.
 - **Any other change to what a result may hold** is a new major version in a new file: removing or renaming something, requiring what was optional, changing what a value means, or adding a value to another closed list (`status`, `unit`, `text_format`). Old files stay.
 
@@ -60,4 +69,4 @@ The list is kept small: a type earns its place when a consumer would treat the c
 | `page_number` | A printed page number. |
 | `footnote` | A footnote. |
 | `code` | Source code or other preformatted text, where line breaks and spaces matter. |
-| `other` | Anything else, and a whole page read by a single-stage recogniser that does not say what it found. |
+| `other` | Anything else, and a whole page read by a single-stage recogniser that does not say what it found. It may say its `text_format`. |

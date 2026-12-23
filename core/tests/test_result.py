@@ -85,7 +85,7 @@ BREAKS_THE_SCHEMA = {
         "a formula is LaTeX", "$.elements[0].text_format", "const"
     ),
     "paragraph-with-text-format": SchemaRule(
-        "only tables and formulas have a text format",
+        "only tables, formulas and other have a text format",
         "$.elements[0].text_format",
         "not",
     ),
@@ -97,7 +97,15 @@ BREAKS_THE_SCHEMA = {
 BREAKS_A_SEMANTIC_RULE = {
     "duplicate-element-id": "element IDs must be unique: 'e1'",
     "duplicate-reading-order": "reading-order positions must be unique: 0",
-    "duplicate-page-number": "page numbers must be unique: 1",
+    "duplicate-page-number": (
+        "pages must be numbered 1 to n in order: found page 1 where page 2 belongs"
+    ),
+    "page-numbers-not-from-one": (
+        "pages must be numbered 1 to n in order: found page 7 where page 1 belongs"
+    ),
+    "pages-out-of-order": (
+        "pages must be numbered 1 to n in order: found page 2 where page 1 belongs"
+    ),
     "element-on-missing-page": (
         "element 'e1' is on page 2, which is not in the document"
     ),
@@ -265,6 +273,191 @@ def test_only_a_whole_number_is_a_page_number(number: object) -> None:
         parse(body)
 
 
+def test_a_result_cannot_be_changed_after_the_semantic_check() -> None:
+    result = parse(load(CONTRACTS / "examples" / "valid" / "two-stage-pdf.json"))
+
+    for items in (result.pages, result.elements):
+        assert not hasattr(items, "append")
+        assert not hasattr(items, "clear")
+    with pytest.raises(ValidationError, match="frozen"):
+        result.pages = ()
+
+
+def one_of_each() -> dict[str, Any]:
+    """A valid result: a succeeded paragraph, a succeeded table and a failed table."""
+    paragraph: dict[str, Any] = {
+        "id": "e1",
+        "type": "paragraph",
+        "layout_label": "text",
+        "page": 1,
+        "bounding_box": [0.1, 0.1, 0.9, 0.2],
+        "reading_order": 0,
+        "status": "succeeded",
+        "text": "Totals follow.",
+        "confidence": 0.9,
+    }
+    table: dict[str, Any] = {
+        "id": "e2",
+        "type": "table",
+        "page": 1,
+        "bounding_box": [0.1, 0.3, 0.9, 0.5],
+        "reading_order": 1,
+        "status": "succeeded",
+        "text": "<table></table>",
+        "text_format": "html",
+    }
+    failed: dict[str, Any] = {
+        "id": "e3",
+        "type": "table",
+        "page": 1,
+        "bounding_box": [0.1, 0.6, 0.9, 0.8],
+        "reading_order": 2,
+        "status": "failed",
+        "error": {"message": "the engine did not answer"},
+    }
+    return {
+        "schema_version": "1.0.0",
+        "pages": [{"number": 1, "width": 612, "height": 792, "unit": "point"}],
+        "markdown": "Totals follow.",
+        "elements": [paragraph, table, failed],
+    }
+
+
+REMOVED = object()
+
+
+class Edit(NamedTuple):
+    """One change to the valid body: set the value at a path, or remove it."""
+
+    at: tuple[str | int, ...]
+    value: object = REMOVED
+
+
+def edited(edit: Edit) -> dict[str, Any]:
+    body = one_of_each()
+    node: Any = body
+    for key in edit.at[:-1]:
+        node = node[key]
+    if edit.value is REMOVED:
+        del node[edit.at[-1]]
+    else:
+        node[edit.at[-1]] = edit.value
+    return body
+
+
+PAGE = ("pages", 0)
+PARAGRAPH = ("elements", 0)
+TABLE = ("elements", 1)
+FAILED = ("elements", 2)
+BOX = (*PARAGRAPH, "bounding_box")
+
+# Each edit breaks one rule that the schema and the types must both hold.
+BOTH_REJECT = {
+    "a result states its version": Edit(("schema_version",)),
+    "a result has pages": Edit(("pages",)),
+    "a result has Markdown": Edit(("markdown",)),
+    "a result has elements": Edit(("elements",)),
+    "a page has a number": Edit((*PAGE, "number")),
+    "a page has a width": Edit((*PAGE, "width")),
+    "a page has a height": Edit((*PAGE, "height")),
+    "a page has a unit": Edit((*PAGE, "unit")),
+    "a page number is at least 1": Edit((*PAGE, "number"), 0),
+    "a page width is positive": Edit((*PAGE, "width"), 0),
+    "a page height is positive": Edit((*PAGE, "height"), 0),
+    "an element has an ID": Edit((*PARAGRAPH, "id")),
+    "an element has a type": Edit((*PARAGRAPH, "type")),
+    "an element has a page": Edit((*PARAGRAPH, "page")),
+    "an element has a bounding box": Edit(BOX),
+    "an element has a reading-order position": Edit((*PARAGRAPH, "reading_order")),
+    "an element has a status": Edit((*PARAGRAPH, "status")),
+    "an element ID is not empty": Edit((*PARAGRAPH, "id"), ""),
+    "a layout label is not empty": Edit((*PARAGRAPH, "layout_label"), ""),
+    "an element's page is at least 1": Edit((*PARAGRAPH, "page"), 0),
+    "a reading-order position is at least 0": Edit((*PARAGRAPH, "reading_order"), -1),
+    "a box has no fewer than 4 numbers": Edit(BOX, [0.1, 0.1, 0.9]),
+    "a box has no more than 4 numbers": Edit(BOX, [0.1, 0.1, 0.9, 0.2, 0.3]),
+    "x0 is at least 0": Edit((*BOX, 0), -0.1),
+    "y0 is at least 0": Edit((*BOX, 1), -0.1),
+    "x1 is at most 1": Edit((*BOX, 2), 1.1),
+    "y1 is at most 1": Edit((*BOX, 3), 1.1),
+    "confidence is at least 0": Edit((*PARAGRAPH, "confidence"), -0.1),
+    "confidence is at most 1": Edit((*PARAGRAPH, "confidence"), 1.1),
+    "a succeeded element has text": Edit((*PARAGRAPH, "text")),
+    "a succeeded element has no error": Edit((*PARAGRAPH, "error"), {"message": "no"}),
+    "a paragraph has no text format": Edit((*PARAGRAPH, "text_format"), "markdown"),
+    "a table has a text format": Edit((*TABLE, "text_format")),
+    "a table is not LaTeX": Edit((*TABLE, "text_format"), "latex"),
+    "a formula is not HTML": Edit((*TABLE, "type"), "formula"),
+    "a failed element has an error": Edit((*FAILED, "error")),
+    "a failed element has no text": Edit((*FAILED, "text"), ""),
+    "a failed element has no text format": Edit((*FAILED, "text_format"), "html"),
+    "a failed element has no confidence": Edit((*FAILED, "confidence"), 0.5),
+    "an error has a message": Edit((*FAILED, "error", "message")),
+    "an error message is not empty": Edit((*FAILED, "error", "message"), ""),
+    "pages are an array": Edit(("pages",), {}),
+    "Markdown is a string": Edit(("markdown",), 1),
+    "elements are an array": Edit(("elements",), {}),
+    "a page is an object": Edit(PAGE, "1"),
+    "a page number is a whole number": Edit((*PAGE, "number"), 1.5),
+    "a page width is a number": Edit((*PAGE, "width"), "612"),
+    "a page height is a number": Edit((*PAGE, "height"), "792"),
+    "an element is an object": Edit(PARAGRAPH, "e1"),
+    "an element ID is a string": Edit((*PARAGRAPH, "id"), 1),
+    "a layout label is a string": Edit((*PARAGRAPH, "layout_label"), 1),
+    "an element's page is a whole number": Edit((*PARAGRAPH, "page"), 1.5),
+    "a reading-order position is a whole number": Edit(
+        (*PARAGRAPH, "reading_order"), 0.5
+    ),
+    "a bounding box is an array": Edit(BOX, "0011"),
+    "a box holds numbers": Edit((*BOX, 0), "0.1"),
+    "text is a string": Edit((*PARAGRAPH, "text"), 1),
+    "confidence is a number": Edit((*PARAGRAPH, "confidence"), "0.9"),
+    "an error is an object": Edit((*FAILED, "error"), "timeout"),
+    "an error message is a string": Edit((*FAILED, "error", "message"), 1),
+}
+
+
+def test_the_body_the_edits_start_from_is_accepted_by_both() -> None:
+    schema_validator().validate(one_of_each())
+    parse(one_of_each())
+
+
+@pytest.mark.parametrize("rule", BOTH_REJECT)
+def test_the_schema_and_the_types_both_reject(rule: str) -> None:
+    edit = BOTH_REJECT[rule]
+    body = edited(edit)
+
+    # One error, so that the schema cannot lean on a second rule.
+    assert len(list(schema_validator().iter_errors(body))) == 1
+    with pytest.raises(ValidationError) as raised:
+        parse(body)
+    # Rejected at the page or element edited, not later by the semantic check.
+    place = edit.at[:2]
+    assert [error["loc"][: len(place)] for error in raised.value.errors()] == [place]
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [Edit((*TABLE, "text_format")), Edit((*TABLE, "text_format"), "markdown")],
+    ids=["no text format", "Markdown"],
+)
+def test_a_formula_is_latex_and_says_so(edit: Edit) -> None:
+    body = edited(edit)
+    body["elements"][1]["type"] = "formula"
+
+    assert not schema_validator().is_valid(body)
+    with pytest.raises(ValidationError, match="latex"):
+        parse(body)
+
+
+# JSON has no NaN or infinity, so this is a rule of the types alone.
+@pytest.mark.parametrize("value", [float("nan"), float("inf")], ids=["NaN", "infinity"])
+@pytest.mark.parametrize("size", ["width", "height"])
+def test_the_types_read_finite_numbers_only(size: str, value: float) -> None:
+    with pytest.raises(ValidationError, match="finite"):
+        parse(edited(Edit((*PAGE, size), value)))
+
+
 def definitions() -> dict[str, Any]:
     return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))["$defs"]
 
@@ -281,8 +474,14 @@ def test_the_types_and_the_schema_hold_the_same_closed_lists() -> None:
 
 def test_the_types_write_a_version_the_schema_accepts() -> None:
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    written = schema["properties"]["schema_version"]["enum"]
 
-    assert SCHEMA_VERSION in schema["properties"]["schema_version"]["enum"]
+    assert SCHEMA_VERSION in written
+    assert all(version.endswith(".0") for version in written)
+
+
+def test_a_consumer_accepts_any_patch() -> None:
+    assert parse(edited(Edit(("schema_version",), "1.0.7"))).schema_version == "1.0.7"
 
 
 def test_the_schema_closes_every_object() -> None:
