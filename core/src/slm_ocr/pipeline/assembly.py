@@ -82,6 +82,12 @@ def _fractions(
     )
 
 
+def element_id(page_number: int, position: int) -> str:
+    """The ID of the element at ``position`` in the reading order of page
+    ``page_number``, both counted from 1."""
+    return f"p{page_number}-{position}"
+
+
 def assemble(
     pages: Iterable[ReadPage],
     label_mappings: Mapping[str, LabelMapping],
@@ -103,7 +109,7 @@ def assemble(
                     read,
                     read_page,
                     label_mappings,
-                    element_id=f"p{read_page.page.number}-{position}",
+                    identifier=element_id(read_page.page.number, position),
                     reading_order=len(elements),
                 )
             )
@@ -128,7 +134,7 @@ def _element(
     read_page: ReadPage,
     label_mappings: Mapping[str, LabelMapping],
     *,
-    element_id: str,
+    identifier: str,
     reading_order: int,
 ) -> Element:
     label = read.region.label
@@ -157,7 +163,7 @@ def _element(
         if element_type is ElementType.FORMULA:
             text = without_math_delimiters(text)
     return Element(
-        id=element_id,
+        id=identifier,
         type=element_type,
         layout_label=label,
         page=read_page.page.number,

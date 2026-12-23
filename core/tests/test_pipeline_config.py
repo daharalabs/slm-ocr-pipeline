@@ -32,12 +32,22 @@ def test_the_defaults() -> None:
 
 
 def test_the_shape_and_models_directory_can_be_given_as_strings() -> None:
-    config = PipelineConfig.model_validate(
-        MINIMAL | {"shape": "single-stage", "models_dir": "/models"}
-    )
+    single_stage = PipelineConfig.model_validate(MINIMAL | {"shape": "single-stage"})
+    elsewhere = PipelineConfig.model_validate(MINIMAL | {"models_dir": "/models"})
 
-    assert config.shape is Shape.SINGLE_STAGE
-    assert config.models_dir == Path("/models")
+    assert single_stage.shape is Shape.SINGLE_STAGE
+    assert elsewhere.models_dir == Path("/models")
+
+
+def test_a_single_stage_pipeline_takes_the_defaults_written_out() -> None:
+    written_out = {
+        "shape": "single-stage",
+        "layout": LayoutConfig().model_dump(),
+        "recognition": RECOGNITION | {"crop_margin": 0},
+        "models_dir": None,
+    }
+
+    assert PipelineConfig.model_validate(MINIMAL | written_out)
 
 
 @pytest.mark.parametrize(

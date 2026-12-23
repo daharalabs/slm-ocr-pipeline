@@ -1,6 +1,5 @@
 """The **recogniser** an **engine** serves, read through a recogniser profile."""
 
-import asyncio
 from io import BytesIO
 from typing import Protocol
 
@@ -51,20 +50,28 @@ class EngineRecogniser:
             "max_tokens": max_tokens or profile.max_tokens
         }
 
+    def prepare(self, image: Image.Image) -> bytes:
+        """``image`` at the profile's size and in its encoding."""
+        size = self._profile.geometry.resized(*image.size)
+        encoded = BytesIO()
+        # The quality is for JPEG; PNG has none.
+        _resized(image, size).save(
+            encoded, format=self._profile.image_format, quality=95
+        )
+        return encoded.getvalue()
+
     async def recognise(
         self,
-        image: Image.Image,
+        payload: bytes,
         *,
         kind: RecognitionKind,
         element_type: ElementType,
         ref: RegionRef,
     ) -> Recognition:
-        """``image`` read as ``kind``; see ``Recogniser.recognise``."""
-        # In a thread, so that other requests go on while a large crop is encoded.
-        encoded = await asyncio.to_thread(self._encode, image)
+        """``payload`` read as ``kind``; see ``Recogniser.recognise``."""
         try:
             completion = await self._client.complete(
-                encoded,
+                payload,
                 media_type=f"image/{self._profile.image_format}",
                 prompt=getattr(self._profile.prompts, kind.value),
                 sampling=self._sampling,
@@ -87,13 +94,3 @@ class EngineRecogniser:
         return RecognisedText(
             text=text, text_format=text_format, attempts=completion.attempts
         )
-
-    def _encode(self, image: Image.Image) -> bytes:
-        """``image`` at the profile's size and in its encoding."""
-        size = self._profile.geometry.resized(*image.size)
-        encoded = BytesIO()
-        # The quality is for JPEG; PNG has none.
-        _resized(image, size).save(
-            encoded, format=self._profile.image_format, quality=95
-        )
-        return encoded.getvalue()
