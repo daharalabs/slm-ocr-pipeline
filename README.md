@@ -300,14 +300,13 @@ Every change, whoever writes it, takes the same path to `main`:
 
 ```mermaid
 flowchart LR
-    A["Issue<br/>acceptance criteria"] --> B["Branch<br/>type/N-slug"]
-    B --> C["Test first<br/>just check · just hooks"]
-    C --> D["Pull request<br/>Conventional Commit title"]
-    D --> E{"ci-ok<br/>pr-title"}
-    E -- green --> F["Review<br/>in another session"]
-    F --> G["Every comment<br/>answered"]
-    G --> H["Owner<br/>squash-merges"]
+    A[Issue] --> B[Branch] --> C[Test first] --> D[Pull request]
+    D --> E{ci-ok, pr-title} -- green --> F[Review] --> G[Answers] --> H[Squash-merge]
 ```
+
+| Issue | Branch | Test first | Pull request | Checks | Review | Answers | Merge |
+|---|---|---|---|---|---|---|---|
+| acceptance criteria | `type/N-slug` | `just check`, `just hooks` | a Conventional Commit title | `ci-ok`, `pr-title` | in another session | every comment | the owner, by squash |
 
 - **One issue, one pull request**, sized for one working session, with each acceptance criterion backed by a test or captured evidence.
 - **Review happens in a different session** from the one that wrote the change, as inline comments; the owner merges.
