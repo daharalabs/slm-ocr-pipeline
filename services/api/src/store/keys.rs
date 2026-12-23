@@ -12,18 +12,21 @@ enum Key {
     Record,
     /// A job's document.
     Document,
+    /// A job's result.
+    Result,
     /// The job stream.
     Stream,
 }
 
 impl Key {
-    const ALL: [Self; 3] = [Self::Record, Self::Document, Self::Stream];
+    const ALL: [Self; 4] = [Self::Record, Self::Document, Self::Result, Self::Stream];
 
     /// The key without its prefix, with `<job_id>` for the job's ID.
     fn template(self) -> &'static str {
         match self {
             Self::Record => "job:<job_id>",
             Self::Document => "job:<job_id>:document",
+            Self::Result => "job:<job_id>:result",
             Self::Stream => "jobs",
         }
     }
@@ -45,6 +48,10 @@ impl Keys {
 
     pub(super) fn document(&self, job_id: &JobId) -> String {
         self.of_job(Key::Document, job_id)
+    }
+
+    pub(super) fn result(&self, job_id: &JobId) -> String {
+        self.of_job(Key::Result, job_id)
     }
 
     pub(super) fn stream(&self) -> String {

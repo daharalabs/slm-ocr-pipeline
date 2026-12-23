@@ -135,4 +135,6 @@ With a `maxmemory` of 0 the server has no limit, and the check is off. Compose a
 
 ## Reading a job
 
-A status read reads the record's key and nothing else. A result read reads the record, then the result's key. Neither reads the document.
+A status read reads the record's key and nothing else. A result read reads the record, then, for a `succeeded` or `partial` job, the result's key, whose bytes it passes on unchanged. Neither reads the document.
+
+The API answers 500 `internal_error` when the record is [not a job record](#the-job-record), or the result's key holds something that is not a string.

@@ -4,8 +4,6 @@
 mod support;
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
@@ -14,7 +12,7 @@ use slm_ocr_api::problem::Problem;
 use slm_ocr_api::store::{
     DocumentStore, JobId, JobRecord, JobState, JobStore, MAX_DOCUMENT_BYTES, RecordTime, StoreError,
 };
-use support::{Valkey, config};
+use support::{Monitor, Valkey, config};
 use tokio::task::JoinSet;
 
 const DAY: Duration = Duration::from_hours(24);
@@ -160,46 +158,6 @@ async fn every_queued_job_stays_in_the_stream() {
         .map(|entry| entry.get("job_id").unwrap())
         .collect();
     assert_eq!(queued, jobs);
-}
-
-/// The commands the server runs, as `MONITOR` reports them.
-struct Monitor(BufReader<TcpStream>);
-
-impl Monitor {
-    fn start(valkey: &Valkey) -> Self {
-        let address = valkey.url().replace("redis://", "");
-        let mut stream = TcpStream::connect(address).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(30)))
-            .unwrap();
-        stream.write_all(b"MONITOR\r\n").unwrap();
-        let mut monitor = Self(BufReader::new(stream));
-        assert_eq!(monitor.line(), "+OK");
-        monitor
-    }
-
-    fn line(&mut self) -> String {
-        let mut line = String::new();
-        self.0.read_line(&mut line).unwrap();
-        line.trim_end().to_owned()
-    }
-
-    /// Each command seen before the one that holds `marker`, as the client that
-    /// sent it and the command's name.
-    fn commands_until(&mut self, marker: &str) -> Vec<(String, String)> {
-        let mut commands = Vec::new();
-        loop {
-            // As in `+1.5 [0 127.0.0.1:5000] "HSET" "key"`.
-            let line = self.line();
-            if line.contains(marker) {
-                return commands;
-            }
-            let (before, after) = line.split_once("] \"").unwrap();
-            let client = before.rsplit(' ').next().unwrap().to_owned();
-            let name = after.split('"').next().unwrap().to_uppercase();
-            commands.push((client, name));
-        }
-    }
 }
 
 #[tokio::test]

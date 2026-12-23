@@ -18,6 +18,12 @@ pub enum ErrorCode {
     DocumentTooLarge,
     /// The API failed while answering.
     InternalError,
+    /// No job has this ID, or it has expired.
+    JobNotFound,
+    /// The job is queued or running, so it has no result yet.
+    JobNotFinished,
+    /// The job failed, so it will never have a result.
+    JobFailed,
     /// The API cannot answer now; the request can be repeated later.
     ServiceUnavailable,
 }
@@ -29,6 +35,9 @@ impl ErrorCode {
         match self {
             Self::DocumentTooLarge => "document_too_large",
             Self::InternalError => "internal_error",
+            Self::JobNotFound => "job_not_found",
+            Self::JobNotFinished => "job_not_finished",
+            Self::JobFailed => "job_failed",
             Self::ServiceUnavailable => "service_unavailable",
         }
     }
@@ -99,6 +108,36 @@ impl Problem {
             StatusCode::PAYLOAD_TOO_LARGE,
             Some(ErrorCode::DocumentTooLarge),
             "The document is over the limit of 10485760 bytes.",
+        )
+    }
+
+    /// 404 `job_not_found`.
+    #[must_use]
+    pub fn job_not_found() -> Self {
+        Self::new(
+            StatusCode::NOT_FOUND,
+            Some(ErrorCode::JobNotFound),
+            "No job has this ID, or it has expired.",
+        )
+    }
+
+    /// 409 `job_not_finished`.
+    #[must_use]
+    pub fn job_not_finished(detail: &'static str) -> Self {
+        Self::new(
+            StatusCode::CONFLICT,
+            Some(ErrorCode::JobNotFinished),
+            detail,
+        )
+    }
+
+    /// 409 `job_failed`.
+    #[must_use]
+    pub fn job_failed() -> Self {
+        Self::new(
+            StatusCode::CONFLICT,
+            Some(ErrorCode::JobFailed),
+            "The job failed and has no result. Its status read carries the error.",
         )
     }
 
