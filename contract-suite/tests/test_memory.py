@@ -3,6 +3,7 @@ target. The suite covers the rest, over real HTTP (``just contract``)."""
 
 import asyncio
 import json
+import struct
 import time
 import warnings
 from datetime import datetime, timedelta
@@ -144,13 +145,14 @@ def test_an_image_one_pixel_over_the_limit_is_unreadable() -> None:
     assert (response.status_code, body["code"]) == (422, "unreadable_document")
 
 
+@pytest.mark.parametrize("name", ["image.png", "image.jpg"])
 def test_pillow_is_not_left_to_judge_the_size_of_an_image(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     # So low that Pillow's own guard would refuse any image, if it were asked.
     monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1)
 
-    response = submit_document(memory.create_app(), fixture("image.png"))
+    response = submit_document(memory.create_app(), fixture(name))
 
     assert response.status_code == 202
 
@@ -160,6 +162,35 @@ def test_an_image_at_the_pixel_limit_is_accepted() -> None:
 
     check_response(response, "post", "/v1/jobs")
     assert response.status_code == 202
+
+
+def jpeg_saying(width: int, height: int) -> bytes:
+    """A black JPEG whose header says it is this large.
+
+    libjpeg writes no side over 65,500, so a longer one is set in the header
+    afterwards. The blocks of 8 pixels that are coded still cover up to 65,504.
+    """
+    buffer = BytesIO()
+    Image.new("L", (min(width, 65_500), min(height, 65_500))).save(buffer, "JPEG")
+    jpeg = bytearray(buffer.getvalue())
+    frame = jpeg.index(b"\xff\xc0")  # The frame header: length, precision, size.
+    jpeg[frame + 5 : frame + 9] = struct.pack(">HH", height, width)
+    return bytes(jpeg)
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "status"),
+    [(65_500, 8, 202), (65_501, 8, 422), (8, 65_500, 202), (8, 65_501, 422)],
+)
+def test_a_jpeg_with_a_side_over_65500_pixels_is_unreadable(
+    width: int, height: int, status: int
+) -> None:
+    response = submit_document(memory.create_app(), jpeg_saying(width, height))
+
+    body = check_response(response, "post", "/v1/jobs")
+    assert response.status_code == status
+    if status == 422:
+        assert body["code"] == "unreadable_document"
 
 
 def test_an_image_over_the_limit_is_refused_before_it_is_decoded(

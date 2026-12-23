@@ -44,12 +44,12 @@ def count_pages(document: bytes, kind: DocumentType) -> int | None:
             return len(reader.pages)
         # The plugin's own class reads the header alone. `Image.open` would also
         # warn of a large image, or refuse it, by a limit of Pillow's.
-        reader = (
+        image_class = (
             PngImagePlugin.PngImageFile
             if kind == "PNG"
             else JpegImagePlugin.JpegImageFile
         )
-        with reader(BytesIO(document)) as image:
+        with image_class(BytesIO(document)) as image:
             width, height = image.size
             if width * height > _MAX_IMAGE_PIXELS:
                 return None

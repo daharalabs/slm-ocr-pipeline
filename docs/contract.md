@@ -27,7 +27,7 @@ $ just contract https://example.test "--header 'Authorization: Bearer <token>'" 
 | `--expect-outcome {succeeded,partial,failed}` | `succeeded` | How the target ends the watched job. It selects the test of that outcome; the tests of the other two are deselected. |
 | `--poll-interval SECONDS` | `1` | How long to wait between two reads of the watched job. |
 | `--poll-timeout SECONDS` | `300` | How long the watched job may take to finish. Past it, the tests of that job fail. |
-| `--page-limit N` | none | The most pages the target accepts in a PDF, which the contract leaves to each target. With it, the suite checks that a PDF of N pages is accepted and that one of N + 1 pages is 422 `too_many_pages`. Without it, those two tests are skipped. |
+| `--page-limit N` | none | The most pages the target accepts in a PDF, which the contract leaves to each target. With it, the suite checks that a PDF of N pages is accepted and that one of N + 1 pages is 422 `too_many_pages`. Without it, those two tests are skipped. A limit above about 82,000 pages makes the suite's PDF exceed 10 MiB, so the page tests would fail on 413 `document_too_large`. |
 | `--require-unfinished` | off | Fail, rather than skip, if the watched job is finished before it can be asked for its result. |
 
 ## What it does to a target
