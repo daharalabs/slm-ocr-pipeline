@@ -58,6 +58,10 @@ hooks:
     uv run --locked pre-commit run --all-files --show-diff-on-failure
     uv run --locked pre-commit run --hook-stage manual gitleaks-history --all-files
 
+# Download the layout model's weights and check them (needed by some tests)
+fetch-models:
+    uv run --locked slm-ocr models fetch
+
 # Run the engine simulator in the foreground (needs Docker)
 sim:
     docker compose up

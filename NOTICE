@@ -10,3 +10,29 @@ taught in the "Production-Grade SLM-Powered OCR Course" by The Neural Maze
 
 No source code from that repository is included. Material later adapted from
 it, or from any other project, will be listed below with its licence.
+
+---
+
+PP-DocLayoutV3, the layout model, published by PaddlePaddle. The project uses
+the official ONNX export, not included here: `slm-ocr models fetch` downloads
+it.
+
+    https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_onnx
+    at revision 46bbdf188bb0a772c08aed74882ce7e51a8f1ea6
+
+Licence statement: the model card's metadata at that revision declares
+"apache-2.0" and links a LICENSE file that the repository does not contain.
+PaddleOCR, which publishes the model, is licensed under the Apache License,
+Version 2.0.
+
+---
+
+The GLM-OCR SDK (glmocr 0.1.4), by zai-org, licensed under the Apache License,
+Version 2.0:
+
+    https://github.com/zai-org/glm-ocr
+
+The layout post-processing in core/src/slm_ocr/pipeline/layout.py follows the
+rules and thresholds of its glmocr/utils/layout_postprocess_utils.py: the two
+duplicate thresholds, the limits on a page-sized image, and containment with
+pictures, charts and seals kept. It is written anew; no source code is copied.

@@ -51,12 +51,41 @@ jobs:
       - name: Install the locked environment
         run: uv sync --locked
 
+      # The layout model's weights are kept in a cache named after their
+      # SHA-256s, which the code holds. Only main saves, as with the other caches.
+      - name: Name the weights cache after the checksums
+        id: weights-key
+        run: |
+          checksums=$(uv run --locked python -c 'from slm_ocr.pipeline import models; print("-".join(file.sha256 for file in models.LAYOUT_FILES))')
+          echo "key=layout-model-$checksums" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the layout model's weights
+        id: weights
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/slm-ocr/models
+          key: ${{ steps.weights-key.outputs.key }}
+
+      - name: just fetch-models
+        if: steps.weights.outputs.cache-hit != 'true'
+        run: just fetch-models
+
+      - name: Save the layout model's weights
+        if: github.ref == 'refs/heads/main' && steps.weights.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/slm-ocr/models
+          key: ${{ steps.weights.outputs.cache-primary-key }}
+
       # The runner has Docker, so the tests start the simulator (compose.yaml).
       - name: just check-python
         env:
           # Fail, rather than skip, if the simulator cannot be started.
           SLM_OCR_REQUIRE_SIMULATOR: "1"
-          # List every test, so the log shows that the simulator tests ran.
+          # And if the layout model's weights are not there.
+          SLM_OCR_REQUIRE_LAYOUT_MODEL: "1"
+          # List every test, so the log shows that the simulator tests and the
+          # layout model tests ran.
           PYTEST_ADDOPTS: --verbose
         run: just check-python
 
