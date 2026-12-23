@@ -1,0 +1,19 @@
+{
+  "schema_version": "1.0.0",
+  "pages": [
+    {
+      "number": 2,
+      "width": 612,
+      "height": 792,
+      "unit": "point"
+    },
+    {
+      "number": 1,
+      "width": 612,
+      "height": 792,
+      "unit": "point"
+    }
+  ],
+  "markdown": "",
+  "elements": []
+}
