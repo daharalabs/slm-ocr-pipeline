@@ -5,6 +5,8 @@ anywhere with ``uv run --locked python core/scripts/make_documents.py``. The
 PDFs use the standard fonts, which are not embedded. The pixels of
 ``scanned-page.pdf`` come from Pillow's default font, and the compressed bytes
 of the images from Pillow's libraries, so they can change with their versions.
+``text-page.png`` is ``text-page.pdf`` as the pipeline renders it, so its pixels
+can also change with PDFium's.
 """
 
 import struct
@@ -15,6 +17,8 @@ from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
+
+from slm_ocr.pipeline.documents import DocumentConfig, open_document
 
 DOCUMENTS = Path(__file__).resolve().parents[1] / "tests" / "documents"
 
@@ -307,6 +311,13 @@ def _encode(image: Image.Image, image_format: str, **options: object) -> bytes:
     return buffer.getvalue()
 
 
+def text_page_png() -> bytes:
+    """The text page as a PNG, at 100 DPI, for a parse of an image to find the
+    same things on."""
+    document = open_document(text_page(), DocumentConfig(dpi=100))
+    return _encode(document.render(1).image, "PNG", optimize=True)
+
+
 def exif_orientation_6() -> bytes:
     """A JPEG stored 300 x 200 that says to be shown rotated, as 200 x 300.
 
@@ -376,6 +387,7 @@ def documents() -> dict[str, bytes]:
         "sixteen-pages.pdf": sixteen_pages(),
         "scanned-page.pdf": scanned_page(),
         "text-page.pdf": text_page(),
+        "text-page.png": text_page_png(),
         "exif-orientation-6.jpg": exif_orientation_6(),
         "transparent.png": transparent_png(),
         "cmyk.jpg": cmyk_jpeg(),

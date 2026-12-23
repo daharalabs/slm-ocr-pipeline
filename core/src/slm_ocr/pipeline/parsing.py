@@ -256,6 +256,17 @@ class Pipeline:
         # Recognition requests in flight, over every parse of this pipeline.
         self._slots = asyncio.Semaphore(config.concurrency)
 
+    async def wait_until_ready(self, *, timeout: float) -> None:
+        """Return once the engine answers, for a **cold start**.
+
+        It asks as ``EngineClient.wait_until_ready`` does, and raises its
+        ``EngineError`` if the engine is not ready within ``timeout`` seconds or
+        refuses the question. A pipeline given a recogniser of the caller's has
+        no engine to wait for, and returns at once.
+        """
+        if self._client is not None:
+            await self._client.wait_until_ready(timeout=timeout)
+
     async def aclose(self) -> None:
         if self._client is not None:
             await self._client.aclose()
