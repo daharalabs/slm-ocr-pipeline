@@ -139,7 +139,7 @@ def _check(document: bytes) -> None:
         raise RefusalError(
             422,
             "unreadable_document",
-            "The document does not parse, or it is an encrypted PDF.",
+            "The document does not parse, or it is a PDF that needs a password.",
         )
 
 

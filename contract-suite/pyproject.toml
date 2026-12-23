@@ -16,9 +16,9 @@ dependencies = [
     "referencing>=0.37.0",
     "rfc3339-validator>=0.1.4",
     # The in-memory implementation. Pillow and pypdf decide whether a document
-    # can be opened.
+    # can be opened; pypdf needs cryptography to open a PDF encrypted with AES.
     "pillow>=13.0.0",
-    "pypdf>=7.4.2",
+    "pypdf[crypto]>=7.4.2",
     "python-multipart>=0.0.37",
     "starlette>=1.11.2",
     "uvicorn>=0.58.0",

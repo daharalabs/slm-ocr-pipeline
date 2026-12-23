@@ -25,16 +25,21 @@ def document_type(document: bytes) -> DocumentType | None:
 
 
 def can_be_opened(document: bytes, kind: DocumentType) -> bool:
-    """Whether the document parses, and is not encrypted (C11)."""
+    """Whether the document parses, and opens without a password (C11)."""
     # The parsers raise many kinds of error on a broken file, not all their own.
     try:
         if kind == "PDF":
             reader = PdfReader(BytesIO(document))
-            if reader.is_encrypted:
+            # A PDF with only an owner password opens with the empty one.
+            if reader.is_encrypted and not reader.decrypt(""):
                 return False
             # Reads the page tree.
             len(reader.pages)
         else:
+            # Pillow's decompression-bomb guard also refuses here an image that
+            # is very large when decoded. That is a limit of this implementation,
+            # not part of C11: the contract sets no pixel limit, which input
+            # validation in milestone 7 decides.
             with Image.open(BytesIO(document), formats=[kind]) as image:
                 # Decodes the pixels: a truncated file has an intact header.
                 image.load()

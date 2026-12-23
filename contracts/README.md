@@ -7,7 +7,6 @@ The files both **targets** are held to. They are language-neutral, and none is g
 - [`examples/valid/`](examples/valid/): results that satisfy version 1.
 - [`examples/invalid/`](examples/invalid/): results that each break one rule. [`core/tests/test_result.py`](../core/tests/test_result.py) names the rule each one breaks.
 - [`examples/http/`](examples/http/): the other bodies of the HTTP interface, one for each job state and each error code in use. `openapi.yaml` points at each as an example of the response it illustrates, and [`core/tests/test_openapi.py`](../core/tests/test_openapi.py) checks it against that response's schema.
-
 - [`examples/documents/`](examples/documents/): small **documents** that the contract suite submits, some to be accepted and some to be refused, written by [`contract-suite/scripts/make_documents.py`](../contract-suite/scripts/make_documents.py).
 
 `valid/` and `invalid/` hold results only.
@@ -16,12 +15,14 @@ Python code reads and writes a result with the types in [`slm_ocr.result`](../co
 
 ## The HTTP contract
 
-[`openapi.yaml`](openapi.yaml) describes submitting a **document**, reading its job and reading its result: the job states and the transitions between them, the limits on a document, and every status and error code each operation can return. The result it returns is `result.v1.schema.json`, referenced by relative path, so a validator has to resolve that reference against this directory. The contract has no authentication, which is the job of each target's perimeter.
+[`openapi.yaml`](openapi.yaml) describes submitting a **document**, reading its job and reading its result: the job states and the transitions between them, the limits on a document, and every status and error code each operation can return. The result it returns is `result.v1.schema.json`, referenced by relative path, so a validator has to resolve that reference against this directory. The contract has no authentication, which is the job of each target's perimeter. A request for a path or a method this document does not describe is outside the contract, and so is its answer.
 
 The document is written by hand and implementations are tested against it ([ADR 0006](../docs/adr/0006-contracts-are-written-first.md)). Its `info.version` is the version of the HTTP interface, which has [its own versioning policy](#the-http-interface).
 
 - **One document.** A submission has exactly one part named `document`. More than one is 400 `multiple_documents`.
 - **Signature.** The type is judged by the first bytes of the document, at offset 0: `%PDF-`, the 8-byte PNG signature, or `FF D8 FF`. A PDF has no wider window.
+- **Encrypted PDFs.** A PDF that needs a password to open is 422 `unreadable_document`. One encrypted with only an owner password, which restricts printing or copying, is accepted like any other PDF.
+- **Location.** It is a URI reference resolved against the request's URL, so a target served under a path prefix includes the prefix in it, or sends a relative reference.
 - **Size.** The 10 MiB limit is on the document. A target accepts a request body of at least 10 MiB + 64 KiB (10,551,296 bytes); above that it may answer 413 `document_too_large` before reading the fields.
 - **Timestamps** are RFC 3339 date-times in UTC, ending in `Z`. In JSON Schema `format` is only an annotation unless the validator is told to check it, so a validator must enable format checking for `date-time`, as the contract suite does. In JSON Schema the `$` of a pattern means the very end of the string; a validator whose `$` also matches before a final newline, as Python's does, has to anchor it.
 

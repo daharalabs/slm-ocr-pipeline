@@ -70,6 +70,13 @@ def test_the_type_is_judged_by_content_not_by_name_or_media_type(
     assert_accepted(submit(client, part))
 
 
+def test_a_pdf_that_opens_without_a_password_is_accepted(client: httpx.Client) -> None:
+    # Encrypted with an owner password only, which restricts printing or copying.
+    part = document_part(fixture("encrypted-owner-only.pdf"))
+
+    assert_accepted(submit(client, part))
+
+
 def test_each_document_gets_its_own_job(client: httpx.Client) -> None:
     part = document_part(fixture("one-page.pdf"))
 
@@ -138,6 +145,9 @@ def test_a_document_over_10_mib_is_too_large(
         pytest.param(fixture("text-named.pdf"), id="text-named-pdf"),
         pytest.param(fixture("bytes-before-signature.pdf"), id="pdf-not-at-offset-0"),
         pytest.param(b"", id="empty"),
+        # A signature is matched whole, not by its first bytes.
+        pytest.param(b"%PDF 1.7\n", id="pdf-signature-without-its-hyphen"),
+        pytest.param(b"\x89PNG\n\n", id="png-signature-damaged-after-four-bytes"),
     ],
 )
 def test_a_document_of_no_accepted_type_is_unsupported(
@@ -195,6 +205,9 @@ def test_a_request_without_a_document_file_part_is_missing_a_document(
         [Part("document", b"one"), Part("document", b"two")],
         # The number of documents is judged before what they are.
         [document_part(b"text"), document_part(b"text")],
+        # And before their size. The body is within the allowance, so a target
+        # has to read the fields.
+        [document_part(png_of_size(DOCUMENT_LIMIT + 1)), document_part(PDF)],
     ],
     ids=[
         "two-files",
@@ -202,6 +215,7 @@ def test_a_request_without_a_document_file_part_is_missing_a_document(
         "a-field-and-a-file",
         "two-fields",
         "two-unsupported-files",
+        "one-file-over-10-mib",
     ],
 )
 def test_more_than_one_part_named_document_is_refused(
