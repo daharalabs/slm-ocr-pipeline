@@ -166,3 +166,14 @@ def test_a_mapping_for_a_label_that_does_not_exist_is_refused() -> None:
 def test_a_mapping_that_is_not_one_is_refused(mapping: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         LayoutConfig.model_validate({"label_mappings": {"image": mapping}})
+
+
+@pytest.mark.parametrize("label", ["image", "text"])
+def test_a_region_cannot_be_read_as_a_whole_page(label: str) -> None:
+    # `page` is for a single-stage recogniser, which no layout detection feeds.
+    mapping = {"element_type": "other", "kind": "page"}
+
+    with pytest.raises(ValidationError, match="a region cannot be read as a page"):
+        LayoutConfig.model_validate({"label_mappings": {label: mapping}})
+    with pytest.raises(ValidationError, match="a region cannot be read as a page"):
+        LabelMapping(element_type=ElementType.OTHER, kind=RecognitionKind.PAGE)
