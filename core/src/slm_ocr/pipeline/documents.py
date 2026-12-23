@@ -7,6 +7,7 @@ contract's error code. ``Document.render`` then makes the image of one page.
 Nothing is written to disk, and no PDFium object outlives the call that made it.
 """
 
+import math
 import struct
 import threading
 from contextlib import closing
@@ -168,8 +169,7 @@ class Document:
             image = _render_pdf_page(self._data, number - 1, self._config)
         else:
             image = _fit(
-                _to_rgb(_load_image(self._data, self._type)),
-                self._config.max_long_side,
+                _load_image(self._data, self._type), self._config.max_long_side
             )
         return PageImage(self.pages[number - 1], image)
 
@@ -216,6 +216,10 @@ def _pdf_pages(data: bytes, config: DocumentConfig) -> tuple[DocumentPage, ...]:
                 )
             # The size as displayed, so with the page's rotation applied.
             sizes = [pdf.get_page_size(index) for index in range(count)]
+            # A size too large for PDFium's 32-bit floats comes back infinite,
+            # and such a page can be neither described nor rendered.
+            if not all(math.isfinite(side) for size in sizes for side in size):
+                raise UnreadableDocumentError("a page of the PDF has no finite size")
     except pdfium.PdfiumError as error:
         raise _unreadable_pdf() from error
     return tuple(
@@ -294,7 +298,7 @@ def _rescale_transparent_colour(image: Image.Image, bit_depth: int) -> None:
 
 
 def _load_image(data: bytes, document_type: _Type) -> Image.Image:
-    """The image in ``data``, decoded and upright."""
+    """The image in ``data``: upright, in 8-bit RGB."""
     # The plugin's own class, not `Image.open`, which warns about or refuses a
     # large image before its size can be read and named.
     reader = (
@@ -316,13 +320,15 @@ def _load_image(data: bytes, document_type: _Type) -> Image.Image:
     try:
         # Decodes the pixels: a truncated file has an intact header.
         image.load()
+        if document_type is _Type.PNG:
+            _rescale_transparent_colour(image, data[24])  # The bit depth in IHDR.
+        # Converted here, so when the document is opened: a palette that is
+        # missing or does not fit its transparencies shows only now.
+        return _to_rgb(_upright(image))
     except MemoryError:
         raise
     except Exception as error:
         raise UnreadableDocumentError(unreadable) from error
-    if document_type is _Type.PNG:
-        _rescale_transparent_colour(image, data[24])  # The bit depth in IHDR.
-    return _upright(image)
 
 
 # What turns an image of each EXIF orientation upright.

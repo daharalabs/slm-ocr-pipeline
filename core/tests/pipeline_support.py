@@ -28,10 +28,19 @@ from slm_ocr.result import ElementType, TextFormat
 class StandInLayout:
     """A layout detector that returns the regions it was given for each page.
 
-    A page it has no regions for is blank.
+    A page it has no regions for is blank. Two regions of a page with one
+    ``order`` are refused.
     """
 
     def __init__(self, regions: Mapping[int, Sequence[Region]]) -> None:
+        for page, found in regions.items():
+            orders: set[int] = set()
+            for region in found:
+                if region.order in orders:
+                    raise ValueError(
+                        f"page {page} has two regions of order {region.order}"
+                    )
+                orders.add(region.order)
         self._regions = regions
 
     @classmethod
@@ -69,24 +78,34 @@ class RecogniserCall:
 class ScriptedRecogniser:
     """A recogniser that answers each region as its table says."""
 
-    def __init__(self, table: Mapping[RegionRef, Recognition]) -> None:
-        self._table = dict(table)
+    def __init__(
+        self,
+        table: Mapping[RegionRef, Recognition]
+        | Sequence[tuple[RegionRef, Recognition]],
+    ) -> None:
+        """A table given as pairs is refused if it names a region twice."""
+        self._table: dict[RegionRef, Recognition] = {}
+        for ref, answer in table if isinstance(table, Sequence) else table.items():
+            if ref in self._table:
+                raise ValueError(f"page {ref.page}, region {ref.order} has two answers")
+            self._table[ref] = answer
         self.calls: list[RecogniserCall] = []
 
     @classmethod
     def from_file(cls, path: Path) -> Self:
         """From a list of ``{"page", "order", "text", "text_format"}``, or for a
         region that fails ``{"page", "order", "failure", "cut_off"}``."""
-        table: dict[RegionRef, Recognition] = {}
+        table: list[tuple[RegionRef, Recognition]] = []
         for entry in json.loads(path.read_text(encoding="utf-8")):
             ref = RegionRef(entry.pop("page"), entry.pop("order"))
             if "failure" in entry:
                 message = entry.pop("failure")
-                table[ref] = RecognitionFailure(message=message, attempts=1, **entry)
+                failure = RecognitionFailure(message=message, attempts=1, **entry)
+                table.append((ref, failure))
             else:
                 if "text_format" in entry:
                     entry["text_format"] = TextFormat(entry["text_format"])
-                table[ref] = RecognisedText(attempts=1, **entry)
+                table.append((ref, RecognisedText(attempts=1, **entry)))
         return cls(table)
 
     def fail(self, ref: RegionRef, message: str) -> None:

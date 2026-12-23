@@ -90,6 +90,50 @@ def test_the_stand_in_layout_refuses_a_key_it_does_not_know(tmp_path: Path) -> N
         StandInLayout.from_file(path)
 
 
+def test_the_stand_in_layout_refuses_two_regions_of_one_order(tmp_path: Path) -> None:
+    region = {"label": "text", "box": [0, 0, 1, 1], "score": 1}
+    path = tmp_path / "regions.json"
+    # The second says the order that the first has by its position.
+    path.write_text(
+        json.dumps({"2": [region, region | {"order": 0}]}), encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError, match="page 2 has two regions of order 0"):
+        StandInLayout.from_file(path)
+    with pytest.raises(ValueError, match="page 1 has two regions of order 4"):
+        StandInLayout(
+            {1: [Region(label="text", box=(0, 0, 1, 1), score=1, order=4)] * 2}
+        )
+
+
+def test_two_pages_can_have_regions_of_one_order() -> None:
+    region = Region(label="text", box=(0, 0, 1, 1), score=1, order=0)
+    detector = StandInLayout({1: [region], 2: [region]})
+
+    assert detector.detect(page_image(2)) == [region]
+
+
+def test_the_scripted_recogniser_refuses_a_region_answered_twice(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "recognitions.json"
+    path.write_text(
+        json.dumps(
+            [
+                {"page": 1, "order": 0, "text": "A title"},
+                {"page": 1, "order": 0, "text": "A paragraph"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    answer = (RegionRef(3, 2), RecognisedText(text="A", attempts=1))
+
+    with pytest.raises(ValueError, match="page 1, region 0 has two answers"):
+        ScriptedRecogniser.from_file(path)
+    with pytest.raises(ValueError, match="page 3, region 2 has two answers"):
+        ScriptedRecogniser([answer, answer])
+
+
 def test_the_scripted_recogniser_answers_by_page_and_region(tmp_path: Path) -> None:
     path = tmp_path / "recognitions.json"
     path.write_text(

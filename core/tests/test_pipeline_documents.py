@@ -13,7 +13,7 @@ from typing import Any
 import pypdfium2 as pdfium
 import pytest
 from openapi_spec_validator.readers import read_from_filename
-from PIL import Image, PngImagePlugin
+from PIL import ExifTags, Image, ImageOps, PngImagePlugin
 
 from slm_ocr.pipeline.documents import (
     DocumentConfig,
@@ -282,6 +282,49 @@ def test_a_broken_document_is_unreadable(document: bytes) -> None:
     assert refusal(document).code == ErrorCode.UNREADABLE_DOCUMENT
 
 
+# Too large for the 32-bit float PDFium holds it in, which makes it infinite.
+def test_a_pdf_page_without_a_finite_size_is_unreadable() -> None:
+    huge = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1%s 10] >>" % (b"0" * 39)
+    document = pdf_of([CATALOGUE, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>", huge])
+
+    error = refusal(document)
+
+    assert error.code == ErrorCode.UNREADABLE_DOCUMENT
+    assert str(error) == "a page of the PDF has no finite size"
+
+
+def palette_png(*chunks: bytes) -> bytes:
+    """A palette PNG of four pixels of colour 0, with these chunks before them."""
+    header = struct.pack(">IIBBBBB", 4, 1, 8, 3, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", header)
+        + b"".join(chunks)
+        + png_chunk(b"IDAT", zlib.compress(bytes(5)))
+        + png_chunk(b"IEND", b"")
+    )
+
+
+# Both decode: what is wrong with them shows when their colours are converted.
+@pytest.mark.parametrize(
+    "document",
+    [
+        pytest.param(palette_png(), id="no-palette"),
+        pytest.param(
+            palette_png(png_chunk(b"PLTE", bytes(6)), png_chunk(b"tRNS", bytes(257))),
+            id="more-transparencies-than-a-palette-holds",
+        ),
+    ],
+)
+def test_an_image_whose_colours_cannot_be_converted_is_unreadable(
+    document: bytes,
+) -> None:
+    error = refusal(document)
+
+    assert error.code == ErrorCode.UNREADABLE_DOCUMENT
+    assert str(error) == "the image cannot be decoded"
+
+
 def render(
     name: str, number: int = 1, config: DocumentConfig | None = None
 ) -> PageImage:
@@ -415,6 +458,25 @@ def test_a_jpeg_is_reported_and_rendered_at_its_exif_orientation() -> None:
     assert near(colour(rendered, 20, 20), (255, 0, 0), 8)
     assert near(colour(rendered, 180, 20), WHITE, 8)
     assert near(colour(rendered, 20, 280), WHITE, 8)
+
+
+# `ImageOps.exif_transpose` is the judge of which way each orientation turns.
+@pytest.mark.parametrize("orientation", range(1, 9))
+def test_an_image_is_turned_as_each_exif_orientation_says(orientation: int) -> None:
+    # Six pixels of six colours, so that no turn or flip leaves it as it was.
+    stored = Image.frombytes("RGB", (3, 2), bytes(range(0, 180, 10)))
+    exif = Image.Exif()
+    exif[ExifTags.Base.Orientation] = orientation
+    data = BytesIO()
+    stored.save(data, "PNG", exif=exif)
+    expected = ImageOps.exif_transpose(Image.open(data))
+
+    document = open_document(data.getvalue())
+
+    assert (document.pages[0].width, document.pages[0].height) == expected.size
+    rendered = document.render(1).image
+    assert rendered.size == expected.size
+    assert rendered.tobytes() == expected.tobytes()
 
 
 def test_the_orientation_is_applied_beside_a_malformed_exif_tag() -> None:
@@ -639,6 +701,32 @@ def test_a_page_that_cannot_be_rendered_is_unreadable_and_left_closed(
     closes = capfd.readouterr().err
     assert "Close (explicit) <PdfPage" in closes
     assert "Close (auto)" not in closes
+
+
+# PDFium is not thread-safe, and a call made without the lock would show only as
+# an occasional crash under concurrent parses.
+def test_pdfium_is_only_called_under_its_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    documents: Any = importlib.import_module("slm_ocr.pipeline.documents")
+    calls: list[tuple[str, bool]] = []
+    get_page_size = pdfium.PdfDocument.get_page_size
+    render_page = pdfium.PdfPage.render
+
+    def size(pdf: pdfium.PdfDocument, index: int) -> tuple[float, float]:
+        calls.append(("get_page_size", documents._PDFIUM_LOCK.locked()))
+        return get_page_size(pdf, index)
+
+    def rasterise(page: pdfium.PdfPage, *, scale: float) -> pdfium.PdfBitmap:
+        calls.append(("render", documents._PDFIUM_LOCK.locked()))
+        return render_page(page, scale=scale)
+
+    monkeypatch.setattr(pdfium.PdfDocument, "get_page_size", size)
+    monkeypatch.setattr(pdfium.PdfPage, "render", rasterise)
+
+    open_document(blank_pdf(1)).render(1)
+
+    assert calls == [("get_page_size", True), ("render", True)]
 
 
 def test_the_representation_of_a_document_does_not_hold_it() -> None:

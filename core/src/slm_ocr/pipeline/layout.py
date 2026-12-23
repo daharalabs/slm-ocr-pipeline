@@ -1,7 +1,8 @@
 """**Layout detection**: finding and labelling the regions of a page.
 
-``LayoutDetector`` is the interface, and ``LABEL_TABLE`` says what each label of
-PP-DocLayoutV3 becomes.
+``LayoutDetector`` is the interface. ``LayoutConfig.label_mappings`` says what
+each label of PP-DocLayoutV3 becomes, and ``LABEL_TABLE`` what it says unless
+told otherwise.
 """
 
 from collections.abc import Mapping, Sequence
@@ -17,19 +18,21 @@ from slm_ocr.pipeline.recognition import RecognitionKind
 from slm_ocr.result import ElementType
 
 
-@dataclass(frozen=True)
-class LabelMapping:
+class LabelMapping(ConfigModel):
     """What a region with one label becomes."""
 
-    element_type: ElementType
-    kind: RecognitionKind
+    element_type: ElementType = Field(strict=False)
+
+    kind: RecognitionKind | None = Field(strict=False)
+    """What the region is read as; ``None`` if it is not sent to the
+    recogniser. It has no default, so that no region goes unread by omission."""
 
 
 def _text(element_type: ElementType) -> LabelMapping:
-    return LabelMapping(element_type, RecognitionKind.TEXT)
+    return LabelMapping(element_type=element_type, kind=RecognitionKind.TEXT)
 
 
-_FORMULA = LabelMapping(ElementType.FORMULA, RecognitionKind.FORMULA)
+_FORMULA = LabelMapping(element_type=ElementType.FORMULA, kind=RecognitionKind.FORMULA)
 
 LABEL_TABLE: Mapping[str, LabelMapping] = MappingProxyType(
     {
@@ -54,7 +57,9 @@ LABEL_TABLE: Mapping[str, LabelMapping] = MappingProxyType(
         "reference": _text(ElementType.PARAGRAPH),
         "reference_content": _text(ElementType.PARAGRAPH),
         "seal": _text(ElementType.FIGURE),
-        "table": LabelMapping(ElementType.TABLE, RecognitionKind.TABLE),
+        "table": LabelMapping(
+            element_type=ElementType.TABLE, kind=RecognitionKind.TABLE
+        ),
         "text": _text(ElementType.PARAGRAPH),
         "vertical_text": _text(ElementType.PARAGRAPH),
         "vision_footnote": _text(ElementType.FOOTNOTE),
@@ -72,8 +77,9 @@ class Region:
     """An area of a page image, or the whole of it."""
 
     label: str | None
-    """The layout model's label, a key of ``LABEL_TABLE``; ``None`` for a whole
-    page, which no layout detection labelled."""
+    """The layout model's label, a key of ``LABEL_TABLE`` and so of
+    ``LayoutConfig.label_mappings``; ``None`` for a whole page, which no layout
+    detection labelled."""
 
     box: tuple[float, float, float, float]
     """``(x0, y0, x1, y1)`` in the page image's pixels, origin top left. As a
@@ -110,7 +116,15 @@ class LayoutDetector(Protocol):
 
 
 class LayoutConfig(ConfigModel):
-    """How layout detection runs, and what is kept of what it finds."""
+    """How layout detection runs, what is kept of what it finds, and what that
+    becomes."""
+
+    label_mappings: dict[str, LabelMapping] = Field(
+        default_factory=lambda: dict(LABEL_TABLE)
+    )
+    """What each label becomes. A mapping given for a label takes the place of
+    ``LABEL_TABLE``'s; every other label keeps the table's, so this always has
+    all of them."""
 
     score_threshold: float = Field(default=0.3, ge=0, le=1)
     """A region that scores less is dropped."""
@@ -136,6 +150,15 @@ class LayoutConfig(ConfigModel):
 
     threads: int | None = Field(default=None, ge=1)
     """The threads layout detection uses; ``None`` leaves it to the runtime."""
+
+    @field_validator("label_mappings")
+    @classmethod
+    def _over_the_table(
+        cls, mappings: dict[str, LabelMapping]
+    ) -> dict[str, LabelMapping]:
+        for label in mappings:
+            _check_label(label)
+        return {**LABEL_TABLE, **mappings}
 
     @field_validator("label_score_thresholds")
     @classmethod
