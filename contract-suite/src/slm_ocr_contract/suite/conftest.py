@@ -2,13 +2,19 @@
 
 import math
 from collections.abc import Iterator
+from pathlib import Path
 from typing import cast
 
 import httpx
 import pytest
 
+from slm_ocr_contract.suite.checks import CONTRACTS
+
 # The outcomes a job can end with.
 OUTCOMES = ["succeeded", "partial", "failed"]
+
+# The document whose job is watched unless another is given.
+WATCHED_DOCUMENT = CONTRACTS / "examples" / "documents" / "two-page-text.pdf"
 
 
 def _seconds(text: str) -> float:
@@ -35,6 +41,14 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default="succeeded",
         help="How the target under test ends the job of the document that the "
         "suite watches (default: %(default)s).",
+    )
+    group.addoption(
+        "--document",
+        type=Path,
+        default=WATCHED_DOCUMENT,
+        metavar="PATH",
+        help="The document whose job the suite watches (default: the fixture "
+        f"{WATCHED_DOCUMENT.name}).",
     )
     group.addoption(
         "--poll-interval",
@@ -68,6 +82,9 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     if not config.getoption("--base-url"):
         raise pytest.UsageError("the contract suite needs --base-url")
+    document = cast("Path", config.getoption("--document"))
+    if not document.is_file():
+        raise pytest.UsageError(f"--document is not a file: {document}")
     for header in _headers(config):
         name, colon, _ = header.partition(":")
         if not colon or not name.strip():

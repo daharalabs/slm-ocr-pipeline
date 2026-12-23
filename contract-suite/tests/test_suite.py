@@ -10,9 +10,12 @@ from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
+from pypdf import PdfReader
 
 ROOT = Path(__file__).resolve().parents[2]
 SUITE = ROOT / "contract-suite" / "src" / "slm_ocr_contract" / "suite"
+DOCUMENTS = ROOT / "contracts" / "examples" / "documents"
+WATCHED = DOCUMENTS / "two-page-text.pdf"
 
 
 def imports(module: Path) -> Iterator[str]:
@@ -42,12 +45,13 @@ def test_the_suite_imports_nothing_of_its_package_but_itself() -> None:
     assert outside == []
 
 
-def run_suite(*options: str) -> subprocess.CompletedProcess[str]:
+def run_suite(
+    *options: str, test: str = "test_submit.py::test_each_document_gets_its_own_job"
+) -> subprocess.CompletedProcess[str]:
     """One test of the suite, run as ``just contract`` runs the suite."""
-    test = f"{SUITE / 'test_submit.py'}::test_each_document_gets_its_own_job"
     return subprocess.run(  # noqa: S603
         [
-            *(sys.executable, "-m", "pytest", test, "--no-cov"),
+            *(sys.executable, "-m", "pytest", f"{SUITE / test}", "--no-cov"),
             *("-p", "no:cacheprovider"),
             *options,
         ],
@@ -108,3 +112,52 @@ def test_every_request_goes_under_the_base_url_with_the_headers_given() -> None:
 
     assert finished.returncode == pytest.ExitCode.TESTS_FAILED
     assert requests == [("/behind/a/prefix/v1/jobs", "one", "Bearer two")]
+
+
+def submitted_for_watching(*options: str) -> bytes:
+    """The body the suite posts for the job it watches."""
+    bodies: list[bytes] = []
+
+    class Recorder(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            bodies.append(self.rfile.read(int(self.headers["content-length"])))
+            self.send_error(403)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Recorder) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        run_suite(
+            "--base-url",
+            f"http://127.0.0.1:{server.server_port}",
+            *options,
+            test="test_read.py::test_a_job_ends_with_the_expected_outcome",
+        )
+        server.shutdown()
+
+    [body] = bodies
+    return body
+
+
+def test_the_watched_document_is_two_pages_with_no_text_layer() -> None:
+    pages = PdfReader(WATCHED).pages
+
+    assert [page.extract_text() for page in pages] == ["", ""]
+    assert [len(page.images) for page in pages] == [1, 1]
+
+
+def test_the_suite_watches_the_two_page_document() -> None:
+    assert WATCHED.read_bytes() in submitted_for_watching()
+
+
+def test_the_suite_watches_the_document_it_is_given() -> None:
+    other = DOCUMENTS / "one-page.pdf"
+
+    body = submitted_for_watching("--document", str(other.relative_to(ROOT)))
+
+    assert other.read_bytes() in body
+
+
+def test_a_document_that_is_not_a_file_is_refused() -> None:
+    finished = run_suite("--base-url", "http://127.0.0.1:9", "--document", "no.pdf")
+
+    assert finished.returncode == pytest.ExitCode.USAGE_ERROR
+    assert "--document is not a file: no.pdf" in finished.stderr

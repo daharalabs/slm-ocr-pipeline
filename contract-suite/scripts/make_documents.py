@@ -2,15 +2,16 @@
 
 All of them are made here, so their licence is the project's own. Run it from
 anywhere with ``uv run --locked python contract-suite/scripts/make_documents.py``.
-The two encrypted PDFs differ from run to run, because their key material is
-random.
+The text in ``two-page-text.pdf`` is drawn with Pillow's default font, so its
+pixels can change with the version of Pillow or FreeType. The two encrypted PDFs
+differ from run to run, because their key material is random.
 """
 
 import hashlib
 from io import BytesIO
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 from pypdf import PdfWriter
 
 DOCUMENTS = Path(__file__).resolve().parents[2] / "contracts" / "examples" / "documents"
@@ -48,6 +49,88 @@ def pdf(
     return buffer.getvalue()
 
 
+# The text of ``two-page-text.pdf``: for each page its blocks, set well apart,
+# each with the size of its type in pixels and its lines.
+TEXT_PAGES = [
+    [
+        (56, ["Contract suite fixture"]),
+        (
+            30,
+            [
+                "This document is submitted by the contract suite to every",
+                "target that it checks. Its two pages hold pictures of text",
+                "and no text layer, so the words have to be recognised.",
+            ],
+        ),
+        (40, ["What is on each page"]),
+        (
+            30,
+            [
+                "Several blocks of text stand apart from one another, so that",
+                "a target has more than one piece of work to do, and can do",
+                "some of it and fail the rest.",
+            ],
+        ),
+    ],
+    [
+        (40, ["The second page"]),
+        (
+            30,
+            [
+                "A target that reads this page as well as the first one has",
+                "worked through the whole document.",
+            ],
+        ),
+        (
+            30,
+            [
+                "1. The first item of a short list.",
+                "2. The second item of the list.",
+                "3. The third and last item.",
+            ],
+        ),
+        (24, ["Made by make_documents.py for the contract suite."]),
+    ],
+]
+
+# US Letter at 144 pixels to the inch, and its margin, in pixels.
+DPI = 144
+PAGE = (1224, 1584)
+MARGIN = 144
+BLOCK_GAP = 96
+
+
+def text_page(blocks: list[tuple[int, list[str]]]) -> Image.Image:
+    """A black-and-white picture of a page that holds these blocks of text."""
+    page = Image.new("1", PAGE, color=1)
+    draw = ImageDraw.Draw(page)
+    top = MARGIN
+    for size, lines in blocks:
+        font = ImageFont.load_default(size)
+        for line in lines:
+            draw.text((MARGIN, top), line, font=font, fill=0)
+            top += size * 3 // 2
+        top += BLOCK_GAP
+    return page
+
+
+def two_page_text() -> bytes:
+    """A PDF of two pages of text that exists only as pixels."""
+    first, *rest = [text_page(blocks) for blocks in TEXT_PAGES]
+    buffer = BytesIO()
+    first.save(
+        buffer,
+        format="PDF",
+        save_all=True,
+        append_images=rest,
+        resolution=DPI,
+        # Left out, so that each run writes the same bytes.
+        creationDate=None,
+        modDate=None,
+    )
+    return buffer.getvalue()
+
+
 def documents() -> dict[str, bytes]:
     png, jpeg, one_page = image("PNG"), image("JPEG"), pdf()
     return {
@@ -55,6 +138,7 @@ def documents() -> dict[str, bytes]:
         "one-page.pdf": one_page,
         "image.png": png,
         "image.jpg": jpeg,
+        "two-page-text.pdf": two_page_text(),
         "png-named.pdf": png,
         # Encrypted, but it opens without a password. AES-256 is what current
         # tools write when asked only to restrict printing or copying.

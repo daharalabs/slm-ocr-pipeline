@@ -9,7 +9,7 @@ hooks = "contract-suite/schemathesis_hooks.py"
 # The same requests on every run, so that a red run can be run again.
 seed = 26
 
-# Nothing is kept between runs, or written into the checkout.
+# Nothing is kept between runs.
 cache.enabled = false
 generation.database = "none"
 
@@ -17,15 +17,16 @@ generation.database = "none"
 # contract, and so is its answer: none is generated.
 phases.coverage.unexpected-methods = []
 
+# Fail a run in which most generated submissions were refused: it creates no
+# job, so it has nothing to read and checks little. `missing_test_data` stays a
+# warning, because a failed job's instance always raises it.
+warnings.fail-on = ["validation_mismatch"]
+
 # The schema cannot say that `document` has to be a file part, of at most
 # 10 MiB, holding a PDF, PNG or JPEG that opens. So a submission that satisfies
-# the schema may be refused, with the statuses the operation documents.
+# the schema may be refused as not of an accepted type (415) or as not to be
+# opened (422). Not as 400 or 413: the hook always sends `document` as a small
+# file, so either one is a fault.
 [[operations]]
 include-operation-id = "submitDocument"
-checks.positive_data_acceptance.expected-statuses = [
-  "2xx",
-  "400",
-  "413",
-  "415",
-  "422",
-]
+checks.positive_data_acceptance.expected-statuses = ["2xx", "415", "422"]

@@ -72,7 +72,7 @@ contract base-url *options:
 
 # Send requests generated from the OpenAPI document to the target at base-url
 schemathesis base-url *options:
-    uv run --locked schemathesis --config-file contract-suite/schemathesis.toml run contracts/openapi.yaml --url {{base-url}} {{options}}
+    @uv run --locked schemathesis --config-file contract-suite/schemathesis.toml run contracts/openapi.yaml --url {{base-url}} {{options}}
 
 # Preview the release notes for the commits since the last tag
 release-notes:

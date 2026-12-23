@@ -1,6 +1,7 @@
 """Reading a job: ``GET /v1/jobs/{job_id}`` and ``GET /v1/jobs/{job_id}/result``."""
 
 import uuid
+from pathlib import Path
 from typing import cast
 
 import httpx
@@ -12,7 +13,7 @@ from slm_ocr_contract.suite.checks import (
     check_transitions,
     is_finished,
 )
-from slm_ocr_contract.suite.documents import document_part, fixture
+from slm_ocr_contract.suite.documents import document_part
 from slm_ocr_contract.suite.jobs import (
     History,
     assert_accepted,
@@ -26,11 +27,12 @@ from slm_ocr_contract.suite.jobs import (
 def history(client: httpx.Client, pytestconfig: pytest.Config) -> History:
     """One job, watched from its submission to past its end.
 
-    Its document is an image, which has no text to be read from the file, so a
-    target has to recognise it: a target whose recogniser fails ends it as such.
+    Its document is the one of ``--document``. The default has two pages of
+    several blocks each and no text layer, so a target has more than one piece
+    of recognition to do, and can fail some of them or all of them.
     """
-    part = document_part(fixture("image.png"), filename="image.png")
-    job_id = assert_accepted(submit(client, part))
+    document = cast("Path", pytestconfig.getoption("--document"))
+    job_id = assert_accepted(submit(client, document_part(document.read_bytes())))
     return watch(
         client,
         job_id,
@@ -68,6 +70,27 @@ def test_a_finished_job_never_changes(history: History) -> None:
     assert [response.json() for response in history.later] == [history.job] * len(
         history.later
     )
+
+
+def answer_to(response: httpx.Response) -> object:
+    """What a request for a result was answered with. An error is told by its
+    code, because the rest of it may differ from one request to the next."""
+    body = response.json()
+    return response.status_code, body if response.is_success else body.get("code")
+
+
+def test_every_result_read_while_polling_is_as_the_contract_describes_it(
+    history: History,
+) -> None:
+    for read in history.reads:
+        check_response(read.result, "get", "/v1/jobs/{job_id}/result")
+        # The contract also documents errors that are not an answer about a job.
+        assert read.result.status_code in (200, 409), read.result.text
+
+    # The last was asked for as the job finished, so it may be from before that
+    # or from after it. The others are of an unfinished job.
+    last = answer_to(history.reads[-1].result)
+    assert last in [(409, "job_not_finished"), answer_to(history.result)]
 
 
 def test_an_unfinished_job_has_no_result_yet(
