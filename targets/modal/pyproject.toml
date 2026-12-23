@@ -1,0 +1,28 @@
+# Everything that runs on or talks to Modal (C51). Not released: it is run from
+# this repository, and it is the only package that depends on `modal`.
+
+[project]
+name = "slm-ocr-modal"
+version = "0.0.0"
+description = "What runs on or talks to Modal: the budget guard and the launcher."
+license = "Apache-2.0"
+requires-python = "==3.12.*"
+dependencies = [
+    # The lock every writer of the budget guard's ledger takes.
+    "filelock>=4.2.0",
+    # Pinned to 1.7.x (C51); `uv.lock` holds the exact version.
+    "modal>=1.7.1,<1.8",
+    # The ledger's format.
+    "pydantic>=2.14.4",
+    "slm-ocr",
+]
+classifiers = [
+  "Private :: Do Not Upload",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+slm-ocr = { workspace = true }

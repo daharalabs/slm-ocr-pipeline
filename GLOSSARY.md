@@ -82,6 +82,18 @@ _Avoid_: server, backend, runtime
 An engine stand-in that answers like an engine without loading a recogniser.
 _Avoid_: mock, stub, fake engine
 
+**Session**:
+One run of an app on Modal by the launcher, from when it is asked to start until it is stopped.
+_Avoid_: job (one parse request), deployment
+
+**Ceiling**:
+The most a session can be billed for: every resource at its limit, for the whole session limit.
+_Avoid_: estimate, cost
+
+**Budget guard**:
+The check made before a session starts, which refuses it when its ceiling does not fit in what is left of the month's budget.
+_Avoid_: spend limit (Modal's own setting), quota
+
 **Target**:
 A place the whole system is deployed. There are two: the Kubernetes target and the Modal target.
 _Avoid_: environment, platform, adapter, deployment

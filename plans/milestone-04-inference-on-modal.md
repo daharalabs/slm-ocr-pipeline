@@ -169,6 +169,7 @@ Spends CPU only: planned about $0.06, ceiling $0.12 (the two live runs below and
 - The live run, in the approved session, writes both recognisers: the pull request shows the function's output with every file's size and SHA-256 matching the manifest, the marker, the wall-clock time and the cost from Modal's billing (or the ledger's ceiling, if the plan has no read).
 - A second live run downloads nothing and confirms both copies.
 - A test reads the download function's CPU and memory limits, `max_containers` 1 and `timeout` 900.
+- The CPU and memory prices were compared with `rates()` by eye and recorded in the pull request.
 - `NOTICE` names both recognisers with their revisions and licences.
 
 ## 4.3 Engine definitions, GPU-free
@@ -219,6 +220,7 @@ Spends GPU: planned about 45 minutes of container time, $0.79; ceiling two 60-mi
 - `docs/modal.md`: the engine, its versions, the commands, the timeline and what it cost. Move rows V2, V27 (for GLM-OCR on vLLM) and V28 to in place; add to V8 and V9 that GLM-OCR is served on vLLM; add to V13 that the engines require proxy authentication.
 
 **Accept when**
+- Before the task's first GPU spend, the guard refuses when Modal's rate for a priced resource is above the table's (an automatic comparison with `rates()`).
 - `slm-ocr parse` through Modal exits 0 for each fixture in each shape, and its output validates against `result.v1`; the Markdown and the command are committed under `results/smoke/`. This is the milestone's first exit evidence for this engine.
 - The parse report of the paper shows how many regions were cut off at 8,192 tokens and how many requests were retried; any cut-off is listed with its region's kind.
 - Three cold-start files under `results/cold-start/`, recorded before any parse, one with an empty compile cache and two with it filled, each saying which, with every point of C60, the image digest, the GPU Modal reports, the engine version and the command.
