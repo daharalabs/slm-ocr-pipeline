@@ -1,0 +1,6 @@
+{
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "The request has no file part named document.",
+  "code": "missing_document"
+}

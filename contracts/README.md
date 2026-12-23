@@ -2,13 +2,21 @@
 
 The files both **targets** are held to. They are language-neutral and written by hand; nothing here is generated.
 
+- [`openapi.yaml`](openapi.yaml): the HTTP interface, as an OpenAPI 3.1 document. See [the HTTP contract](#the-http-contract).
 - [`result.v1.schema.json`](result.v1.schema.json): the result of one **job**, as JSON Schema draft 2020-12.
 - [`examples/valid/`](examples/valid/): results that satisfy version 1.
 - [`examples/invalid/`](examples/invalid/): results that each break one rule. [`core/tests/test_result.py`](../core/tests/test_result.py) names the rule each one breaks.
+- [`examples/http/`](examples/http/): the other bodies of the HTTP interface, one for each job state and each error code in use. `openapi.yaml` points at each as an example of the response it illustrates, and [`core/tests/test_openapi.py`](../core/tests/test_openapi.py) checks it against that response's schema.
 
-Both example directories hold results only.
+`valid/` and `invalid/` hold results only.
 
 Python code reads and writes a result with the types in [`slm_ocr.result`](../core/src/slm_ocr/result.py). Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
+
+## The HTTP contract
+
+[`openapi.yaml`](openapi.yaml) describes submitting a **document**, reading its job and reading its result: the job states and the transitions between them, the limits on a document, and every status and error code each operation can return. The result it returns is `result.v1.schema.json`, referenced by relative path, so a validator has to resolve that reference against this directory. The contract has no authentication, which is the job of each target's perimeter.
+
+The document is written by hand and implementations are tested against it ([ADR 0006](../docs/adr/0006-contracts-are-written-first.md)). Its `info.version` is the version of the HTTP interface, whose major version is the `/v1` path prefix. The [versioning policy](#versioning) below is for the result only.
 
 ## The result
 

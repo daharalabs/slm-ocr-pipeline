@@ -1,0 +1,6 @@
+{
+  "title": "Service Unavailable",
+  "status": 503,
+  "detail": "Job storage cannot be reached. Try again later.",
+  "code": "service_unavailable"
+}

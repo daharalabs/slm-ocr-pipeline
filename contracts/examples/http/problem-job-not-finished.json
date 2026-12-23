@@ -1,0 +1,6 @@
+{
+  "title": "Conflict",
+  "status": 409,
+  "detail": "The job is running; its result is not ready.",
+  "code": "job_not_finished"
+}

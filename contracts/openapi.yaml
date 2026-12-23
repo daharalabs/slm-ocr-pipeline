@@ -1,0 +1,399 @@
+openapi: 3.1.0
+info:
+  title: slm-ocr-pipeline
+  version: 1.0.0
+  summary: Submit a document, read its job, read its result.
+  description: |
+    The HTTP side of the contract that both targets satisfy. A document is a PDF
+    or a single image; a job is one request to parse one document.
+
+    Submit a document, then read its job until it has finished, then read the
+    result. The status and the result are separate, so that polling stays small.
+
+    **No authentication.** The contract has none: it is the job of the perimeter
+    in front of a target. A client sends whatever headers that perimeter asks
+    for, and the perimeter may answer on its own (401, 403 or 429, say) before a
+    request reaches the target. Those responses are not part of this contract.
+
+    **Errors** are Problem Details (RFC 9457) with a `code` from a closed list,
+    `ErrorCode`. A client decides what to do from the status and the `code`.
+
+    A target sends only the members listed here. A client ignores a member it
+    does not know.
+
+    **Retention.** A job and its result are kept for a limited time, after which
+    both reads answer 404. This version does not fix how long.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+security: []
+paths:
+  /v1/jobs:
+    post:
+      operationId: submitDocument
+      summary: Submit a document
+      description: |
+        Creates a job for the document. The limit is 10 MiB (10,485,760 bytes)
+        on the document, not on the request body, so a document of exactly that
+        size is accepted. The type is judged by the file signature, never by the
+        file name or the declared media type: the accepted types are PDF, PNG
+        and JPEG.
+
+        The checks run in this order, and the first that fails decides the
+        answer: there is a document (400), it is within the limit (413), its
+        signature is of an accepted type (415), it can be opened (422). A
+        refused document gets no job. A target may answer 413 to a request body
+        too large to carry an accepted document before it reads the fields.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [document]
+              properties:
+                document:
+                  description: >-
+                    The document, as a file part: one with a `filename` in its
+                    `Content-Disposition`. Any name will do, because it is never
+                    used. Other fields are ignored.
+                  type: string
+                  contentMediaType: application/octet-stream
+      responses:
+        "202":
+          description: The document was accepted and its job is queued.
+          headers:
+            Location:
+              description: >-
+                Where the job's status is read, `/v1/jobs/{job_id}`, as a URI
+                reference resolved against the request's URL.
+              required: true
+              schema: {type: string, format: uri-reference}
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobAccepted"
+              examples:
+                queued: {externalValue: examples/http/job-accepted.json}
+        "400":
+          $ref: "#/components/responses/MissingDocument"
+        "413":
+          $ref: "#/components/responses/DocumentTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedDocumentType"
+        "422":
+          $ref: "#/components/responses/UnreadableDocument"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/jobs/{job_id}:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      operationId: getJob
+      summary: Read a job's status
+      description: >-
+        The status, the timestamps and, for a failed job, its error. It never
+        includes the result or the document.
+      responses:
+        "200":
+          description: The job.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+              examples:
+                queued: {externalValue: examples/http/job-queued.json}
+                running: {externalValue: examples/http/job-running.json}
+                succeeded: {externalValue: examples/http/job-succeeded.json}
+                partial: {externalValue: examples/http/job-partial.json}
+                failed: {externalValue: examples/http/job-failed.json}
+        "404":
+          $ref: "#/components/responses/JobNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/jobs/{job_id}/result:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      operationId: getJobResult
+      summary: Read a job's result
+      description: >-
+        The result of a `succeeded` or `partial` job. Every element of a
+        `succeeded` job's result succeeded; at least one element of a `partial`
+        job's result failed.
+      responses:
+        "200":
+          description: The result.
+          content:
+            application/json:
+              schema:
+                $ref: result.v1.schema.json
+              examples:
+                succeeded: {externalValue: examples/valid/two-stage-pdf.json}
+                partial: {externalValue: examples/valid/partial-with-failed-elements.json}
+        "404":
+          $ref: "#/components/responses/JobNotFound"
+        "409":
+          $ref: "#/components/responses/NoResult"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+components:
+  parameters:
+    JobId:
+      name: job_id
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/JobId"
+  responses:
+    MissingDocument:
+      description: >-
+        `missing_document`: the request has no `document` file part. That
+        includes a request that is not `multipart/form-data` or cannot be
+        parsed as it.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Problem"
+              - properties:
+                  status: {const: 400}
+                  code: {const: missing_document}
+          examples:
+            missing_document: {externalValue: examples/http/problem-missing-document.json}
+    DocumentTooLarge:
+      description: >-
+        `document_too_large`: the document is over 10 MiB (10,485,760 bytes).
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Problem"
+              - properties:
+                  status: {const: 413}
+                  code: {const: document_too_large}
+          examples:
+            document_too_large: {externalValue: examples/http/problem-document-too-large.json}
+    UnsupportedDocumentType:
+      description: >-
+        `unsupported_document_type`: the file signature is not that of a PDF,
+        a PNG or a JPEG. An empty document has none.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Problem"
+              - properties:
+                  status: {const: 415}
+                  code: {const: unsupported_document_type}
+          examples:
+            unsupported_document_type: {externalValue: examples/http/problem-unsupported-document-type.json}
+    UnreadableDocument:
+      description: >-
+        `unreadable_document`: the signature is that of an accepted type, but
+        the document cannot be opened. It does not parse (a truncated PNG or
+        JPEG, a PDF whose structure cannot be read), or it is an encrypted
+        PDF. `too_many_pages` is reserved for a page limit that is not set
+        yet: no target returns it in this version.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Problem"
+              - properties:
+                  status: {const: 422}
+                  code: {enum: [unreadable_document, too_many_pages]}
+          examples:
+            unreadable_document: {externalValue: examples/http/problem-unreadable-document.json}
+    JobNotFound:
+      description: >-
+        `job_not_found`: no job has this ID. Either there never was one, or it
+        has expired.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Problem"
+              - properties:
+                  status: {const: 404}
+                  code: {const: job_not_found}
+          examples:
+            job_not_found: {externalValue: examples/http/problem-job-not-found.json}
+    NoResult:
+      description: >-
+        The job has no result. `job_not_finished`: it is `queued` or
+        `running`; ask again later. `job_failed`: it is `failed` and will
+        never have one; its status read carries the error.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Problem"
+              - properties:
+                  status: {const: 409}
+                  code: {enum: [job_not_finished, job_failed]}
+          examples:
+            job_not_finished: {externalValue: examples/http/problem-job-not-finished.json}
+            job_failed: {externalValue: examples/http/problem-job-failed.json}
+    InternalError:
+      description: >-
+        `internal_error`: the target failed while answering.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Problem"
+              - properties:
+                  status: {const: 500}
+                  code: {const: internal_error}
+          examples:
+            internal_error: {externalValue: examples/http/problem-internal-error.json}
+    ServiceUnavailable:
+      description: >-
+        `service_unavailable`: the target cannot answer now, for example
+        because it cannot reach its job storage. The request can be repeated
+        later.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Problem"
+              - properties:
+                  status: {const: 503}
+                  code: {const: service_unavailable}
+          examples:
+            service_unavailable: {externalValue: examples/http/problem-service-unavailable.json}
+  schemas:
+    JobId:
+      description: >-
+        An opaque string: a client keeps it and sends it back, and reads nothing
+        into it. A target uses only these characters, so that an ID is one path
+        segment as it stands.
+      type: string
+      pattern: "^[A-Za-z0-9_-]+$"
+    JobStatus:
+      description: |
+        - `queued`: waiting to be worked on.
+        - `running`: being worked on.
+        - `succeeded`: finished; the result exists and no element failed.
+        - `partial`: finished; the result exists but at least one element failed.
+        - `failed`: finished; there is no result.
+
+        A job starts as `queued`. The allowed transitions are in
+        `x-transitions`: a queued job can fail before it ever runs, and a
+        finished job never changes. A client that polls may not see every state
+        a job passes through.
+      type: string
+      enum: [queued, running, succeeded, partial, failed]
+      x-transitions:
+        queued: [running, failed]
+        running: [succeeded, partial, failed]
+        succeeded: []
+        partial: []
+        failed: []
+    JobAccepted:
+      type: object
+      additionalProperties: false
+      required: [job_id, status]
+      properties:
+        job_id:
+          $ref: "#/components/schemas/JobId"
+        status:
+          $ref: "#/components/schemas/JobStatus"
+          const: queued
+    Job:
+      description: >-
+        A job's status. A member that does not apply is absent: nothing is null.
+      type: object
+      additionalProperties: false
+      required: [job_id, status, created_at]
+      properties:
+        job_id:
+          $ref: "#/components/schemas/JobId"
+        status:
+          $ref: "#/components/schemas/JobStatus"
+        created_at:
+          description: When the document was accepted (RFC 3339, UTC).
+          type: string
+          format: date-time
+        started_at:
+          description: >-
+            When work on the job began. Absent while it is queued, and for a job
+            that failed before it ran.
+          type: string
+          format: date-time
+        finished_at:
+          description: When the job finished. Present once it has.
+          type: string
+          format: date-time
+        error:
+          $ref: "#/components/schemas/JobError"
+      allOf:
+        - if: {required: [status], properties: {status: {const: queued}}}
+          then:
+            properties: {started_at: {not: {}}, finished_at: {not: {}}}
+        - if: {required: [status], properties: {status: {const: running}}}
+          then:
+            required: [started_at]
+            properties: {finished_at: {not: {}}}
+        - if:
+            required: [status]
+            properties: {status: {enum: [succeeded, partial]}}
+          then:
+            required: [started_at, finished_at]
+        - if: {required: [status], properties: {status: {const: failed}}}
+          then:
+            required: [finished_at, error]
+          else:
+            properties: {error: {not: {}}}
+    JobError:
+      description: Why a job failed.
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          description: "`processing_failed`: no result could be produced."
+          $ref: "#/components/schemas/ErrorCode"
+          const: processing_failed
+        message:
+          description: For people; its wording is not part of the contract.
+          type: string
+          minLength: 1
+    ErrorCode:
+      description: >-
+        Every error code of this version. A code says what went wrong and does
+        not change; `title` and `detail` are for people.
+      enum:
+        - missing_document
+        - document_too_large
+        - unsupported_document_type
+        - unreadable_document
+        - too_many_pages
+        - job_not_found
+        - job_not_finished
+        - job_failed
+        - processing_failed
+        - internal_error
+        - service_unavailable
+    Problem:
+      description: >-
+        Problem Details (RFC 9457). `type` is left out, which means
+        `about:blank`, unless a target has a page that describes the problem.
+      type: object
+      additionalProperties: false
+      required: [title, status, code]
+      properties:
+        type: {type: string, format: uri-reference}
+        title: {type: string, minLength: 1}
+        status: {type: integer}
+        detail: {type: string}
+        instance: {type: string, format: uri-reference}
+        code:
+          $ref: "#/components/schemas/ErrorCode"
