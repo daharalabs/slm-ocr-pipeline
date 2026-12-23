@@ -299,9 +299,16 @@ Python runs the pipeline, the worker, the Modal target and the tooling; Rust run
 Every change, whoever writes it, takes the same path to `main`:
 
 ```mermaid
-flowchart LR
-    A[Issue] --> B[Branch] --> C[Test first] --> D[Pull request]
-    D --> E{ci-ok, pr-title} -- green --> F[Review] --> G[Answers] --> H[Squash-merge]
+flowchart TB
+    subgraph author ["The author"]
+        direction LR
+        A[Issue] --> B[Branch] --> C[Test first] --> D[Pull request]
+    end
+    subgraph land ["Checks, review and merge"]
+        direction LR
+        E{ci-ok, pr-title} -- green --> F[Review] --> G[Answers] --> H[Squash-merge]
+    end
+    D --> E
 ```
 
 | Issue | Branch | Test first | Pull request | Checks | Review | Answers | Merge |
