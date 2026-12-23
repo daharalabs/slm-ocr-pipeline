@@ -138,6 +138,10 @@ def test_the_document_is_a_valid_openapi_3_1_document() -> None:
     validate(DOCUMENT, base_uri=DOCUMENT_URI)
 
 
+def test_the_version_of_the_interface_is_1_1_0() -> None:
+    assert DOCUMENT["info"]["version"] == "1.1.0"
+
+
 def references(node: object) -> Iterator[str]:
     if isinstance(node, dict):
         for key, value in cast("dict[str, object]", node).items():
@@ -417,8 +421,7 @@ def test_an_error_response_has_an_example_of_every_code_in_use(
         for example in examples_of(method, path, status, "application/problem+json")
     }
 
-    # too_many_pages is reserved: nothing returns it yet.
-    assert shown == RESPONSES[method, path][status] - {"too_many_pages"}
+    assert shown == RESPONSES[method, path][status]
 
 
 def test_the_status_read_has_an_example_of_every_state() -> None:
