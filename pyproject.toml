@@ -71,6 +71,7 @@ testpaths = ["core/tests", "contract-suite/tests"]
 pythonpath = ["core/tests"]
 markers = [
   "simulator: needs the engine simulator, which runs in Docker; added to every test that uses the fixture",
+  "layout_model: needs the layout model's weights (just fetch-models); added to every test that uses the fixture",
 ]
 addopts = [
   "--import-mode=importlib",
