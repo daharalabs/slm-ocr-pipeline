@@ -308,6 +308,35 @@ def test_an_image_as_wide_as_can_be_decoded_is_accepted(
     assert (document.pages[0].width, document.pages[0].height) == (widest, 1)
 
 
+@pytest.mark.parametrize(("width", "height"), [(65_500, 8), (8, 65_500)])
+def test_a_jpeg_with_a_side_of_65500_pixels_is_accepted(
+    width: int, height: int
+) -> None:
+    buffer = BytesIO()
+    Image.new("L", (width, height)).save(buffer, "JPEG")
+
+    document = open_document(buffer.getvalue())
+
+    assert (document.pages[0].width, document.pages[0].height) == (width, height)
+
+
+# libjpeg writes no side over 65,500, so the header is changed afterwards. The
+# blocks of 8 pixels that are coded still cover the longer side.
+@pytest.mark.parametrize(("width", "height"), [(65_501, 8), (8, 65_501)])
+def test_a_jpeg_with_a_side_over_65500_pixels_is_unreadable(
+    width: int, height: int
+) -> None:
+    buffer = BytesIO()
+    Image.new("L", (min(width, 65_500), min(height, 65_500))).save(buffer, "JPEG")
+    jpeg = bytearray(buffer.getvalue())
+    frame = jpeg.index(b"\xff\xc0")  # The frame header: length, precision, size.
+    jpeg[frame + 5 : frame + 9] = struct.pack(">HH", height, width)
+
+    error = refusal(bytes(jpeg))
+
+    assert error.code == ErrorCode.UNREADABLE_DOCUMENT
+
+
 # An animated PNG's first frame may be narrower than the image, and it is the
 # frame's rows that are decoded.
 def test_a_wide_image_with_a_narrow_first_frame_is_accepted() -> None:
