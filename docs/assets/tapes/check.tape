@@ -34,5 +34,5 @@ Show
 Type "just check-rust && just check-python"
 Sleep 1s
 Enter
-Wait+Line@400s /^\$\s*$/
+Wait+Line@1500s /^\$\s*$/
 Sleep 50s
