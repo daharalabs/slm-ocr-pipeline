@@ -17,7 +17,7 @@ footer = ""
 trim = true
 # Squash merges end their titles with "(#N)"; link each to its pull request.
 postprocessors = [
-  { pattern = '\(#(\d+)\)', replace = "([#${1}](https://github.com/sourav-dhar/slm-ocr-pipeline/pull/${1}))" },
+  { pattern = '\(#(\d+)\)', replace = "([#${1}](https://github.com/daharalabs/slm-ocr-pipeline/pull/${1}))" },
 ]
 
 [git]
