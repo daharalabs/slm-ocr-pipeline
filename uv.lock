@@ -12,6 +12,7 @@ members = [
 dev = [
     { name = "git-cliff", specifier = ">=2.14.2" },
     { name = "jsonschema", specifier = ">=4.26.0" },
+    { name = "markdown-it-py", specifier = ">=4.4.0" },
     { name = "openapi-spec-validator", specifier = ">=0.9.0" },
     { name = "pre-commit", specifier = ">=4.7.0" },
     { name = "pyright", extras = ["nodejs"], specifier = ">=1.1.414" },

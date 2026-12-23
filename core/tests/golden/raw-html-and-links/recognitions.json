@@ -1,0 +1,13 @@
+[
+  {"page": 1, "order": 0, "text": "[Read more](javascript:alert(1))"},
+  {"page": 1, "order": 1, "text": "<script>alert(1)</script>"},
+  {"page": 1, "order": 2, "text": "Costs fell <!-- by half, then"},
+  {"page": 1, "order": 3, "failure": "the engine rejected the request"},
+  {"page": 1, "order": 4, "text": "A ![pixel](javascript:alert(1)) and <https://example.com>.\n\n[more]: javascript:alert(1)"},
+  {"page": 1, "order": 5, "text": "Already escaped: \\[not a link\\](javascript:alert(1)) [more]"},
+  {"page": 1, "order": 6, "text": "<table><tr><td><img src=x onerror=alert(1)></td></tr></table>", "text_format": "html"},
+  {"page": 1, "order": 7, "text": "Here $a<b$ holds."},
+  {"page": 1, "order": 8, "text": "f[x](y) < 1", "text_format": "latex"},
+  {"page": 1, "order": 9, "text": "```\nnever closed"},
+  {"page": 1, "order": 10, "text": "print(\"```\")\n````\n<b>[x](y)</b>"}
+]

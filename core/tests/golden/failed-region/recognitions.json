@@ -1,0 +1,7 @@
+[
+  {"page": 1, "order": 0, "text": "Reading a Page Region by Region"},
+  {"page": 1, "order": 1, "failure": "the engine did not answer within 120 s"},
+  {"page": 1, "order": 2, "text": "Each region is cut out of the page and sent on its own."},
+  {"page": 1, "order": 3, "failure": "the response was cut off at the token limit", "cut_off": true},
+  {"page": 1, "order": 4, "text": "Here the times of n pages are compared with their mean."}
+]

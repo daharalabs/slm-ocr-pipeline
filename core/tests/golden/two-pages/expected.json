@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0.0",
+  "pages": [
+    {
+      "number": 1,
+      "width": 595.0,
+      "height": 842.0,
+      "unit": "point"
+    },
+    {
+      "number": 2,
+      "width": 792.0,
+      "height": 612.0,
+      "unit": "point"
+    }
+  ],
+  "markdown": "## An A4 page, upright.\n\nThe first page is taller than it is wide.\n\n## A Letter page, on its side.\n\nThe second is wider than it is tall.\n",
+  "elements": [
+    {
+      "id": "p1-1",
+      "type": "section_heading",
+      "layout_label": "paragraph_title",
+      "page": 1,
+      "bounding_box": [
+        0.11736237144585603,
+        0.0808037622915776,
+        0.36963097398669087,
+        0.10218041898247114
+      ],
+      "reading_order": 0,
+      "status": "succeeded",
+      "text": "An A4 page, upright."
+    },
+    {
+      "id": "p1-2",
+      "type": "paragraph",
+      "layout_label": "text",
+      "page": 1,
+      "bounding_box": [
+        0.11736237144585603,
+        0.1188542112013681,
+        0.6721113127646703,
+        0.15433946130825138
+      ],
+      "reading_order": 1,
+      "status": "succeeded",
+      "text": "The first page is taller than it is wide."
+    },
+    {
+      "id": "p2-1",
+      "type": "section_heading",
+      "layout_label": "paragraph_title",
+      "page": 2,
+      "bounding_box": [
+        0.08818181818181818,
+        0.09470588235294118,
+        0.3281818181818182,
+        0.12411764705882353
+      ],
+      "reading_order": 2,
+      "status": "succeeded",
+      "text": "A Letter page, on its side."
+    },
+    {
+      "id": "p2-2",
+      "type": "paragraph",
+      "layout_label": "text",
+      "page": 2,
+      "bounding_box": [
+        0.08818181818181818,
+        0.14705882352941177,
+        0.505,
+        0.19588235294117648
+      ],
+      "reading_order": 3,
+      "status": "succeeded",
+      "text": "The second is wider than it is tall."
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "schema_version": "1.0.0",
+  "pages": [
+    {
+      "number": 1,
+      "width": 200.0,
+      "height": 100.0,
+      "unit": "pixel"
+    }
+  ],
+  "markdown": "Pages per second, 2026\n",
+  "elements": [
+    {
+      "id": "p1-1",
+      "type": "figure",
+      "layout_label": "image",
+      "page": 1,
+      "bounding_box": [
+        0.1,
+        0.2,
+        0.4,
+        0.8
+      ],
+      "reading_order": 0,
+      "status": "succeeded",
+      "text": ""
+    },
+    {
+      "id": "p1-2",
+      "type": "figure",
+      "layout_label": "chart",
+      "page": 1,
+      "bounding_box": [
+        0.6,
+        0.2,
+        0.9,
+        0.8
+      ],
+      "reading_order": 1,
+      "status": "succeeded",
+      "text": "Pages per second, 2026"
+    }
+  ]
+}

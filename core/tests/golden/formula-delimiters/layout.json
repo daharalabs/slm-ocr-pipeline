@@ -1,0 +1,8 @@
+{
+"1": [
+  {"label": "text", "box": [150, 1411, 833, 1444], "score": 0.9},
+  {"label": "display_formula", "box": [550, 1506, 972, 1633], "score": 0.93},
+  {"label": "formula_number", "box": [1383, 1544, 1433, 1583], "score": 0.86},
+  {"label": "text", "box": [150, 1689, 1111, 1794], "score": 0.95}
+]
+}

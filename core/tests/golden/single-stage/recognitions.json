@@ -1,0 +1,4 @@
+[
+  {"page": 1, "order": 0, "text": "# Delivery note\n\n<table>\n<tr><th>Item</th><th>Count</th></tr>\n<tr><td>Crates</td><td>3</td></tr>\n</table>\n\n```\nref = A7\n```\n", "text_format": "markdown"},
+  {"page": 2, "order": 0, "text": "## Terms\n\n- Received in good order.\n- See [the terms](https://example.com/terms).\n", "text_format": "markdown"}
+]

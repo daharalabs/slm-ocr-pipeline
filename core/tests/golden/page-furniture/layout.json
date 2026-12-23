@@ -1,0 +1,13 @@
+{
+"1": [
+  {"label": "header", "box": [156, 33, 833, 72], "score": 0.9},
+  {"label": "header_image", "box": [1306, 28, 1500, 94], "score": 0.9},
+  {"label": "text", "box": [150, 325, 806, 575], "score": 0.9},
+  {"label": "aside_text", "box": [28, 556, 72, 1389], "score": 0.9},
+  {"label": "vision_footnote", "box": [156, 1317, 833, 1350], "score": 0.9},
+  {"label": "footnote", "box": [156, 2111, 833, 2144], "score": 0.9},
+  {"label": "footer", "box": [156, 2256, 556, 2289], "score": 0.9},
+  {"label": "footer_image", "box": [1306, 2244, 1500, 2311], "score": 0.9},
+  {"label": "number", "box": [811, 2206, 839, 2239], "score": 0.9}
+]
+}

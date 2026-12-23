@@ -1,0 +1,11 @@
+[
+  {"page": 1, "order": 0, "text": "Draft for comment"},
+  {"page": 1, "order": 1, "text": "Example Institute"},
+  {"page": 1, "order": 2, "text": "A page is read by first finding its regions."},
+  {"page": 1, "order": 3, "text": "Preprint, not reviewed"},
+  {"page": 1, "order": 4, "text": "Note: seconds are wall-clock time."},
+  {"page": 1, "order": 5, "text": "1. Measured on one machine."},
+  {"page": 1, "order": 6, "text": "Working paper 12"},
+  {"page": 1, "order": 7, "text": "Funded by nobody"},
+  {"page": 1, "order": 8, "text": "Page 1"}
+]

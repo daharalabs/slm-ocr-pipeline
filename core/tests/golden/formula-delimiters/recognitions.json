@@ -1,0 +1,6 @@
+[
+  {"page": 1, "order": 0, "text": "The spread of the times is their variance:"},
+  {"page": 1, "order": 1, "text": "\\[\n$$\ns^2 = \\frac{1}{n} \\sum_{i=1}^{n} (x_i - \\mu)^2\n$$\n\\]", "text_format": "latex"},
+  {"page": 1, "order": 2, "text": "(1)"},
+  {"page": 1, "order": 3, "text": "Here the times of $n$ pages are compared with their mean $\\mu$."}
+]

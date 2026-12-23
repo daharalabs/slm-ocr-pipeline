@@ -1,0 +1,12 @@
+{
+"1": [
+  {"label": "doc_title", "box": [306, 122, 1350, 189], "score": 0.98},
+  {"label": "paragraph_title", "box": [150, 267, 556, 308], "score": 0.95},
+  {"label": "text", "box": [150, 325, 806, 575], "score": 0.97},
+  {"label": "text", "box": [150, 614, 806, 828], "score": 0.96},
+  {"label": "paragraph_title", "box": [861, 267, 1167, 308], "score": 0.94},
+  {"label": "text", "box": [861, 325, 1517, 539], "score": 0.97},
+  {"label": "text", "box": [861, 578, 1517, 756], "score": 0.95},
+  {"label": "number", "box": [811, 2206, 839, 2239], "score": 0.82}
+]
+}

@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0.0",
+  "pages": [
+    {
+      "number": 1,
+      "width": 595.0,
+      "height": 842.0,
+      "unit": "point"
+    }
+  ],
+  "markdown": "Table 1. Time spent in each step for one document.\n\n| Step | Pages | Seconds | Share |\n|---|---|---|---|\n| Rasterise | 128 | 3.1 | 4 % |\n| Layout | 128 | 41.7 | 49 % |\n| Recognition | 128 | 40.2 | 47 % |\n",
+  "elements": [
+    {
+      "id": "p1-1",
+      "type": "caption",
+      "layout_label": "figure_title",
+      "page": 1,
+      "bounding_box": [
+        0.09074410163339383,
+        0.41812740487387773,
+        0.5710828796128251,
+        0.4348011970927747
+      ],
+      "reading_order": 0,
+      "status": "succeeded",
+      "text": "Table 1. Time spent in each step for one document."
+    },
+    {
+      "id": "p1-2",
+      "type": "table",
+      "layout_label": "table",
+      "page": 1,
+      "bounding_box": [
+        0.09437386569872959,
+        0.44420692603676787,
+        0.9056261343012704,
+        0.5583582727661394
+      ],
+      "reading_order": 1,
+      "status": "succeeded",
+      "text": "| Step | Pages | Seconds | Share |\n|---|---|---|---|\n| Rasterise | 128 | 3.1 | 4 % |\n| Layout | 128 | 41.7 | 49 % |\n| Recognition | 128 | 40.2 | 47 % |",
+      "text_format": "markdown"
+    }
+  ]
+}

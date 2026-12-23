@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.0.0",
+  "pages": [
+    {
+      "number": 1,
+      "width": 612.0,
+      "height": 792.0,
+      "unit": "point"
+    },
+    {
+      "number": 2,
+      "width": 612.0,
+      "height": 792.0,
+      "unit": "point"
+    }
+  ],
+  "markdown": "# Delivery note\n\n<table>\n<tr><th>Item</th><th>Count</th></tr>\n<tr><td>Crates</td><td>3</td></tr>\n</table>\n\n```\nref = A7\n```\n\n## Terms\n\n- Received in good order.\n- See \\[the terms\\](https://example.com/terms).\n",
+  "elements": [
+    {
+      "id": "p1-1",
+      "type": "other",
+      "page": 1,
+      "bounding_box": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "reading_order": 0,
+      "status": "succeeded",
+      "text": "# Delivery note\n\n<table>\n<tr><th>Item</th><th>Count</th></tr>\n<tr><td>Crates</td><td>3</td></tr>\n</table>\n\n```\nref = A7\n```\n",
+      "text_format": "markdown"
+    },
+    {
+      "id": "p2-1",
+      "type": "other",
+      "page": 2,
+      "bounding_box": [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "reading_order": 1,
+      "status": "succeeded",
+      "text": "## Terms\n\n- Received in good order.\n- See [the terms](https://example.com/terms).\n",
+      "text_format": "markdown"
+    }
+  ]
+}

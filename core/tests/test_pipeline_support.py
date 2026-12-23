@@ -227,3 +227,18 @@ def test_a_triage_is_a_decision_with_its_signals() -> None:
 
     assert decided.decision is TriageDecision.READ_DIRECTLY
     assert decided.signals.text_characters == 7
+
+
+def test_a_key_written_twice_in_a_stand_ins_file_is_refused(tmp_path: Path) -> None:
+    # The JSON parser would otherwise keep the last one and say nothing.
+    regions = tmp_path / "regions.json"
+    regions.write_text('{"1": [], "2": [], "1": []}', encoding="utf-8")
+    answers = tmp_path / "recognitions.json"
+    answers.write_text(
+        '[{"page": 1, "order": 0, "text": "A", "text": "B"}]', encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError, match="the key '1' is written twice"):
+        StandInLayout.from_file(regions)
+    with pytest.raises(ValueError, match="the key 'text' is written twice"):
+        ScriptedRecogniser.from_file(answers)
