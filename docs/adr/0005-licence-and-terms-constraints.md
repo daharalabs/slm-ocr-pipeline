@@ -25,3 +25,12 @@ The rule above stands, with one further allowance. Code under GPL-3.0 with the G
 
 - `libgfortran`, which NumPy's wheels carry inside their OpenBLAS library, is the first such case.
 - GPL without the exception, AGPL and LGPL stay excluded from what the project ships.
+
+## Amendment, 2026-12-23: third-party engine container images
+
+The rule above stands, with one further allowance. A third-party engine container image (vLLM, SGLang) is allowed when it is pulled from its publisher at a pinned digest, used unmodified and never redistributed by the project, even though it carries components the rule would otherwise exclude.
+
+- The vLLM and SGLang images carry components such as NVIDIA's CUDA under NVIDIA's licences and FFmpeg (Ubuntu's build under the GPL; the copy in OpenCV's wheel under the LGPL), and vLLM's amd64 image carries CRIU under the GPL-2.0.
+- Unmodified means that no third-party package in the image is replaced, upgraded, removed or patched. Setting environment variables and adding the project's own code alongside does not modify it. A package the project installs on top must meet the rule itself and leave the image's packages as they are.
+- Each image's notable contents are recorded in `NOTICE`, in the pull request that pins its digest.
+- What the project itself ships keeps the rule.

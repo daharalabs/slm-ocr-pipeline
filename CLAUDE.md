@@ -8,7 +8,7 @@ Say which role you are in before you start. The three never share a session.
 
 ### Implement
 
-1. **Take one task.** The owner names an issue; otherwise take the lowest-numbered open issue in the current milestone. Read its entry in `plans/milestone-NN-*.md`. Ready when you can restate its acceptance criteria.
+1. **Take one task.** The owner names an issue, and the issue's milestone says which track you are on (two tracks run side by side; see `plans/02-milestones.md`). If the owner names only a track, take the lowest-numbered open issue in its current milestone; if neither, ask which track. Read its entry in `plans/milestone-NN-*.md`. Ready when you can restate its acceptance criteria.
 2. **Branch** from an up-to-date `main` as `<type>/<issue>-<slug>`.
 3. **Build it test-first.** Finished when every acceptance criterion is backed by a test or by evidence you captured, and `just check` and `just hooks` pass.
 4. **Open the pull request.** The title is a Conventional Commit; it becomes the squash commit. The body says what changed, why, how each acceptance criterion was verified, and `Closes #N`. Finished when CI is green.
@@ -35,7 +35,7 @@ Answer every review comment: change the code and reply with what changed, or rep
 ## Where things are
 
 - `plans/02-milestones.md`: milestone order, scope and exit evidence. Read when choosing or scoping work. The first task of each milestone is to write its breakdown.
-- `plans/milestone-NN-*.md`: the current milestone's tasks and acceptance criteria.
+- `plans/milestone-NN-*.md`: each current milestone's tasks and acceptance criteria.
 - `plans/01-decisions.md`: every settled design decision. Read before making any design choice.
 - `plans/00-reference-analysis.md`: what the reference does, its defects by ID (R, A, P, S, Q), and competitor, benchmark and licence facts. Read when a task cites a defect ID, reproduces reference behaviour, or needs one of those facts.
 - `docs/deviations.md`: every deliberate deviation from the reference. A deviation gets its row in the same pull request that introduces it, or that settles it as a decision (D34).
