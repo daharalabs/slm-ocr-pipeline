@@ -2,7 +2,8 @@
 
 ``open_document`` judges a document's bytes by the contract's rules and lists
 its **pages**. A document it refuses raises a ``DocumentError`` that carries the
-contract's error code. ``Document.render`` then makes the image of one page.
+contract's error code. ``Document.render`` then makes the image of one page, and
+``Document.page_content`` says what the file holds for one without rendering it.
 
 Nothing is written to disk, and no PDFium object outlives the call that made it.
 """
@@ -36,6 +37,12 @@ _SCALE_GUARD = 1 - 1e-6
 
 # PDFium is not thread-safe, not even for two different documents.
 _PDFIUM_LOCK = threading.Lock()
+
+# The lines that each side of a page is cut into to measure what pictures cover.
+_COVERAGE_GRID = 256
+
+# Left, bottom, right and top in the coordinates of a PDF page, before rotation.
+type _Box = tuple[float, float, float, float]
 
 
 class ErrorCode(StrEnum):
@@ -123,6 +130,21 @@ class PageImage:
     image: Image.Image
 
 
+@dataclass(frozen=True, kw_only=True)
+class PageContent:
+    """What a document's file says one of its pages holds."""
+
+    text_characters: int
+    """In the text layer of a PDF page, as PDFium counts them: with the spaces
+    and line breaks it puts between words and lines, and with text that is
+    invisible or off the page. 0 for an image."""
+
+    image_coverage: float
+    """The share of the page as it shows (its crop box) that the bounding boxes
+    of its image objects cover, in [0, 1], to the nearest 1/256 of each side.
+    An image document's page is all picture, so 1."""
+
+
 class _Type(StrEnum):
     PDF = "pdf"
     PNG = "png"
@@ -161,10 +183,7 @@ class Document:
         Either is scaled down until its long side is at most ``max_long_side``.
         Raises ``UnreadableDocumentError`` for a page that cannot be rendered.
         """
-        if not 1 <= number <= len(self.pages):
-            raise ValueError(
-                f"the document has pages 1 to {len(self.pages)}, not {number}"
-            )
+        self._check_number(number)
         if self._type is _Type.PDF:
             image = _render_pdf_page(self._data, number - 1, self._config)
         else:
@@ -172,6 +191,22 @@ class Document:
                 _load_image(self._data, self._type), self._config.max_long_side
             )
         return PageImage(self.pages[number - 1], image)
+
+    def page_content(self, number: int) -> PageContent:
+        """What page ``number``, counted from 1, holds, read from the file.
+
+        Raises ``UnreadableDocumentError`` for a page that cannot be read.
+        """
+        self._check_number(number)
+        if self._type is _Type.PDF:
+            return _pdf_page_content(self._data, number - 1)
+        return PageContent(text_characters=0, image_coverage=1.0)
+
+    def _check_number(self, number: int) -> None:
+        if not 1 <= number <= len(self.pages):
+            raise ValueError(
+                f"the document has pages 1 to {len(self.pages)}, not {number}"
+            )
 
 
 def open_document(data: bytes, config: DocumentConfig | None = None) -> Document:
@@ -249,6 +284,67 @@ def _render_pdf_page(data: bytes, index: int, config: DocumentConfig) -> Image.I
                     return bitmap.to_pil().convert("RGB")
     except pdfium.PdfiumError as error:
         raise UnreadableDocumentError("a page of the PDF cannot be rendered") from error
+
+
+def _pdf_page_content(data: bytes, index: int) -> PageContent:
+    try:
+        with (
+            _PDFIUM_LOCK,
+            closing(pdfium.PdfDocument(data)) as pdf,
+            closing(pdf[index]) as page,
+        ):
+            with closing(page.get_textpage()) as textpage:
+                characters = textpage.count_chars()
+            boxes = [
+                _box_on_page(item)
+                for item in page.get_objects()
+                if isinstance(item, pdfium.PdfImage)
+            ]
+            page_box = page.get_bbox()
+    except pdfium.PdfiumError as error:
+        raise UnreadableDocumentError("a page of the PDF cannot be read") from error
+    # Outside the lock, as it is our own work and not PDFium's.
+    return PageContent(
+        text_characters=characters, image_coverage=_coverage(boxes, page_box)
+    )
+
+
+def _box_on_page(item: pdfium.PdfObject) -> _Box:
+    """The box around ``item``, in its page's coordinates."""
+    # PDFium gives the bounds of what a form draws in the form's own
+    # coordinates, so each form around the item moves them out by one.
+    box = item.get_bounds()
+    form = item.container
+    while form is not None:
+        box = form.get_matrix().on_rect(*box)
+        form = form.container
+    return box
+
+
+def _coverage(boxes: list[_Box], page: _Box) -> float:
+    """The share of ``page`` that ``boxes`` cover, what overlaps counted once."""
+    left, bottom, right, top = page
+    # A crop box that misses the media box leaves a page with no area.
+    if right <= left or top <= bottom:
+        return 0.0
+    # Marked on a grid, so that the work a page can ask for grows only in step
+    # with its boxes. Each edge goes to the nearest line, so that pictures that
+    # share an edge leave no gap, however thin they are.
+    side = _COVERAGE_GRID
+    cells = bytearray(side * side)
+
+    def line(position: float, start: float, end: float) -> int:
+        return round(side * min(max((position - start) / (end - start), 0.0), 1.0))
+
+    for x0, y0, x1, y1 in boxes:
+        # What is drawn at a scale too large for PDFium's floats has no bounds.
+        if any(map(math.isnan, (x0, y0, x1, y1))):
+            continue
+        first, last = line(x0, left, right), line(x1, left, right)
+        covered = b"\x01" * (last - first)
+        for row in range(line(y0, bottom, top), line(y1, bottom, top)):
+            cells[row * side + first : row * side + last] = covered
+    return cells.count(1) / len(cells)
 
 
 def _to_rgb(image: Image.Image) -> Image.Image:

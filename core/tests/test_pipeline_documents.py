@@ -19,6 +19,7 @@ from slm_ocr.pipeline.documents import (
     DocumentConfig,
     DocumentError,
     ErrorCode,
+    PageContent,
     PageImage,
     SourceKind,
     UnreadableDocumentError,
@@ -642,7 +643,7 @@ def test_the_values_of_a_filled_form_are_drawn() -> None:
     assert colour(rendered, 50, 150) == BLACK
 
 
-def test_opening_and_rendering_creates_no_file(
+def test_opening_reading_and_rendering_create_no_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     documents = [path.read_bytes() for path in sorted(DOCUMENTS.iterdir())]
@@ -656,6 +657,7 @@ def test_opening_and_rendering_creates_no_file(
         document = open_document(data)
         for page in document.pages:
             document.render(page.number)
+            document.page_content(page.number)
 
     assert list(temporary.iterdir()) == []
     assert list(working.iterdir()) == []
@@ -673,6 +675,8 @@ def pdfium_closes(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_no_pdfium_object_is_left_open(capfd: pytest.CaptureFixture[str]) -> None:
     document = open_document((DOCUMENTS / "two-sizes.pdf").read_bytes())
     document.render(2)
+    document.page_content(2)
+    content_of(picture_in_forms())  # Page objects, some of them inside forms.
     with pytest.raises(DocumentError):
         open_document(blank_pdf(2), DocumentConfig(max_pages=1))
 
@@ -680,6 +684,7 @@ def test_no_pdfium_object_is_left_open(capfd: pytest.CaptureFixture[str]) -> Non
 
     assert "Close (explicit) <PdfDocument" in closes
     assert "Close (explicit) <PdfPage" in closes
+    assert "Close (explicit) <PdfTextPage" in closes
     assert "Close (auto)" not in closes
 
 
@@ -729,7 +734,286 @@ def test_pdfium_is_only_called_under_its_lock(
     assert calls == [("get_page_size", True), ("render", True)]
 
 
+def test_pdfium_reads_what_a_page_holds_only_under_its_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    documents: Any = importlib.import_module("slm_ocr.pipeline.documents")
+    calls: set[tuple[str, bool]] = set()
+
+    def watch(owner: type, name: str) -> None:
+        call = getattr(owner, name)
+
+        def watched(*args: Any, **kwargs: Any) -> Any:
+            calls.add((name, documents._PDFIUM_LOCK.locked()))
+            return call(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, watched)
+
+    watch(pdfium.PdfPage, "get_textpage")
+    watch(pdfium.PdfTextPage, "count_chars")
+    watch(pdfium.PdfTextPage, "close")
+    watch(pdfium.PdfPage, "get_bbox")
+    watch(pdfium.PdfObject, "get_bounds")
+    watch(pdfium.PdfObject, "get_matrix")
+    get_objects = pdfium.PdfPage.get_objects
+
+    def objects(*args: Any, **kwargs: Any) -> Any:
+        # A generator, which calls PDFium each time it is asked for the next.
+        for item in get_objects(*args, **kwargs):
+            calls.add(("get_objects", documents._PDFIUM_LOCK.locked()))
+            yield item
+
+    monkeypatch.setattr(pdfium.PdfPage, "get_objects", objects)
+
+    content_of(picture_in_forms())
+
+    assert calls == {
+        (name, True)
+        for name in (
+            "get_textpage",
+            "count_chars",
+            "close",
+            "get_bbox",
+            "get_objects",
+            "get_bounds",
+            "get_matrix",
+        )
+    }
+
+
 def test_the_representation_of_a_document_does_not_hold_it() -> None:
     document = open_document(blank_pdf(1))
 
     assert "%PDF" not in repr(document)
+
+
+def stream(dictionary: bytes, data: bytes) -> bytes:
+    return b"<< %s /Length %d >>\nstream\n%s\nendstream" % (dictionary, len(data), data)
+
+
+# One grey pixel, which a page draws at whatever size it likes.
+PIXEL = stream(
+    b"/Type /XObject /Subtype /Image /Width 1 /Height 1 "
+    b"/ColorSpace /DeviceGray /BitsPerComponent 8",
+    b"\x80",
+)
+HELVETICA = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+
+
+def picture(x: float, y: float, width: float, height: float) -> bytes:
+    """Draws ``PIXEL`` over this rectangle, from the page's bottom left."""
+    return b"q %g 0 0 %g %g %g cm /I Do Q\n" % (width, height, x, y)
+
+
+def page_of(content: bytes, page: bytes = b"/MediaBox [0 0 100 200]") -> bytes:
+    """A PDF of one page that draws ``content``, which can name the picture
+    ``/I`` and the font ``/F``. ``page`` is what else the page says."""
+    return pdf_of(
+        [
+            CATALOGUE,
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R %s /Contents 4 0 R "
+            b"/Resources << /XObject << /I 5 0 R >> /Font << /F 6 0 R >> >> >>" % page,
+            stream(b"", content),
+            PIXEL,
+            HELVETICA,
+        ]
+    )
+
+
+def content_of(document: bytes) -> PageContent:
+    return open_document(document).page_content(1)
+
+
+def coverage(document: bytes) -> float:
+    return content_of(document).image_coverage
+
+
+# The page is 100 x 200 points.
+@pytest.mark.parametrize(
+    ("content", "share"),
+    [
+        pytest.param(b"", 0, id="nothing"),
+        pytest.param(picture(0, 0, 100, 200), 1, id="the-whole-page"),
+        pytest.param(picture(0, 0, 50, 100), 0.25, id="a-quarter"),
+        pytest.param(
+            picture(0, 0, 100, 50) + picture(0, 150, 100, 50), 0.5, id="two-apart"
+        ),
+        pytest.param(
+            picture(0, 0, 100, 100) + picture(0, 50, 100, 100), 0.75, id="overlapping"
+        ),
+        pytest.param(picture(0, 0, 100, 100) * 3, 0.5, id="drawn-three-times"),
+        pytest.param(picture(-50, -100, 100, 200), 0.25, id="hanging-off-a-corner"),
+        pytest.param(picture(500, 500, 100, 200), 0, id="off-the-page"),
+        pytest.param(b"q -100 0 0 -200 100 200 cm /I Do Q", 1, id="flipped"),
+        pytest.param(b"q 50 0 0 200 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID x EI Q", 0.5),
+    ],
+)
+def test_the_image_coverage_is_the_share_of_the_page_under_pictures(
+    content: bytes, share: float
+) -> None:
+    assert coverage(page_of(content)) == pytest.approx(share, abs=0.01)
+
+
+# A scanner's software can store one picture as many thin strips. 1000 strips
+# are each thinner than the grid the coverage is measured on.
+def test_a_picture_cut_into_thin_strips_still_covers_the_page() -> None:
+    strips = b"".join(picture(0, row / 5, 100, 1 / 5) for row in range(1000))
+
+    assert coverage(page_of(strips)) == 1
+
+
+def picture_in_forms(page: bytes = b"") -> bytes:
+    """A 100 x 200 page whose only picture is drawn by a form inside a form.
+
+    The picture is 20 x 40 points in the inner form. The page draws the outer
+    form at twice its size, so on the page it is 40 x 80 points, from (16, 34).
+    ``page`` is what else the page says.
+    """
+    resources = b"/Resources << /XObject << /%s %d 0 R >> >>"
+    form = b"/Type /XObject /Subtype /Form /BBox [0 0 100 200] /Matrix [%s] "
+    return pdf_of(
+        [
+            CATALOGUE,
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 200] %s " % page
+            + resources % (b"Outer", 6)
+            + b" /Contents 4 0 R >>",
+            stream(b"", b"q 2 0 0 2 4 6 cm /Outer Do Q"),
+            PIXEL,
+            stream(
+                form % b"1 0 0 1 1 2" + resources % (b"Inner", 7),
+                b"q 1 0 0 1 5 12 cm /Inner Do Q",
+            ),
+            stream(
+                form % b"1 0 0 1 0 0" + resources % (b"I", 5),
+                picture(0, 0, 20, 40),
+            ),
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    ("page", "share"),
+    [
+        pytest.param(b"", 0.16, id="on-the-whole-page"),
+        pytest.param(b"/CropBox [16 34 56 114]", 1, id="cropped-to-where-it-is"),
+    ],
+)
+def test_a_picture_inside_forms_counts_where_it_is_on_the_page(
+    page: bytes, share: float
+) -> None:
+    assert coverage(picture_in_forms(page)) == pytest.approx(share, abs=0.01)
+
+
+# The picture covers the left half of the media box.
+@pytest.mark.parametrize(
+    ("page", "share"),
+    [
+        pytest.param(b"/MediaBox [0 0 100 200]", 0.5, id="uncropped"),
+        pytest.param(
+            b"/MediaBox [0 0 100 200] /CropBox [25 0 75 200]", 0.5, id="cropped-around"
+        ),
+        pytest.param(
+            b"/MediaBox [0 0 100 200] /CropBox [0 0 50 100]", 1, id="cropped-within"
+        ),
+        pytest.param(
+            b"/MediaBox [0 0 100 200] /CropBox [50 0 100 200]", 0, id="cropped-away"
+        ),
+        pytest.param(b"/MediaBox [0 0 100 200] /Rotate 90", 0.5, id="rotated"),
+    ],
+)
+def test_the_coverage_is_of_the_part_of_the_page_that_shows(
+    page: bytes, share: float
+) -> None:
+    document = page_of(picture(0, 0, 50, 200), page)
+
+    assert coverage(document) == pytest.approx(share, abs=0.01)
+
+
+def test_a_page_with_no_area_has_no_coverage() -> None:
+    # A crop box that misses the media box leaves a page of 0 x 0 points.
+    document = page_of(
+        picture(0, 0, 50, 50), b"/MediaBox [0 0 100 100] /CropBox [200 200 300 300]"
+    )
+
+    assert coverage(document) == 0
+
+
+# 10^38 twice over, which the 32-bit floats PDFium works in cannot hold.
+def test_a_picture_without_finite_bounds_is_left_out() -> None:
+    huge = b"1" + b"0" * 38
+    scale = b"q %s 0 0 %s 0 0 cm " % (huge, huge)
+
+    content = scale * 2 + b"/I Do Q Q\n" + picture(0, 0, 50, 200)
+
+    assert coverage(page_of(content)) == 0.5
+
+
+def words(text: bytes, mode: int = 0, x: int = 10) -> bytes:
+    """Draws ``text`` in the given text rendering mode."""
+    return b"BT /F 10 Tf %d Tr %d 100 Td (%s) Tj ET\n" % (mode, x, text)
+
+
+@pytest.mark.parametrize(
+    ("content", "characters"),
+    [
+        pytest.param(words(b"Total"), 5, id="a-word"),
+        # What a scanner's OCR lays over its picture, to be searched for.
+        pytest.param(words(b"Total", mode=3), 5, id="invisible"),
+        pytest.param(words(b"Total", x=500), 5, id="off-the-page"),
+        # PDFium ends the first line with a carriage return and a line feed.
+        pytest.param(
+            words(b"Total") + b"BT /F 10 Tf 10 50 Td (due) Tj ET",
+            10,
+            id="two-lines",
+        ),
+    ],
+)
+def test_the_characters_of_the_text_layer_are_counted(
+    content: bytes, characters: int
+) -> None:
+    assert content_of(page_of(content)).text_characters == characters
+
+
+def test_a_scan_with_hidden_text_shows_both_signals() -> None:
+    document = page_of(picture(0, 0, 100, 200) + words(b"Total", mode=3))
+
+    assert content_of(document) == PageContent(text_characters=5, image_coverage=1)
+
+
+def test_each_page_has_its_own_content() -> None:
+    document = open_document((DOCUMENTS / "two-sizes.pdf").read_bytes())
+
+    assert [document.page_content(number).text_characters for number in (1, 2)] == [
+        len("An A4 page, upright."),
+        len("A Letter page, on its side."),
+    ]
+
+
+@pytest.mark.parametrize("number", [0, 3, -1])
+def test_a_page_outside_the_document_has_no_content_to_give(number: int) -> None:
+    document = open_document(blank_pdf(2))
+
+    with pytest.raises(ValueError, match="pages 1 to 2"):
+        document.page_content(number)
+
+
+@pytest.mark.usefixtures("pdfium_closes")
+def test_a_page_whose_content_cannot_be_read_is_unreadable_and_left_closed(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    document = open_document(blank_pdf(1))
+
+    def fail(page: pdfium.PdfPage) -> pdfium.PdfTextPage:
+        raise pdfium.PdfiumError("Failed to load text page.")
+
+    monkeypatch.setattr(pdfium.PdfPage, "get_textpage", fail)
+    capfd.readouterr()
+
+    with pytest.raises(UnreadableDocumentError, match="cannot be read"):
+        document.page_content(1)
+
+    closes = capfd.readouterr().err
+    assert "Close (explicit) <PdfPage" in closes
+    assert "Close (auto)" not in closes
