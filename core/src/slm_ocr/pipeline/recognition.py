@@ -1,18 +1,21 @@
 """**Recognition**: turning the pixels of a region or page into text.
 
-``Recogniser`` is the interface the pipeline reads a crop through. What comes
-back is a ``Recognition``: text, or a failure that says why. A failure is never
-an empty text.
+``crop_region`` cuts a region out of its page image. ``Recogniser`` is the
+interface the pipeline reads a crop through. What comes back is a
+``Recognition``: text, or a failure that says why. A failure is never an empty
+text.
 """
 
+import math
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
 from PIL import Image
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from slm_ocr.pipeline._model import ConfigModel
+from slm_ocr.pipeline.profiles import load_profile
 from slm_ocr.result import ElementType, TextFormat
 
 
@@ -104,6 +107,32 @@ class Recogniser(Protocol):
         ...
 
 
+def crop_region(
+    image: Image.Image, box: tuple[float, float, float, float], *, margin: int = 0
+) -> Image.Image:
+    """The part of ``image`` inside ``box``, with ``margin`` pixels around it, as
+    far as the page goes.
+
+    ``box`` is ``(x0, y0, x1, y1)`` in pixels. A pixel it covers in part is
+    taken whole. Raises ``ValueError`` if it covers no pixel of the page.
+    """
+    width, height = image.size
+    x0, y0 = math.floor(box[0]), math.floor(box[1])
+    x1, y1 = math.ceil(box[2]), math.ceil(box[3])
+    # Checked before the margin, which would give an inverted box, or one just
+    # off the page, some pixels of its own.
+    if max(0, x0) >= min(width, x1) or max(0, y0) >= min(height, y1):
+        raise ValueError(f"the box {box} covers no pixel of the page")
+    return image.crop(
+        (
+            max(0, x0 - margin),
+            max(0, y0 - margin),
+            min(width, x1 + margin),
+            min(height, y1 + margin),
+        )
+    )
+
+
 class RecognitionConfig(ConfigModel):
     """How regions are cropped and read."""
 
@@ -116,3 +145,9 @@ class RecognitionConfig(ConfigModel):
 
     max_tokens: int | None = Field(default=None, ge=1)
     """The token limit, if not the profile's."""
+
+    @field_validator("profile")
+    @classmethod
+    def _profile_loads(cls, name: str) -> str:
+        load_profile(name)
+        return name

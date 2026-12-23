@@ -6,6 +6,7 @@ empty answer.
 
 A request is sent again after a connection error or a 429, 502, 503 or 504, as
 ``RetryPolicy`` says, and within ``Timeouts.overall``. Nothing else is retried.
+Every answer and every error says how many times the request was sent.
 """
 
 import asyncio
@@ -49,7 +50,14 @@ _HEADER_VALUE = re.compile(r"(?:[!-~]+(?:[ \t]+[!-~]+)*)?")
 
 
 class EngineError(Exception):
-    """A request to the engine failed."""
+    """A request to the engine failed.
+
+    ``attempts`` is how many times the request was sent.
+    """
+
+    def __init__(self, message: str, *, attempts: int) -> None:
+        super().__init__(message)
+        self.attempts = attempts
 
     def __reduce__(
         self,
@@ -76,8 +84,7 @@ class EngineUnavailableError(EngineError):
     """
 
     def __init__(self, message: str, *, attempts: int, status: int | None) -> None:
-        super().__init__(message)
-        self.attempts = attempts
+        super().__init__(message, attempts=attempts)
         self.status = status
 
 
@@ -88,8 +95,10 @@ class EngineRejectedError(EngineError):
     the request and messages reach logs.
     """
 
-    def __init__(self, status: int, body: str) -> None:
-        super().__init__(f"the engine rejected the request with status {status}")
+    def __init__(self, status: int, body: str, *, attempts: int) -> None:
+        super().__init__(
+            f"the engine rejected the request with status {status}", attempts=attempts
+        )
         self.status = status
         self.body = body
 
@@ -102,8 +111,10 @@ class MalformedResponseError(EngineError):
     quote the document and messages reach logs.
     """
 
-    def __init__(self, reason: str, body: str) -> None:
-        super().__init__(f"the engine's answer is not a chat completion: {reason}")
+    def __init__(self, reason: str, body: str, *, attempts: int) -> None:
+        super().__init__(
+            f"the engine's answer is not a chat completion: {reason}", attempts=attempts
+        )
         self.body = body
 
 
@@ -122,6 +133,8 @@ class Completion:
     finish_reason: FinishReason
     prompt_tokens: int
     completion_tokens: int
+    attempts: int
+    """How many times the request was sent."""
 
     @property
     def cut_off(self) -> bool:
@@ -195,7 +208,7 @@ class _ChatCompletion(_Model):
     usage: _Usage
 
 
-def _read_completion(response: httpx.Response) -> Completion:
+def _read_completion(response: httpx.Response, attempts: int) -> Completion:
     try:
         answer = _ChatCompletion.model_validate_json(response.content)
     except ValidationError as error:
@@ -208,13 +221,14 @@ def _read_completion(response: httpx.Response) -> Completion:
             for found in error.errors(include_input=False, include_url=False)
         )
         # `from None`: pydantic's own message quotes the answer.
-        raise MalformedResponseError(reason, response.text) from None
+        raise MalformedResponseError(reason, response.text, attempts=attempts) from None
     choice = answer.choices[0]
     return Completion(
         text=choice.message.content,
         finish_reason=choice.finish_reason,
         prompt_tokens=answer.usage.prompt_tokens,
         completion_tokens=answer.usage.completion_tokens,
+        attempts=attempts,
     )
 
 
@@ -252,6 +266,14 @@ def _cause(error: httpx.HTTPError) -> httpx.HTTPError | None:
     """``error``, unless a traceback must not show it."""
     # A `LocalProtocolError` quotes what it refused, such as a header's value.
     return None if isinstance(error, httpx.LocalProtocolError) else error
+
+
+@dataclass
+class _Sent:
+    """How often one request has been sent. The count outlives the attempt that
+    is abandoned at the overall timeout."""
+
+    attempts: int = 0
 
 
 class EngineClient:
@@ -356,14 +378,17 @@ class EngineClient:
             "messages": [{"role": "user", "content": content}],
         }
         overall = self._timeouts.overall
+        sent = _Sent()
         try:
             async with asyncio.timeout(overall):
-                response = await self._send(body)
+                response = await self._send(body, sent)
         except TimeoutError:
             raise EngineTimeoutError(
-                f"the engine did not answer within the overall timeout of {overall:g} s"
+                "the engine did not answer within the overall timeout of "
+                f"{overall:g} s",
+                attempts=sent.attempts,
             ) from None
-        return _read_completion(response)
+        return _read_completion(response, sent.attempts)
 
     async def wait_until_ready(
         self, *, timeout: float = 600.0, interval: float = 1.0
@@ -377,10 +402,10 @@ class EngineClient:
         has its exception as the cause if it raised one.
         """
         last, cause = "no answer yet", None
+        attempts = 0
         try:
             async with asyncio.timeout(timeout):
                 started = self._clock()
-                attempts = 0
                 while True:
                     attempts += 1
                     try:
@@ -396,7 +421,9 @@ class EngineClient:
                             return
                         status = response.status_code
                         if response.is_client_error and status not in {408, 429}:
-                            raise EngineRejectedError(status, response.text)
+                            raise EngineRejectedError(
+                                status, response.text, attempts=attempts
+                            )
                         last, cause = f"status {status}", None
                     if self._clock() - started + interval >= timeout:
                         break
@@ -404,15 +431,18 @@ class EngineClient:
         except TimeoutError:
             pass  # A request was still running at the deadline.
         raise EngineTimeoutError(
-            f"the engine was not ready within {timeout:g} s: {last}"
+            f"the engine was not ready within {timeout:g} s: {last}", attempts=attempts
         ) from cause
 
-    async def _send(self, body: Mapping[str, object]) -> httpx.Response:
-        """The first successful response to ``body``, retrying as the policy says."""
+    async def _send(self, body: Mapping[str, object], sent: _Sent) -> httpx.Response:
+        """The first successful response to ``body``, retrying as the policy says.
+
+        Counts the attempts in ``sent``.
+        """
         started = self._clock()
-        attempts = 0
         while True:
-            attempts += 1
+            sent.attempts += 1
+            attempts = sent.attempts
             status, wait, cause = None, None, None
             try:
                 response = await self._http.post(_COMPLETIONS, json=body)
@@ -420,10 +450,13 @@ class EngineClient:
                 failure, cause = type(error).__name__, error
             except httpx.TimeoutException as error:
                 raise EngineTimeoutError(
-                    f"the engine did not answer in time: {type(error).__name__}"
+                    f"the engine did not answer in time: {type(error).__name__}",
+                    attempts=attempts,
                 ) from error
             except httpx.DecodingError as error:
-                raise MalformedResponseError(type(error).__name__, "") from error
+                raise MalformedResponseError(
+                    type(error).__name__, "", attempts=attempts
+                ) from error
             except httpx.HTTPError as error:
                 raise _not_sent(error, attempts) from _cause(error)
             else:
@@ -431,7 +464,7 @@ class EngineClient:
                     return response
                 status = response.status_code
                 if status not in _RETRIED_STATUSES:
-                    raise EngineRejectedError(status, response.text)
+                    raise EngineRejectedError(status, response.text, attempts=attempts)
                 failure, wait = f"status {status}", _retry_after(response)
 
             unavailable = f"the engine was unavailable: {failure}, attempt {attempts}"

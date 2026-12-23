@@ -70,6 +70,10 @@ _Avoid_: end-to-end, page-level
 A model that performs recognition.
 _Avoid_: VLM, SLM, the model, OCR model
 
+**Recogniser profile**:
+What depends on which recogniser is used: its prompts, sampling fields, crop geometry, image encoding, table format and token limit. Nothing tuned for one recogniser is applied to another.
+_Avoid_: preset, model config, settings
+
 **Engine**:
 An inference server that hosts a recogniser behind an OpenAI-compatible API.
 _Avoid_: server, backend, runtime

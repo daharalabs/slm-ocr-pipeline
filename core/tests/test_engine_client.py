@@ -73,6 +73,7 @@ async def test_a_completion_sends_the_image_and_the_prompt_and_returns_the_answe
         finish_reason=FinishReason.STOP,
         prompt_tokens=11,
         completion_tokens=7,
+        attempts=1,
     )
     assert not completion.cut_off
     [request] = seen
@@ -209,10 +210,10 @@ async def test_an_error_message_does_not_quote_the_answer() -> None:
 @pytest.mark.parametrize(
     "failure",
     [
-        EngineTimeoutError("the engine did not answer in time"),
+        EngineTimeoutError("the engine did not answer in time", attempts=2),
         EngineUnavailableError("unavailable", attempts=4, status=503),
-        EngineRejectedError(400, "bad request"),
-        MalformedResponseError("usage: Field required", "{}"),
+        EngineRejectedError(400, "bad request", attempts=3),
+        MalformedResponseError("usage: Field required", "{}", attempts=2),
     ],
     ids=lambda failure: type(failure).__name__,
 )
@@ -325,6 +326,45 @@ async def test_the_client_gives_up_after_the_set_number_of_attempts(
     assert raised.value.status == 503
     assert len(engine.requests) == attempts
     assert len(time.sleeps) == attempts - 1
+
+
+async def test_a_completion_says_how_many_times_the_request_was_sent() -> None:
+    engine, time = ScriptedEngine(error(503), error(503), ok()), FakeTime()
+
+    async with client_for(engine, time) as client:
+        completion = await read_page(client)
+
+    assert completion.attempts == 3
+
+
+@pytest.mark.parametrize(
+    ("last", "kind"),
+    [
+        (error(400), EngineRejectedError),
+        (httpx.ReadTimeout("slow"), EngineTimeoutError),
+        (httpx.UnsupportedProtocol("ftp"), EngineUnavailableError),
+        (httpx.Response(200, content=b"{}"), MalformedResponseError),
+        (
+            httpx.Response(
+                200,
+                headers={"Content-Encoding": "gzip"},
+                stream=httpx.ByteStream(b"not gzip"),
+            ),
+            MalformedResponseError,
+        ),
+    ],
+    ids=["rejected", "timed out", "not sent", "not a completion", "not decodable"],
+)
+async def test_an_error_says_how_many_times_the_request_was_sent(
+    last: httpx.Response | Exception, kind: type[EngineError]
+) -> None:
+    engine, time = ScriptedEngine(error(503), error(503), last), FakeTime()
+
+    async with client_for(engine, time) as client:
+        with pytest.raises(kind) as raised:
+            await read_page(client)
+
+    assert raised.value.attempts == 3
 
 
 async def test_an_engine_that_cannot_be_reached_is_unavailable() -> None:
@@ -467,8 +507,34 @@ async def test_an_attempt_still_running_at_the_overall_timeout_is_abandoned() ->
         transport=httpx.MockTransport(engine),
         timeouts=Timeouts(overall=0.05),
     ) as client:
-        with pytest.raises(EngineTimeoutError, match=r"overall timeout of 0\.05 s"):
+        with pytest.raises(
+            EngineTimeoutError, match=r"overall timeout of 0\.05 s"
+        ) as raised:
             await read_page(client)
+
+    assert raised.value.attempts == 1
+
+
+async def test_the_overall_timeout_counts_the_attempts_before_it() -> None:
+    requests: list[httpx.Request] = []
+
+    async def engine(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if len(requests) < 3:
+            return error(503, **{"Retry-After": "0"})
+        await asyncio.sleep(30)
+        raise AssertionError("the client should have given up")
+
+    async with EngineClient(
+        "http://engine:8000",
+        "test/recogniser",
+        transport=httpx.MockTransport(engine),
+        timeouts=Timeouts(overall=0.2),
+    ) as client:
+        with pytest.raises(EngineTimeoutError) as raised:
+            await read_page(client)
+
+    assert raised.value.attempts == 3
 
 
 @pytest.mark.parametrize(
@@ -672,6 +738,7 @@ async def test_the_readiness_check_does_not_wait_out_a_wrong_request(
             await client.wait_until_ready()
 
     assert raised.value.status == status
+    assert raised.value.attempts == 1
     assert time.sleeps == []
 
 
@@ -679,9 +746,12 @@ async def test_the_readiness_check_does_not_wait_out_a_wrong_protocol() -> None:
     engine, time = ScriptedEngine(httpx.UnsupportedProtocol("ftp")), FakeTime()
 
     async with client_for(engine, time) as client:
-        with pytest.raises(EngineUnavailableError, match="UnsupportedProtocol"):
+        with pytest.raises(
+            EngineUnavailableError, match="UnsupportedProtocol"
+        ) as raised:
             await client.wait_until_ready()
 
+    assert raised.value.attempts == 1
     assert time.sleeps == []
 
 
@@ -709,6 +779,7 @@ async def test_an_engine_that_is_not_ready_in_time_is_a_timeout(
     assert str(raised.value) == f"the engine was not ready within 10 s: {last}"
     cause = outcome if isinstance(outcome, Exception) else None
     assert raised.value.__cause__ is cause
+    assert raised.value.attempts == 10
     assert time.sleeps == [1] * 9
 
 
@@ -730,5 +801,7 @@ async def test_a_readiness_request_that_hangs_is_abandoned_at_the_timeout() -> N
     async with EngineClient(
         "http://engine:8000", "test/recogniser", transport=httpx.MockTransport(engine)
     ) as client:
-        with pytest.raises(EngineTimeoutError, match=r"within 0\.05 s"):
+        with pytest.raises(EngineTimeoutError, match=r"within 0\.05 s") as raised:
             await client.wait_until_ready(timeout=0.05)
+
+    assert raised.value.attempts == 1

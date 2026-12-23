@@ -1,0 +1,39 @@
+# Model card: https://huggingface.co/Qwen/Qwen3.5-4B/blob/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a/README.md
+# Qwen 3.5 4B, Apache-2.0. Not tuned until it runs on a real engine
+# (milestones 4 and 5).
+
+# The card recommends 32,768 for most queries; a region or a page read for its
+# text needs far less, and this limit is ours. Milestone 4 sizes the engine's
+# context length for it, and watches there how often an answer is cut off.
+max_tokens = 8192
+# The format the table prompt asks for.
+table_format = "html"
+image_format = "png"
+
+# preprocessor_config.json of the same revision: `size.shortest_edge` and
+# `size.longest_edge` are pixel counts, and a side is a multiple of
+# `patch_size` (16) times `merge_size` (2).
+[geometry]
+multiple = 32
+min_pixels = 65536
+max_pixels = 16777216
+
+# Greedy decoding, so that a transcription is repeatable (C16). This departs
+# from the card, whose sampling for general tasks in non-thinking mode is
+# temperature 0.7, top_p 0.8, top_k 20, min_p 0 and presence_penalty 1.5; vLLM
+# ignores the middle three at temperature 0. An A/B in milestone 5 checks it.
+[sampling]
+temperature = 0.0
+presence_penalty = 0.0
+repetition_penalty = 1.0
+
+# The card: the model thinks before it answers unless this turns it off.
+[sampling.chat_template_kwargs]
+enable_thinking = false
+
+# The card gives no prompts for reading documents, so these are ours.
+[prompts]
+text = "Read the text in this image. Output only the text, exactly as printed."
+table = "Convert the table in this image to HTML, with colspan and rowspan for merged cells. Output only the HTML."
+formula = "Transcribe the formula in this image as LaTeX. Output only the LaTeX, without math delimiters."
+page = "Convert this page to Markdown, in reading order, with tables as Markdown tables and displayed formulas in LaTeX between $$ lines. Output only the Markdown."
