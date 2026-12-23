@@ -3,7 +3,7 @@
 A region whose label is configured with no recognition kind is not sent to the
 recogniser. It stays an element, ``succeeded`` with empty ``text``: it claims
 nothing to read, whatever the region holds, because the result has no way to say
-"not read". ``docs/pipeline.md`` will say so.
+"not read". ``docs/pipeline.md`` says so.
 """
 
 from collections.abc import Iterable, Mapping, Sequence

@@ -219,13 +219,19 @@ class Document:
             )
 
 
+def too_large(size: int) -> DocumentTooLargeError:
+    """Why a document of ``size`` bytes, more than ``MAX_DOCUMENT_BYTES``, is
+    refused."""
+    return DocumentTooLargeError(
+        f"the document is {size} bytes, more than {MAX_DOCUMENT_BYTES}"
+    )
+
+
 def open_document(data: bytes, config: DocumentConfig | None = None) -> Document:
     """The document in ``data``, checked. Raises ``DocumentError``."""
     config = config or DocumentConfig()
     if len(data) > MAX_DOCUMENT_BYTES:
-        raise DocumentTooLargeError(
-            f"the document is {len(data)} bytes, more than {MAX_DOCUMENT_BYTES}"
-        )
+        raise too_large(len(data))
     document_type = next(
         (name for name, start in _SIGNATURES.items() if data.startswith(start)), None
     )

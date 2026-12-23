@@ -1,0 +1,122 @@
+# The pipeline and `slm-ocr parse`
+
+The **pipeline** turns a **document** (a PDF, PNG or JPEG) into `result.v1` JSON and Markdown. It is a library, `slm_ocr.pipeline`, with a thin command on it, `slm-ocr parse`. It needs no GPU of its own: **recognition** is done by an **engine** it reaches over HTTP, and **layout detection** runs on the CPU. The terms in bold are defined in the [glossary](../GLOSSARY.md), and the choices behind the pipeline (C16 to C30) in the [milestone 3 breakdown](../plans/milestone-03-pipeline.md).
+
+## The steps
+
+1. **Check the document.** By its signature it is a PDF, PNG or JPEG. It is at most 10 MiB, it parses, it needs no user password, it has no more pages than the limit, and an image has at most 89,478,485 pixels.
+2. **Page triage**, page by page. Today every page goes on to be recognised. The signals a later version will decide on go into the parse report.
+3. **Rasterise** the page: a PDF page at the configured DPI, an image at its own pixels, either scaled down until its long side is within the cap. Rotation and orientation are applied.
+4. **Layout detection** (**two-stage** only): PP-DocLayoutV3 finds and labels the **regions**, and boxes that repeat or nest are dropped.
+5. **Cut out and prepare** each region, or in a **single-stage** pipeline take the whole page: resize it and encode it as the recogniser profile says.
+6. **Recognise** each one through the engine, at most `concurrency` requests in flight, and normalise the answer by element type.
+7. **Assemble** the **elements** in reading order, and the Markdown.
+
+Pages go through as a stream: at most two page images are held at once, and no file is written. A parse contacts no host but the engine. No proxy is taken from the environment, and the engine's certificate is checked against `certifi`'s bundle only, so an engine behind a private certificate authority cannot be reached from the command.
+
+## Running it
+
+The layout model's weights, about 130 MB, are downloaded once, by a command of their own:
+
+```sh
+just fetch-models          # or: uv run slm-ocr models fetch
+```
+
+They go to `~/.cache/slm-ocr/models`, or `--models-dir` / `SLM_OCR_MODELS_DIR`, from a URL that names the revision by commit, and are used only if their SHA-256 is the one written in the code. `parse` downloads nothing: without the weights it fails and names the command.
+
+Then, from the repository root, with the [simulator](simulator.md) running in another terminal (`just sim`):
+
+```sh
+uv run slm-ocr parse core/tests/documents/text-page.pdf \
+  --engine-url http://127.0.0.1:18000 --model test/recogniser --profile glm-ocr \
+  --max-tokens 1000000 \
+  --output result.json --markdown result.md --report
+```
+
+Standard error holds only what the command has to say: the parse report, why a parse failed, or what is wrong with the command line. ONNX Runtime's native logger can write a warning there as it is imported, on some virtual machines, so the command discards what is written to standard error during that one import. A program that uses the library sees it.
+
+The result goes to standard output unless `--output` names a file. It is UTF-8 JSON that validates against [`result.v1.schema.json`](../contracts/result.v1.schema.json). `--markdown` also writes the result's `markdown` to a file.
+
+## Configuration
+
+Flags and `SLM_OCR_*` variables, and nothing else. A flag wins over its variable, and a variable that is empty counts as not set. A wrong value of either is a usage error that names it.
+
+| Flag | Variable | Default | |
+|---|---|---|---|
+| `--engine-url` | `SLM_OCR_ENGINE_URL` | required | Where the engine is, `http` or `https`, without `/v1`. |
+| `--model` | `SLM_OCR_MODEL` | required | The name the engine serves the **recogniser** under. |
+| `--profile` | `SLM_OCR_PROFILE` | required | The recogniser profile: `glm-ocr` or `qwen3.5-4b`. |
+| `--shape` | `SLM_OCR_SHAPE` | `two-stage` | `two-stage` or `single-stage`. |
+| `--concurrency` | `SLM_OCR_CONCURRENCY` | 32 | The most recognition requests in flight. |
+| `--dpi` | `SLM_OCR_DPI` | 200 | The resolution a PDF page is rendered at. |
+| `--max-long-side` | `SLM_OCR_MAX_LONG_SIDE` | 3500 | The most pixels the longer side of a page image has, up to 100,000. |
+| `--max-pages` | `SLM_OCR_MAX_PAGES` | 500 | A document with more pages is refused. |
+| `--models-dir` | `SLM_OCR_MODELS_DIR` | `~/.cache/slm-ocr/models` | Where the layout model's weights are. |
+| `--max-tokens` | `SLM_OCR_MAX_TOKENS` | the profile's | The token limit of a response. |
+| `--engine-header` | `SLM_OCR_ENGINE_HEADERS` | none | `Name: value`, sent with every request. |
+| `--wait-ready` | `SLM_OCR_WAIT_READY` | do not wait | Seconds to wait for the engine first. |
+| `--report` | `SLM_OCR_REPORT` | off | `1`, `true`, `yes` or `on`, or `0`, `false`, `no` or `off`. |
+
+`--output`, `--markdown` and the document itself have no variable.
+
+- **Headers can be secrets**, such as the credentials of an authenticating proxy, so prefer the variable, which holds one header a line and keeps them off the command line. If any `--engine-header` is given, the variable is not read. A value is never quoted in an error, and the report masks every one. An argument the command does not recognise can be a header that was mistyped or not quoted, so it is named by its flag alone, or not at all.
+- **A single-stage pipeline** detects no layout and crops nothing, so it refuses `--models-dir`. `SLM_OCR_MODELS_DIR` can stay set: a single-stage parse does not read it.
+- **`--wait-ready`** is for a **cold start**. It asks the engine's `GET /health` each second, through connection errors and server errors, until it answers with success. It gives up once the next question would be later than the given time, so it can return up to a second early, and at once on a 4xx other than 408 and 429.
+- **Retries.** A request is sent again, up to four times in all, after a connection error or a 429, 502, 503 or 504. Timeouts and retries are not configurable from the command.
+
+The library's `PipelineConfig` has more than the command offers: the layout thresholds and thread count, the label table, the crop margin and the number of page images held. See [`config.py`](../core/src/slm_ocr/pipeline/config.py) and [`layout.py`](../core/src/slm_ocr/pipeline/layout.py).
+
+## Recogniser profiles
+
+A **recogniser profile** holds what depends on the recogniser: one prompt for each **recognition kind**, the sampling fields, the sizes it takes an image at, the image encoding, the table format asked for and the token limit. Nothing tuned for one recogniser is applied to another. The profiles ship as TOML in [`recogniser_profiles/`](../core/src/slm_ocr/pipeline/recogniser_profiles/), each saying which model card it was written from.
+
+| Profile | Image sides a multiple of | Pixels | Sampling | Token limit |
+|---|---|---|---|---|
+| `glm-ocr` | 28 | 12,544 to 4,816,896 | greedy | 8,192 |
+| `qwen3.5-4b` | 32 | 65,536 to 16,777,216 | greedy, thinking off | 8,192 |
+
+Neither is tuned: that waits for real recognisers (milestones 4 and 5).
+
+## Outcomes and exit codes
+
+| Exit code | Outcome | What is written |
+|---|---|---|
+| 0 | `succeeded`: no element failed. A document with no region is one, with no elements. | The result. |
+| 3 | `partial`: at least one element failed and at least one that was sent was read. | The result, in which a failed element has `status` `failed`, a message and no text. |
+| 1 | `failed`: the document was refused, or every element sent to the recogniser failed. | The code and a message on standard error, and no result. |
+| 1 | The parse could not be made: the file could not be read or written, the weights are missing, or the engine was not ready in time. | A message on standard error, and no result. |
+| 2 | A wrong command line or variable. | The usage and what is wrong, on standard error. |
+
+The codes of a `failed` parse are the contract's: `document_too_large`, `unsupported_document_type`, `unreadable_document`, `too_many_pages` and `processing_failed`.
+
+An element fails when its request to the engine fails or its answer is cut off by the token limit, and only then. Any other fault ends the command with a traceback and is never reported as a failed region. A response that was cut off is not kept as text.
+
+A region whose label mapping has `kind = None` is not sent to the recogniser and becomes a `succeeded` element with empty `text` (with the format `html` for a table and `latex` for a formula). That claims there was nothing to read, whatever the region holds, because `result.v1` has no way to say "not read". No label of the default table uses it.
+
+## The parse report
+
+`--report` writes one line of JSON to standard error, for a failed parse too, ahead of its error. It holds the package version, the profile, the layout model's revision (`null` if the layout model did not run), the configuration with secrets removed, the seconds spent in each stage, the counts of pages, regions, requests and retries, each failed region and why, and each page's triage signals. It holds no text of the document. The stages run side by side, so their sum can be more than the total. No report is written when no parse was made, as when the file cannot be read, the weights are missing or the engine was not ready in time.
+
+## What the Markdown is safe against
+
+Recognised text is untrusted: it is whatever was on the page. In the document's `markdown` it cannot add raw HTML or a link to it. `<` and the brackets of link syntax are escaped (inside math a space is added instead, which LaTeX ignores), and a code block's fence is longer than any run of backticks in it. The only raw HTML is a table made of nothing but table tags, and the comment `<!-- element <id> failed -->` that stands for a failed element. Page headers, footers, page numbers, side text and footnotes are left out, except the note under a table or figure. They are still elements of the result.
+
+It is **not** safe against:
+
+- an element's own `text`, which is what was recognised and is for you to escape before rendering it;
+- a bare URL that your renderer turns into a link by itself;
+- the commands with which a math renderer makes links.
+
+The module's [docstring](../core/src/slm_ocr/pipeline/markdown.py) lists what is shown as text rather than as recognised.
+
+## ONNX Runtime's telemetry
+
+ONNX Runtime's official builds send telemetry to Microsoft by default, and only `ORT_DISABLE_TELEMETRY=1`, set before ONNX Runtime starts, stops it. The layout adapter sets it before it imports ONNX Runtime, which covers the command. A process that imported ONNX Runtime first can only be warned. So every image of a **target** sets `ORT_DISABLE_TELEMETRY=1` in its environment: the Modal target's (milestone 6) and the worker's (milestone 8), neither of them built yet. A program that uses the library beside other users of ONNX Runtime should set it too. See [ADR 0007](adr/0007-layout-detection-on-onnx-runtime.md).
+
+## What the simulator can and cannot show
+
+The [simulator](simulator.md) answers with what it was sent: each element's text is the data URL of its region's image and the prompt, not the words on the page.
+
+**It shows** that a document goes through every step to a schema-valid result, that each region's image reaches the engine and the answer reaches its own element, and that failures, limits and retries are handled. The end-to-end tests are [`test_parse_simulator.py`](../core/tests/test_parse_simulator.py).
+
+**It cannot show** recognition quality, speed or cost, or that an engine could read what it was sent: it does not decode images. Its echo is as long as the image sent, so at a profile's token limit the echo of a large image, such as a whole page in a single-stage pipeline, is cut off and its element fails. Pass a high `--max-tokens`, as the example above does. That says nothing about how often a real recogniser is cut off.

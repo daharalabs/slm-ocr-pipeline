@@ -10,11 +10,7 @@ import json
 import os
 import sys
 import tempfile
-import threading
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
-from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +18,7 @@ import httpx
 import pytest
 
 import slm_ocr
+from engine_server_support import Answer, Asked, engine_server, reads
 from pipeline_support import (
     StandInLayout,
     completion,
@@ -42,55 +39,7 @@ MARKER = "zebra-7f3a9c-marker"
 # In the text layer of both pages of the document.
 MARKED = small_pdf([f"{MARKER} one", f"{MARKER} two"])
 
-# What the engine answers one request with: a status, headers and a body.
-Answer = tuple[int, dict[str, str], str]
-
-READS: Answer = (200, {}, json.dumps(completion(f"It says {MARKER}.")))
-
-
-@dataclass
-class EngineServer:
-    base_url: str = ""
-    served: int = 0
-    """The requests answered so far."""
-
-
-@contextmanager
-def engine_server(answer: Callable[[int], Answer]) -> Generator[EngineServer]:
-    """A server that answers its request number ``n``, from 0, with
-    ``answer(n)``."""
-    lock = threading.Lock()
-    engine = EngineServer()
-
-    class Handler(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-
-        def do_POST(self) -> None:
-            self.rfile.read(int(self.headers["Content-Length"]))
-            with lock:
-                number = engine.served
-                engine.served += 1
-            status, headers, body = answer(number)
-            self.send_response(status)
-            for name, value in headers.items():
-                self.send_header(name, value)
-            self.send_header("Content-Length", str(len(body.encode())))
-            self.end_headers()
-            self.wfile.write(body.encode())
-
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-            pass  # Its own log is no part of what is tested.
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        engine.base_url = f"http://127.0.0.1:{server.server_address[1]}"
-        yield engine
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
+READS = reads(f"It says {MARKER}.")
 
 
 def config_for(base_url: str) -> PipelineConfig:
@@ -124,11 +73,11 @@ FAILURES: list[Answer] = [
 ]
 
 
-def every_region_reads(number: int) -> Answer:
+def every_region_reads(number: int, asked: Asked) -> Answer:
     return READS
 
 
-def one_region_fails(number: int) -> Answer:
+def one_region_fails(number: int, asked: Asked) -> Answer:
     return rejects(f"cannot read {MARKER}") if number == 1 else READS
 
 
@@ -137,7 +86,7 @@ def one_region_fails(number: int) -> Answer:
 EVERY_FAILURE_IN_TURN = [0, 1, 1, 1, 1, 2, 3, 4, 5]
 
 
-def every_region_fails(number: int) -> Answer:
+def every_region_fails(number: int, asked: Asked) -> Answer:
     return FAILURES[EVERY_FAILURE_IN_TURN[number]]
 
 
@@ -151,7 +100,7 @@ def every_region_fails(number: int) -> Answer:
     ids=["succeeded", "partial", "failed"],
 )
 async def test_no_document_text_reaches_a_report_or_a_log(
-    answer: Callable[[int], Answer],
+    answer: Callable[[int, Asked], Answer],
     outcome: Outcome,
     failed: int,
     served: int,
