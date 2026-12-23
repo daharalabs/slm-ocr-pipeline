@@ -1,0 +1,104 @@
+# Running on Modal
+
+Real GPUs are only on [Modal](https://modal.com), which bills by the second. What runs on or talks to Modal is in [`targets/modal/`](../targets/modal/) (`slm_ocr_modal`), a package of its own with the only dependency on the `modal` client ([milestone 4 breakdown](../plans/milestone-04-inference-on-modal.md), C51).
+
+So far it holds the **budget guard** and the **launcher** that every spending command goes through. No app spends anything yet: the engines and their recipes come with the later tasks of milestone 4.
+
+A **session** on this page is one run of an app by the launcher, and its **ceiling** the most that run can be billed for.
+
+## Settings only the workspace's owner can change
+
+Set these on Modal before the first command that spends:
+
+1. The workspace budget (Modal's usage limit, which counts cost before credits): **$50**. It is the hard stop behind the guard, and the only one that also covers what the guard does not.
+2. A spend limit, as the owner prefers.
+3. A payment method on file, which Modal requires for GPUs.
+4. Before an engine is served: a proxy token (the dashboard's `/settings/proxy-auth-tokens`, or `uv run modal workspace proxy-tokens create`), named for this project, with its secret kept outside the repository.
+
+## Setting up
+
+`uv sync` installs the package and the `modal` client it pins. Run Modal's command line as `uv run modal`, so that the pinned version is used; it reads the profile in `~/.modal.toml`.
+
+The guard needs a ledger, which only this command creates:
+
+```sh
+just modal-spend --create-ledger
+```
+
+## The budget guard
+
+Before an app starts, the guard adds the session's ceiling to what the month has cost, and refuses the session if the sum passes the budget less a reserve. By default the budget is $50 and the reserve $5, so $45 can be spent. It **fails closed**: a ledger that is missing or cannot be read, a billing read that fails, or a function whose cost has no bound, refuses. [ADR 0009](adr/0009-budget-guard-fails-closed.md) records why it is made this way.
+
+### The ceiling of a session
+
+For each function of the app, the price a second of its GPU, its CPU **limit** and its memory **limit**, times its `max_containers`, times the session limit. A function that sets no CPU limit, no memory limit or no `max_containers` is refused, as is a GPU with no price in the table.
+
+| Resource | Dollars a second |
+| --- | --- |
+| GPU `L4` | 0.000206 |
+| One physical CPU core | 0.0000131 |
+| One GiB of memory | 0.00000222 |
+
+These are the prices on <https://modal.com/pricing> as of 2026-12-23, for preemptible functions with no region pinned. The table the guard uses is in [`budget.py`](../targets/modal/src/slm_ocr_modal/budget.py). `just modal-spend` prints it beside the rates Modal returns, where the plan offers them; nothing compares the two by itself.
+
+For example, one L4 container limited to 4 cores and 24 GiB costs at most $1.12 in an hour.
+
+### The session
+
+The launcher runs an app as an ephemeral app, never a deployed one (C52). It:
+
+1. refuses a session limit above 90 minutes (30 is the default), or a function with a `scaledown_window` above 300 s;
+2. computes the ceiling, and asks the guard, which writes the session to the ledger;
+3. starts the app and prints its URLs;
+4. stops it when the limit has passed, or on Ctrl-C, and records the end.
+
+The limit runs from when the start is asked for, so a slow start shortens the time the app serves. A start that hangs is not interrupted by the limit; stop it with Ctrl-C. A launcher that is killed leaves its session open in the ledger. Its app is ephemeral, which Modal ties to the launching client, so Modal should stop it; this has not been observed on Modal yet, so check with `uv run modal app list`.
+
+### The ledger
+
+The ledger is `~/.config/slm-ocr/modal-ledger.json`, outside the repository, so every clone and worktree of one machine reads the same one. A session is written to it **before** its app starts, under a lock that every launcher takes: a killed launcher still counts, and two started side by side cannot both take the last of the budget. A month is a calendar month in UTC.
+
+### Where the month's cost comes from
+
+One **reader** gives it, chosen by `SLM_OCR_MODAL_SPEND_READER`. The guard never turns to the other one when the chosen one fails.
+
+| Reader | The month's cost | Refuses when |
+| --- | --- | --- |
+| `billing` (default) | Modal's metered cost of the month, before credits, plus the ceilings of the ledger's sessions that are open or ended less than 24 hours ago, which the billing data may not hold yet. | the billing summary cannot be read |
+| `ledger` | The ceilings of all the month's sessions, plus the owner's figure for the month's spend outside them. | that figure has not been recorded for the month, even if it is 0 |
+
+`billing` is the default because the workspace's plan allows the read: `uv run modal billing summary --json`, run once with client 1.7.1 on 2026-12-23, returned the month's `metered_cost`, `billed_cost`, `adjustments` and `metered_cost_breakdown`. `ledger` is for a plan that refuses it.
+
+### Settings
+
+An empty variable counts as not set.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SLM_OCR_MODAL_SPEND_READER` | `billing` | `billing` or `ledger` |
+| `SLM_OCR_MODAL_BUDGET` | `50` | the month's budget, in dollars |
+| `SLM_OCR_MODAL_RESERVE` | `5` | kept back from the budget, in dollars |
+
+### What the guard does not cover
+
+- **A `modal` command run directly** (`modal run`, `serve`, `deploy` or `shell`) does not go through it. Modal's workspace budget still stops it.
+- **Sessions of another machine.** Each machine has its own ledger. With the `billing` reader they show once Modal's figure holds them; with the `ledger` reader only through the outside-spend figure.
+- **Costs outside the functions' containers**, such as building an image, storing a Volume or sending data out, are not in a ceiling. The `billing` reader counts them once Modal has metered them.
+- **Dearer placements.** Pinning a region, or asking not to be preempted, costs more than the table says, and the guard cannot see either.
+- **What an app is really built with.** The launcher checks that the resources it is given name exactly the app's functions; their values must come from the same place the app is built from.
+- **Billing later than 24 hours.** A session that Modal's figure does not hold a day after it ended is counted by neither.
+- **The ceiling of a task.** The guard holds the month only. How many sessions a task may run is what the owner approves.
+
+## Commands
+
+`just modal-spend` prints the month's metered and billed cost, the sessions the guard adds to it, and the largest ceiling it would allow. It spends nothing, and unless asked to, writes nothing. It exits with 1 if the guard would refuse every session.
+
+| Command | What it also does |
+| --- | --- |
+| `just modal-spend --create-ledger` | Creates an empty ledger. An existing one is left as it is. |
+| `just modal-spend --outside-spend 1.50` | Records what this month has cost outside the ledger's sessions, for the `ledger` reader. |
+| `just modal-spend --end-session <id>` | Records that an open session has ended, at its limit if that has passed. Use it for a session whose launcher was killed, once `uv run modal app list` shows its app stopped. |
+
+An open session is counted, with the `billing` reader in every month, until it is ended.
+
+A ledger that is lost takes its sessions with it: after creating a new one, the `billing` reader lacks those Modal has not metered yet, and the `ledger` reader all of them until they are recorded as outside spend.

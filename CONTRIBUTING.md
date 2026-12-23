@@ -60,7 +60,7 @@ Install three tools: [uv](https://docs.astral.sh/uv/), which manages Python, the
 
 `uv run slm-ocr parse <file>` runs the **pipeline** on a document and writes its result. Its two-stage shape needs the layout model's weights, so run `just fetch-models` first; [the pipeline](docs/pipeline.md) describes its options and exit codes, and how to run it against the simulator.
 
-From the repository root, `uv sync` creates `.venv` with the `core/` package (`slm_ocr`) and the `contract-suite/` package (`slm_ocr_contract`), both installed editable, and the development tools pinned in `uv.lock`. Cargo fetches the Rust dependencies pinned in `Cargo.lock` on first use and builds into `target/`. `just check` and `just hooks` are then the local gate: they are what step 3 asks for. `just check` changes no tracked files (gitignored caches such as `.venv/`, `target/`, `.coverage` and the tool caches may appear); `just hooks` can rewrite them, because some hooks fix what they find. The recipes work the same from a POSIX shell and from PowerShell.
+From the repository root, `uv sync` creates `.venv` with the `core/` package (`slm_ocr`), the `contract-suite/` package (`slm_ocr_contract`) and the `targets/modal/` package (`slm_ocr_modal`), all installed editable, and the development tools pinned in `uv.lock`. Cargo fetches the Rust dependencies pinned in `Cargo.lock` on first use and builds into `target/`. `just check` and `just hooks` are then the local gate: they are what step 3 asks for. `just check` changes no tracked files (gitignored caches such as `.venv/`, `target/`, `.coverage` and the tool caches may appear); `just hooks` can rewrite them, because some hooks fix what they find. The recipes work the same from a POSIX shell and from PowerShell.
 
 The development tools include [pre-commit](https://pre-commit.com/). Run `uv run pre-commit install` once to run its hooks on every `git commit`: they fix whitespace and line endings, check JSON, YAML and TOML, lint workflows with actionlint, run ruff and `cargo fmt`, and scan the staged changes for secrets with gitleaks. Hooks that need Go fetch it themselves on first use.
 
@@ -70,7 +70,7 @@ actionlint also checks the shell in workflow `run:` steps with shellcheck, but o
 | --- | --- |
 | `just fmt` | Sorts imports and formats Python with ruff, and formats Rust with `cargo fmt`. It and `hooks` are the only recipes that rewrite files. |
 | `just lint` | Runs the ruff linter and checks formatting in both languages, then runs clippy with every warning treated as an error. Fixes nothing. |
-| `just typecheck` | Runs pyright in strict mode over `core/`, `contract-suite/` and `scripts/`. Rust is type-checked as part of `lint` and `test`. |
+| `just typecheck` | Runs pyright in strict mode over `core/`, `contract-suite/`, `scripts/` and `targets/modal/`. Rust is type-checked as part of `lint` and `test`. |
 | `just test` | Runs pytest with a coverage report of the lines and branches not covered, then `cargo test`. |
 | `just check` | Runs every check, Python first (`check-python`: lint, type-check, tests), then Rust (`check-rust`: format check, clippy, tests), stopping at the first failure. Does not run the pre-commit hooks. |
 | `just hooks` | Runs every pre-commit hook on every file, then scans the history of the checked-out commit for secrets. Like `fmt`, it can rewrite files: a hook that fixes a file changes it and fails the recipe. |
@@ -79,6 +79,7 @@ actionlint also checks the shell in workflow `run:` steps with shellcheck, but o
 | `just serve-memory` | Runs the in-memory implementation of the [contract](contracts/README.md) in the foreground, on `127.0.0.1:18010`. |
 | `just contract <base-url>` | Runs the contract suite against the target served at `<base-url>`. Not part of `check`: it needs a running target, such as `just serve-memory` in another terminal. |
 | `just schemathesis <base-url>` | Sends requests generated from the OpenAPI document to the target served at `<base-url>`, and checks the answers against it. Needs a running target, like `contract`. |
+| `just modal-spend` | Prints this month's spend on Modal and what the [budget guard](docs/modal.md) would allow. Spends nothing; asked to, it creates the guard's ledger or changes it. |
 | `just check-release <tag>` | Checks an annotated [release tag](#releases) on the checked-out commit and prints the release's title. |
 | `just release-notes` | Prints the release notes that the commits since the last tag would produce. |
 

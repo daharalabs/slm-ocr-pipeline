@@ -62,6 +62,10 @@ hooks:
 fetch-models:
     uv run --locked slm-ocr models fetch
 
+# Print this month's spend on Modal and what the budget guard allows (spends nothing)
+modal-spend *options:
+    @uv run --locked python -m slm_ocr_modal.spend {{options}}
+
 # Run the engine simulator in the foreground (needs Docker)
 sim:
     docker compose up
