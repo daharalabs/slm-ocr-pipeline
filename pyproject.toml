@@ -61,10 +61,17 @@ typeCheckingMode = "strict"
 [tool.pytest.ini_options]
 minversion = "9.2"
 testpaths = ["core/tests"]
+# Lets tests import the shared support modules that sit beside them.
+pythonpath = ["core/tests"]
+markers = [
+  "simulator: needs the engine simulator, which runs in Docker; added to every test that uses the fixture",
+]
 addopts = [
   "--import-mode=importlib",
   "--strict-markers",
   "--strict-config",
+  # Say why a test was skipped.
+  "-rs",
   "--cov",
   "--cov-report=term-missing",
 ]
