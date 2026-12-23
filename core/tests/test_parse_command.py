@@ -6,11 +6,14 @@ the **simulator**.
 
 import base64
 import json
+import os
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+import tracemalloc
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
@@ -199,6 +202,47 @@ def test_a_refused_document_exits_1_with_the_contracts_code(
     assert engine.asked == []
 
 
+def test_a_file_over_the_limit_is_refused_without_being_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "large.pdf"
+    with path.open("wb") as file:
+        file.truncate(64 * 1024 * 1024)
+
+    tracemalloc.start()
+    try:
+        ran = run(capsys, [*single_stage("http://engine:8000"), "--report", str(path)])
+        _, most_held = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert (ran.code, ran.out) == (1, "")
+    report, error = ran.err.splitlines()
+    assert json.loads(report)["recognition_requests"] == 0
+    assert error == (
+        "slm-ocr: document_too_large: "
+        "the document is 67108864 bytes, more than 10485760"
+    )
+    assert most_held < 32 * 1024 * 1024
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="there are no named pipes")
+def test_a_document_is_read_from_a_pipe(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pipe = tmp_path / "document.pdf"
+    os.mkfifo(pipe)
+    writer = threading.Thread(target=pipe.write_bytes, args=(DOCUMENT,), daemon=True)
+    writer.start()
+
+    with engine_server(read) as engine:
+        ran = run(capsys, [*single_stage(engine.base_url), str(pipe)])
+    writer.join(timeout=10)
+
+    assert ran.code == 0, ran.err
+    Result.model_validate_json(ran.out)
+
+
 def test_a_file_that_cannot_be_read_exits_1(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -299,49 +343,162 @@ def test_the_report_is_one_line_of_json_on_standard_error(
     assert engine.completions[0].headers["authorization"] == "Bearer secret-token"
 
 
-# Runs the command in a process of its own, in which ONNX Runtime writes to the
-# standard error file descriptor as it is imported, as its native logger does
-# where it cannot make out a device of the machine.
-NOISY_ONNXRUNTIME = """
+# Runs the command in a process of its own, in which ``{does}`` is run as ONNX
+# Runtime is imported.
+AS_ONNXRUNTIME_IS_IMPORTED = """
 import importlib.abc, os, sys
 
-class Noisy(importlib.abc.MetaPathFinder):
+class Hook(importlib.abc.MetaPathFinder):
     def find_spec(self, name, path, target=None):
         if name == "onnxruntime":
-            os.write(2, b"[W:onnxruntime:Default] a native warning\\n")
+            {does}
         return None
 
-sys.meta_path.insert(0, Noisy())
+sys.meta_path.insert(0, Hook())
 from slm_ocr.pipeline import cli
 
 sys.exit(cli.main(sys.argv[1:]))
 """
 
 
+def parse_in_a_process(
+    does: str, arguments: Sequence[str]
+) -> subprocess.CompletedProcess[str]:
+    code = AS_ONNXRUNTIME_IS_IMPORTED.format(does=does)
+    return subprocess.run(  # noqa: S603 - this interpreter, on the code above
+        [sys.executable, "-c", code, "parse", *arguments],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
 def test_what_onnxruntime_writes_as_it_is_imported_is_not_the_commands_output(
     document: Path,
 ) -> None:
+    # As its native logger does where it cannot make out a device of the machine.
+    warns = 'os.write(2, b"[W:onnxruntime:Default] a native warning\\n")'
+
     with engine_server(read) as engine:
-        ran = subprocess.run(  # noqa: S603 - this interpreter, on the code above
-            [
-                sys.executable,
-                "-c",
-                NOISY_ONNXRUNTIME,
-                "parse",
-                *single_stage(engine.base_url),
-                "--report",
-                str(document),
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=60,
+        ran = parse_in_a_process(
+            warns, [*single_stage(engine.base_url), "--report", str(document)]
         )
 
     assert ran.returncode == 0, ran.stderr
     [line] = ran.stderr.splitlines()
     assert json.loads(line)["profile"] == "glm-ocr"
     Result.model_validate_json(ran.stdout)
+
+
+def test_an_onnxruntime_that_cannot_be_imported_says_why(document: Path) -> None:
+    fails = 'raise ImportError("no ONNX Runtime here")'
+
+    ran = parse_in_a_process(
+        fails, [*single_stage("http://engine:8000"), str(document)]
+    )
+
+    assert (ran.returncode, ran.stdout) == (1, "")
+    assert "ImportError: no ONNX Runtime here" in ran.stderr
+
+
+# The console script, beside the interpreter that runs the tests.
+SLM_OCR = Path(sys.executable).with_name("slm-ocr")
+
+
+def parse_without_standard_error(
+    arguments: Sequence[str],
+) -> subprocess.CompletedProcess[str]:
+    """``slm-ocr parse`` as a shell runs it with ``2>&-``."""
+    shell = ["/bin/sh", "-c", 'exec "$@" 2>&-', "sh"]
+    return subprocess.run(  # noqa: S603 - the project's own script
+        [*shell, str(SLM_OCR), "parse", *arguments],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="it closes a descriptor with sh")
+def test_without_standard_error_the_result_is_still_written_and_alone(
+    document: Path, tmp_path: Path
+) -> None:
+    output = tmp_path / "result.json"
+
+    with engine_server(read) as engine:
+        options = [*single_stage(engine.base_url), "--report"]
+        printed = parse_without_standard_error([*options, str(document)])
+        saved = parse_without_standard_error(
+            [*options, "--output", str(output), str(document)]
+        )
+
+    assert (printed.returncode, saved.returncode, saved.stdout) == (0, 0, "")
+    Result.model_validate_json(printed.stdout)  # No report ahead of it.
+    Result.model_validate_json(output.read_bytes())
+
+
+@pytest.mark.skipif(os.name != "posix", reason="it closes a descriptor with sh")
+@pytest.mark.parametrize(
+    ("arguments", "exit_code"),
+    [
+        (["--report", "{text}"], 1),
+        (["{absent}"], 1),
+        (["--concurrency", "0", "{document}"], 2),
+        (["--unknown", "{document}"], 2),
+    ],
+    ids=["a failed parse", "no such file", "a wrong value", "an unknown flag"],
+)
+def test_without_standard_error_nothing_meant_for_it_is_on_standard_output(
+    arguments: list[str], exit_code: int, document: Path, tmp_path: Path
+) -> None:
+    places = {
+        "document": document,
+        "text": CONTRACT_DOCUMENTS / "text-named.pdf",
+        "absent": tmp_path / "absent.pdf",
+    }
+    given = [argument.format(**places) for argument in arguments]
+
+    ran = parse_without_standard_error([*single_stage("http://engine:8000"), *given])
+
+    assert (ran.returncode, ran.stdout) == (exit_code, "")
+
+
+@contextmanager
+def no_standard_error(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
+    """This process as one started with ``2>&-``, for the coverage that a
+    process of its own does not give."""
+    kept = os.dup(2)
+    os.close(2)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(sys, "stderr", None)
+            yield
+    finally:
+        os.dup2(kept, 2)
+        os.close(kept)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "exit_code"),
+    [(["--report"], 1), (["--concurrency", "0"], 2)],
+    ids=["a failed parse", "a wrong value"],
+)
+def test_nothing_is_said_where_there_is_no_standard_error(
+    arguments: list[str],
+    exit_code: int,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    refused_document = str(CONTRACT_DOCUMENTS / "text-named.pdf")
+
+    with no_standard_error(monkeypatch):
+        ran = run(
+            capsys,
+            [*single_stage("http://engine:8000"), *arguments, refused_document],
+        )
+
+    assert (ran.code, ran.out) == (exit_code, "")
 
 
 def test_headers_of_the_variable_are_one_a_line(
@@ -437,6 +594,10 @@ def arguments_of(flags: Mapping[str, str]) -> list[str]:
         (["--engine-url", "engine:8000", "{file}"], "--engine-url: not an http"),
         (["--engine-url", "http://", "{file}"], "--engine-url: not an http"),
         (["--engine-url", "http://h:port", "{file}"], "--engine-url: not an http"),
+        (["--engine-url", "http://h:99999", "{file}"], "--engine-url: its port is not"),
+        (["--engine-url", "http://h:65536", "{file}"], "--engine-url: its port is not"),
+        (["--engine-url", "http://h:0", "{file}"], "--engine-url: its port is not"),
+        (["--engine-url", "http://h:-1", "{file}"], "--engine-url: its port is not"),
         (["--model", "", "{file}"], "--model: "),
         (["--engine-header", "secret-token", "{file}"], "given as 'Name: value'"),
         (["--engine-header", "a b: secret-token", "{file}"], "given as"),
@@ -445,7 +606,30 @@ def arguments_of(flags: Mapping[str, str]) -> list[str]:
             ["--engine-header", "Key: a", "--engine-header", "key: b", "{file}"],
             "the header 'key' is given twice",
         ),
-        (["--models-dir", "somewhere", "{file}"], "would do nothing: models_dir"),
+        (["--models-dir", "somewhere", "{file}"], "would do nothing: --models-dir\n"),
+        # What is not recognised is named only if it is a flag, and by no more
+        # than that, as the rest can be a header's secret.
+        (
+            ["{file}", "--engine-headers", "Authorization: Bearer secret-token"],
+            "unrecognized arguments: --engine-headers\n",
+        ),
+        (  # The quotes forgotten.
+            ["{file}", "--engine-header", "Authorization:", "Bearer", "secret-token"],
+            "unrecognized arguments: (not shown)\n",
+        ),
+        (
+            ["{file}", "--header=Authorization: Bearer secret-token"],
+            "unrecognized arguments: --header\n",
+        ),
+        (
+            ["{file}", "--engine-head", "Authorization: Bearer secret-token"],
+            "unrecognized arguments: --engine-head\n",
+        ),
+        (  # The quotes around the flag too.
+            ["{file}", "--engine-header Authorization: Bearer secret-token"],
+            "unrecognized arguments: --engine-header\n",
+        ),
+        (["--report=secret-token", "{file}"], "--report: ignored explicit argument\n"),
     ],
 )
 def test_a_wrong_command_line_exits_2_with_the_usage(
@@ -462,6 +646,28 @@ def test_a_wrong_command_line_exits_2_with_the_usage(
     assert ran.err.startswith("usage: slm-ocr")
     assert said in ran.err
     assert "secret-token" not in ran.err
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--engine-header", "X-Key: secret-token", "parse"],
+        ["--engine-header=X-Key: secret-token", "parse"],
+        ["--engine-header", "Authorization:", "Bearer", "secret-token", "parse"],
+        ["models", "--engine-header", "X-Key: secret-token", "fetch"],
+    ],
+)
+def test_an_option_ahead_of_its_command_exits_2_without_its_value(
+    arguments: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(arguments)
+
+    captured = capsys.readouterr()
+    assert (stopped.value.code, captured.out) == (2, "")
+    assert "invalid choice (choose from " in captured.err
+    assert "secret-token" not in captured.err
+    assert "Authorization" not in captured.err
 
 
 @pytest.mark.parametrize("missing", ["--engine-url", "--model", "--profile"])

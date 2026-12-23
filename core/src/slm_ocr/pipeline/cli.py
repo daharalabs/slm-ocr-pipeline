@@ -15,11 +15,12 @@ import asyncio
 import math
 import os
 import re
+import stat
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, NoReturn, TextIO, cast
 
 import httpx
 from pydantic import SecretStr, ValidationError
@@ -27,17 +28,25 @@ from pydantic import SecretStr, ValidationError
 from slm_ocr.engine import EngineError, EngineTimeoutError, check_headers
 from slm_ocr.pipeline import models
 from slm_ocr.pipeline.config import PipelineConfig, Shape
+from slm_ocr.pipeline.documents import MAX_DOCUMENT_BYTES, DocumentConfig
 from slm_ocr.pipeline.profiles import profile_names
 
 # Imported by ``_pipeline`` when a parse is made, and here only for its types.
 if TYPE_CHECKING:
     from slm_ocr.pipeline.parsing import ParseOutcome, Pipeline
 
+# For the help, so that it says what a parse does when nothing is given.
+_DOCUMENT_DEFAULTS = DocumentConfig()
+_PIPELINE_DEFAULTS = PipelineConfig.model_fields
+
 # By ``Outcome``.
 _EXIT_CODES = {"succeeded": 0, "partial": 3, "failed": 1}
 
 # The characters of an HTTP header's name (RFC 9110, a token).
 _HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+
+# As much of an argument as names a flag.
+_FLAG_NAME = re.compile(r"--[A-Za-z][A-Za-z-]*")
 
 
 def _integer(value: str) -> int:
@@ -70,6 +79,9 @@ def _engine_url(value: str) -> str:
         raise ValueError(wrong) from None
     if url.scheme not in ("http", "https") or not url.host:
         raise ValueError(wrong)
+    # ``httpx`` takes any number, and the socket refuses it in mid-parse.
+    if url.port is not None and not 0 < url.port <= 65535:
+        raise ValueError("its port is not between 1 and 65535")
     return value
 
 
@@ -153,7 +165,7 @@ _SETTINGS = (
         str,
         ("shape",),
         "SHAPE",
-        f"{' or '.join(Shape)} (default: {Shape.TWO_STAGE})",
+        f"{' or '.join(Shape)} (default: {_PIPELINE_DEFAULTS['shape'].default})",
     ),
     _Setting(
         "--concurrency",
@@ -161,7 +173,8 @@ _SETTINGS = (
         _integer,
         ("concurrency",),
         "N",
-        "the most recognition requests in flight (default: 32)",
+        "the most recognition requests in flight "
+        f"(default: {_PIPELINE_DEFAULTS['concurrency'].default})",
     ),
     _Setting(
         "--dpi",
@@ -169,7 +182,8 @@ _SETTINGS = (
         _number,
         ("documents", "dpi"),
         "DPI",
-        "the resolution a PDF page is rendered at (default: 200)",
+        "the resolution a PDF page is rendered at "
+        f"(default: {_DOCUMENT_DEFAULTS.dpi:g})",
     ),
     _Setting(
         "--max-long-side",
@@ -177,7 +191,8 @@ _SETTINGS = (
         _integer,
         ("documents", "max_long_side"),
         "PIXELS",
-        "the most pixels the longer side of a page image has (default: 3500)",
+        "the most pixels the longer side of a page image has "
+        f"(default: {_DOCUMENT_DEFAULTS.max_long_side})",
     ),
     _Setting(
         "--max-pages",
@@ -185,7 +200,7 @@ _SETTINGS = (
         _integer,
         ("documents", "max_pages"),
         "N",
-        "refuse a document with more pages (default: 500)",
+        f"refuse a document with more pages (default: {_DOCUMENT_DEFAULTS.max_pages})",
     ),
     _MODELS_DIR,
     _Setting(
@@ -212,8 +227,48 @@ VARIABLES = (
 """Every variable that configures ``parse``."""
 
 
+def _standard_error() -> TextIO | None:
+    """``sys.stderr``, which is ``None`` in a process started with it closed, as
+    by ``2>&-``."""
+    return sys.stderr
+
+
+def _say(line: str) -> None:
+    """Write ``line`` to standard error, if there is one. ``print`` would write
+    it to standard output if given ``None``."""
+    if (stream := _standard_error()) is not None:
+        print(line, file=stream)
+
+
+def _flush_standard_error() -> None:
+    if (stream := _standard_error()) is not None:
+        stream.flush()
+
+
+def _without_typed_text(message: str) -> str:
+    """``message``, a usage error, without what ``argparse`` quotes in it of the
+    command line."""
+    before, found, after = message.partition("invalid choice: ")
+    if found:
+        # The choices are argparse's own, and come last.
+        choices = after.rpartition("(choose from ")[2]
+        return f"{before}invalid choice (choose from {choices}"
+    before, found, _ = message.partition("ignored explicit argument")
+    return before + found
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    """A parser whose errors quote nothing that was typed and not recognised, as
+    any of it can be a header's secret. Its subparsers are of this class too."""
+
+    def error(self, message: str) -> NoReturn:
+        if _standard_error() is None:
+            sys.exit(2)  # ``argparse`` would write the usage to standard output.
+        super().error(_without_typed_text(message))
+
+
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _ArgumentParser(
         prog="slm-ocr",
         description="Turn documents into Markdown and elements.",
         allow_abbrev=False,
@@ -289,7 +344,7 @@ def _fetch(arguments: argparse.Namespace, transport: httpx.BaseTransport | None)
     try:
         directory = models.fetch_layout_model(arguments.models_dir, transport=transport)
     except (models.ModelError, OSError) as error:
-        print(f"slm-ocr: {error}", file=sys.stderr)
+        _say(f"slm-ocr: {error}")
         return 1
     print(directory)
     return 0
@@ -397,7 +452,13 @@ def _faults(error: ValidationError, sources: Mapping[tuple[str, ...], str]) -> s
     for fault in error.errors(include_input=False, include_url=False):
         source = sources.get(tuple(str(part) for part in fault["loc"]))
         message = fault["msg"].removeprefix("Value error, ")
-        faults.append(f"{source}: {message}" if source else message)
+        if source:
+            message = f"{source}: {message}"
+        else:
+            # A fault of the whole configuration names fields. Of those only
+            # this one can come from the command, by its flag.
+            message = message.replace(_MODELS_DIR.key[0], _MODELS_DIR.flag)
+        faults.append(message)
     return "; ".join(faults)
 
 
@@ -415,21 +476,36 @@ def _pipeline() -> "type[Pipeline]":
     holds its own output: the parse report and why it failed. An import that
     fails still raises.
     """
-    sys.stderr.flush()
-    kept = os.dup(2)
+    _flush_standard_error()
     try:
-        with Path(os.devnull).open("wb") as nowhere:
-            os.dup2(nowhere.fileno(), 2)
+        kept = os.dup(2)
+    except OSError:  # It is closed, so there is nothing to keep clean.
+        kept = None
+    try:
+        if kept is not None:
+            with Path(os.devnull).open("wb") as nowhere:
+                os.dup2(nowhere.fileno(), 2)
         from slm_ocr.pipeline.parsing import Pipeline
     finally:
-        sys.stderr.flush()
-        os.dup2(kept, 2)
-        os.close(kept)
+        if kept is not None:
+            _flush_standard_error()
+            os.dup2(kept, 2)
+            os.close(kept)
     return Pipeline
 
 
+def _document(path: Path) -> bytes | int:
+    """The bytes of the document at ``path``, or for a file over the limit only
+    its size, so that it is not read. A pipe or a device has no size to go by,
+    and is read."""
+    status = path.stat()
+    if stat.S_ISREG(status.st_mode) and status.st_size > MAX_DOCUMENT_BYTES:
+        return status.st_size
+    return path.read_bytes()
+
+
 async def _parsed(
-    pipeline_type: "type[Pipeline]", options: _Options, data: bytes
+    pipeline_type: "type[Pipeline]", options: _Options, document: bytes | int
 ) -> "ParseOutcome":
     async with pipeline_type(options.config) as pipeline:
         if options.wait_ready is not None:
@@ -439,17 +515,19 @@ async def _parsed(
                 raise _CannotParseError(str(error)) from error  # It says "not ready".
             except EngineError as error:
                 raise _CannotParseError(f"the engine was not ready: {error}") from error
-        return await pipeline.parse(data)
+        if isinstance(document, int):
+            return pipeline.refuse_size(document)
+        return await pipeline.parse(document)
 
 
 def _parse(arguments: argparse.Namespace, transport: httpx.BaseTransport | None) -> int:
     options = _options(arguments)
     try:
-        data = arguments.file.read_bytes()
-        outcome = asyncio.run(_parsed(_pipeline(), options, data))
+        document = _document(arguments.file)
+        outcome = asyncio.run(_parsed(_pipeline(), options, document))
         _write(arguments, options, outcome)
     except (_CannotParseError, models.ModelError, OSError) as error:
-        print(f"slm-ocr: {error}", file=sys.stderr)
+        _say(f"slm-ocr: {error}")
         return 1
     return _EXIT_CODES[outcome.outcome]
 
@@ -460,11 +538,9 @@ def _write(
     """Write what was asked for of ``outcome``: the report, and the result and
     its Markdown, or for a failed parse, which has no result, the error."""
     if options.report:
-        print(outcome.report.model_dump_json(), file=sys.stderr)
+        _say(outcome.report.model_dump_json())
     if outcome.error is not None:
-        print(
-            f"slm-ocr: {outcome.error.code}: {outcome.error.message}", file=sys.stderr
-        )
+        _say(f"slm-ocr: {outcome.error.code}: {outcome.error.message}")
     if outcome.result is None:
         return
     if arguments.markdown is not None:
@@ -486,5 +562,11 @@ def main(
     A wrong command line exits with status 2. ``transport`` takes the place of
     the network in tests of ``models fetch``.
     """
-    arguments = _parser().parse_args(argv)
+    parser = _parser()
+    arguments, unknown = parser.parse_known_args(argv)
+    if unknown:
+        names = [
+            flag.group() for argument in unknown if (flag := _FLAG_NAME.match(argument))
+        ]
+        parser.error(f"unrecognized arguments: {' '.join(names) or '(not shown)'}")
     return arguments.run(arguments, transport)

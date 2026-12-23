@@ -59,7 +59,7 @@ Flags and `SLM_OCR_*` variables, and nothing else. A flag wins over its variable
 
 `--output`, `--markdown` and the document itself have no variable.
 
-- **Headers can be secrets**, such as the credentials of an authenticating proxy, so prefer the variable, which holds one header a line and keeps them off the command line. If any `--engine-header` is given, the variable is not read. A value is never quoted in an error, and the report masks every one.
+- **Headers can be secrets**, such as the credentials of an authenticating proxy, so prefer the variable, which holds one header a line and keeps them off the command line. If any `--engine-header` is given, the variable is not read. A value is never quoted in an error, and the report masks every one. An argument the command does not recognise can be a header that was mistyped or not quoted, so it is named by its flag alone, or not at all.
 - **A single-stage pipeline** detects no layout and crops nothing, so it refuses `--models-dir`. `SLM_OCR_MODELS_DIR` can stay set: a single-stage parse does not read it.
 - **`--wait-ready`** is for a **cold start**. It asks the engine's `GET /health` each second, through connection errors and server errors, until it answers with success. It gives up once the next question would be later than the given time, so it can return up to a second early, and at once on a 4xx other than 408 and 429.
 - **Retries.** A request is sent again, up to four times in all, after a connection error or a 429, 502, 503 or 504. Timeouts and retries are not configurable from the command.
@@ -95,7 +95,7 @@ A region whose label mapping has `kind = None` is not sent to the recogniser and
 
 ## The parse report
 
-`--report` writes one line of JSON to standard error, for a failed parse too, ahead of its error. It holds the package version, the profile, the layout model's revision (`null` if the layout model did not run), the configuration with secrets removed, the seconds spent in each stage, the counts of pages, regions, requests and retries, each failed region and why, and each page's triage signals. It holds no text of the document. The stages run side by side, so their sum can be more than the total.
+`--report` writes one line of JSON to standard error, for a failed parse too, ahead of its error. It holds the package version, the profile, the layout model's revision (`null` if the layout model did not run), the configuration with secrets removed, the seconds spent in each stage, the counts of pages, regions, requests and retries, each failed region and why, and each page's triage signals. It holds no text of the document. The stages run side by side, so their sum can be more than the total. No report is written when no parse was made, as when the file cannot be read, the weights are missing or the engine was not ready in time.
 
 ## What the Markdown is safe against
 

@@ -52,6 +52,7 @@ from slm_ocr.pipeline.documents import (
     ErrorCode,
     PageImage,
     open_document,
+    too_large,
 )
 from slm_ocr.pipeline.engine_recogniser import EngineRecogniser
 from slm_ocr.pipeline.layout import LayoutDetector, Region, postprocess
@@ -317,6 +318,13 @@ class Pipeline:
             f"recognition failed for all {len(failed)} elements{sent}; "
             f"the first: {failed[0].message}",
         )
+
+    def refuse_size(self, size: int) -> ParseOutcome:
+        """What ``parse`` gives for a document of ``size`` bytes, which has to
+        be more than ``MAX_DOCUMENT_BYTES``, for a caller that has not read it.
+        """
+        error = too_large(size)
+        return self._failed(_Tally(), error.code, str(error))
 
     def _failed(self, tally: _Tally, code: ErrorCode, message: str) -> ParseOutcome:
         error = ParseError(code=code, message=message)
