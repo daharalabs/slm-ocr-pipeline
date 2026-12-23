@@ -247,3 +247,31 @@ def test_a_first_paragraph_of_more_than_one_line_is_refused(
     repository.tag("v0.4.0", message)
 
     assert_refused(repository.check("v0.4.0"), "v0.4.0 spans more than one line")
+
+
+@pytest.mark.parametrize("path", ["core/pyproject.toml", "services/api/Cargo.toml"])
+def test_a_version_bumped_but_not_committed_is_refused(
+    repository: Repository, path: str
+) -> None:
+    repository.commit({path: FILES[path].replace("0.4.0", "0.3.0")})
+    repository.tag("v0.4.0", "v0.4.0")
+    (repository.root / path).write_text(FILES[path], encoding="utf-8")
+
+    assert_refused(
+        repository.check("v0.4.0"),
+        f"::error file={path}::version is 0.3.0, but the tag is v0.4.0.",
+    )
+
+
+def test_a_crate_that_is_staged_but_not_committed_is_not_read(
+    repository: Repository,
+) -> None:
+    repository.tag("v0.4.0", "v0.4.0")
+    manifest = repository.root / "services/new/Cargo.toml"
+    manifest.parent.mkdir()
+    manifest.write_text('[package]\nname = "new"\nversion = "0.0.1"\n', "utf-8")
+    repository.git("add", "--all")
+
+    result = repository.check("v0.4.0")
+
+    assert result.returncode == 0, result.stderr

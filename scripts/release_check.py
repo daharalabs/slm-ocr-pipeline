@@ -3,9 +3,10 @@
     python3 scripts/release_check.py vX.Y.Z
 
 Run at the repository root with the tagged commit checked out. The tag must be
-annotated, its subject (the title) must start with the tag's name, and
-`core/pyproject.toml` and every tracked `Cargo.toml` with a version of its own
-must hold the tag's version. The title goes to standard output; everything
+annotated, the first line of its message (the title) must start with the tag's
+name, and, as committed, `core/pyproject.toml` and every `Cargo.toml` with a
+version of its own must hold the tag's version. The title goes to standard
+output; everything
 else goes to standard error, failures as GitHub Actions annotations.
 
 Only the standard library is used, so the release workflow needs no
@@ -16,7 +17,8 @@ import re
 import subprocess
 import sys
 import tomllib
-from pathlib import Path
+from pathlib import PurePosixPath
+from typing import Any
 
 
 def git(*arguments: str) -> str:
@@ -57,19 +59,24 @@ def read_title(tag: str) -> str:
             f"the subject of the tag is '{subject}'; it must start with {tag}, "
             "followed by a colon or a space, or be the tag's name alone."
         )
-    # The versions are read from the working tree, so it must be the tag's.
+    # The versions are read from HEAD, so it must be the tag's commit.
     if git("rev-parse", f"{ref}^{{commit}}") != git("rev-parse", "HEAD"):
         raise ValueError(f"{tag} does not point at the checked-out commit.")
     return subject
 
 
+def committed_toml(path: str) -> dict[str, Any]:
+    return tomllib.loads(git("show", f"HEAD:{path}"))
+
+
 def declared_versions() -> list[tuple[str, str]]:
-    """Each versioned file, with the version it holds."""
+    """Each versioned file, with the version it holds at HEAD. The working tree
+    is not read: an uncommitted change is not part of the tag."""
     core = "core/pyproject.toml"
-    found = [(core, tomllib.loads(Path(core).read_text("utf-8"))["project"]["version"])]
-    manifests = git("ls-files", "-z", "--", ":(glob)**/Cargo.toml")
-    for path in filter(None, manifests.split("\0")):
-        manifest = tomllib.loads(Path(path).read_text("utf-8"))
+    found = [(core, committed_toml(core)["project"]["version"])]
+    files = git("ls-tree", "-r", "-z", "--name-only", "HEAD").split("\0")
+    for path in (f for f in files if PurePosixPath(f).name == "Cargo.toml"):
+        manifest = committed_toml(path)
         for table in (manifest, manifest.get("workspace", {})):
             version = table.get("package", {}).get("version")
             # `version.workspace = true` is a table: the version it takes is
