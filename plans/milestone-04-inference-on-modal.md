@@ -70,7 +70,7 @@ Answered by the owner on 2026-12-23: each as recommended.
 4. **What the $50 counts.** Recommended: metered cost before credits, which is what Modal's workspace budget limits and what D16's "roughly $80–130 before free credits" counts. The alternative, billed cost after the $30 credit, would let up to $80 of compute through in a month.
 5. **D17 and this milestone.** Recommended: no `modal deploy` in milestone 4; every run is an ephemeral app that the launcher stops (C52). The first deploy waits for a release tag and your approval, as D17 says, and nothing before milestone 6 needs one.
 6. **Engine images and ADR 0005.** The engine images are pulled unmodified from their publishers and not redistributed by the project, but they carry NVIDIA's CUDA libraries (NVIDIA's container and toolkit licences, not permissive), FFmpeg under the LGPL-2.1 (Ubuntu's package and vLLM's required `opencv-python-headless`), which C17 kept out of the pipeline, and, in vLLM 0.35.0's amd64 image, CRIU under the GPL-2.0. No GPU engine runs without CUDA. Recommended: a third amendment to [ADR 0005](../docs/adr/0005-licence-and-terms-constraints.md), made with this breakdown: a third-party engine image used unmodified, pulled from its publisher at a pinned digest and never redistributed by the project, is allowed whatever it bundles; its notable contents are recorded in `NOTICE`, which 4.3 does when it picks and pins the images; what the project itself ships keeps the rule.
-7. **The GPU.** Recommended: L4 only (C54): the cheapest GPU on Modal with bfloat16 and enough memory for both recognisers at their context lengths (Qwen 3.5 4B is about 9.3 GB of weights; its KV cache for one 20,480-token sequence is about 640 MiB, as only 8 of its 32 layers use full attention). The reference serves on an A100 80GB, at 3.6 times the price a second; milestone 10 can add an A100 run where a comparison with the reference needs it. A new row, V26, records this.
+7. **The GPU.** Recommended: L4 only (C54): the cheapest GPU on Modal with bfloat16 and enough memory for both recognisers at their context lengths (Qwen 3.5 4B is about 9.3 GB of weights; its KV cache for one 20,480-token sequence is about 640 MiB, as only 8 of its 32 layers use full attention). The reference serves on an A100 80GB, at 3.6 times the price a second; milestone 10 can add an A100 run where a comparison with the reference needs it. A new row, V28, records this.
 8. **Batching flags.** Recommended: the engines' defaults now, and the reference's `--max-num-batched-tokens 262144 --max-num-seqs 512` reproduced in milestone 11 as the "before" of P3's experiment (D2). Reproducing them now risks an engine that does not start on an L4, since vLLM sizes its memory profile from the batched-token limit.
 9. **`@modal.web_server` or `@app.server`.** Recommended: `web_server` (C56), whose waiting behaviour on a cold start is documented. Modal's current examples use `@app.server`, which answers 503 when no container is live.
 10. **Qwen's reasoning parser.** The reference passes `--reasoning-parser qwen3`. With thinking off it should change nothing, but if the model ever writes thinking without the closing tag, the parser could move the whole answer out of `content`. Recommended: leave it off, with a test in 4.6 that no answer starts with a thinking block.
@@ -177,7 +177,7 @@ Spends nothing. Needs 4.1. May run beside 4.2 and 4.4.
 - `timeline`, the container side (C60): the wrapper that starts the engine as a child process, passes its output through, checks the weights' marker before it starts the engine, records its points and writes them to the `modal.Dict`.
 - Pick the current releases of vLLM and SGLang and pin their images by digest, after confirming from their release notes that they serve both recognisers' architectures; record the images' licences and notable contents.
 - Add each pinned image to `NOTICE`, by digest, with its notable contents, as ADR 0005's amendment for engine images asks (owner question 6): for vLLM's, NVIDIA's CUDA base under NVIDIA's container licence, FFmpeg from Ubuntu and from `opencv-python-headless`, and CRIU (GPL-2.0, with its library under LGPL-2.1) on amd64.
-- Rows V25 (engine settings) and V26 (an L4 instead of an A100 80GB) were added as planned by the breakdown's pull request (D34); keep them current with what this task defines.
+- Rows V27 (engine settings) and V28 (an L4 instead of an A100 80GB) were added as planned by the breakdown's pull request (D34); keep them current with what this task defines.
 
 **Accept when**
 - For each engine, the command line has the context length, one image and no video per prompt, prefix caching and the multimodal processor cache off, no speculative decoding or multi-token prediction, no `--trust-remote-code`, the served name, and, for Qwen, thinking off; a test fails on any flag it does not expect.
@@ -185,7 +185,7 @@ Spends nothing. Needs 4.1. May run beside 4.2 and 4.4.
 - With `MODAL_SERVER_URL` at a closed port, every app builds, and a test reads from the specifications that `min_containers` is unset, `buffer_containers` is 0, `max_containers` is 1, `scaledown_window` is 60, the GPU is `L4` with no fallback, proxy authentication is required and the weights are mounted read-only.
 - Every image names its digest, and its environment holds the variables of C58.
 - With a small local HTTP server as the engine, the wrapper records its points in order, passes the engine's exit status on, and refuses to start the engine when the marker is missing or names another manifest.
-- Rows V25 and V26 match what this task defines, and `NOTICE` names each engine image by its digest with its notable contents.
+- Rows V27 and V28 match what this task defines, and `NOTICE` names each engine image by its digest with its notable contents.
 
 ## 4.4 The engine client behind Modal's proxy
 
@@ -211,7 +211,7 @@ Spends GPU: planned about 45 minutes of container time, $0.79; ceiling two 60-mi
 - Check that GLM-OCR's prompt tokens for a page at the cap match the image tokens of C59 (6,045 for an A4 page), which settles the reading of the processor in "The context-length check".
 - Check that a request without proxy credentials gets 401 and starts no container, and that the container stops within the scale-down window after the last request.
 - Compare the session's cost in Modal's billing with the guard's ceiling.
-- `docs/modal.md`: the engine, its versions, the commands, the timeline and what it cost. Move rows V2, V25 (for GLM-OCR on vLLM) and V26 to in place; add to V8 and V9 that GLM-OCR is served on vLLM; add to V13 that the engines require proxy authentication.
+- `docs/modal.md`: the engine, its versions, the commands, the timeline and what it cost. Move rows V2, V27 (for GLM-OCR on vLLM) and V28 to in place; add to V8 and V9 that GLM-OCR is served on vLLM; add to V13 that the engines require proxy authentication.
 
 **Accept when**
 - `slm-ocr parse` through Modal exits 0 for each fixture in each shape, and its output validates against `result.v1`; the Markdown and the command are committed under `results/smoke/`. This is the milestone's first exit evidence for this engine.
@@ -230,7 +230,7 @@ Spends GPU: planned about 45 minutes, $0.79; ceiling $2.12. Runs only after the 
 - As 4.5, for `vllm-qwen3.5-4b`, with the Qwen profile.
 - P5 on a real engine: a single-stage parse of a square page image at the 3,500 px cap, which needs the full context length.
 - Record the cut-off rate at `max_tokens` 8,192, as C23's note asks, and change the profile only if a real answer shows the need, with the reason in the profile's comments.
-- Move V25 to in place for Qwen; add to V8 that both recognisers are served on real engines; add to V21 that Qwen's profile has run on a real engine.
+- Move V27 to in place for Qwen; add to V8 that both recognisers are served on real engines; add to V21 that Qwen's profile has run on a real engine.
 
 **Accept when**
 - The acceptance criteria of 4.5 that concern a parse, the smoke results and the cold-start files hold for this engine.
@@ -246,7 +246,7 @@ Spends GPU: planned about 45 minutes, $0.79; ceiling $2.12. Runs only after the 
 - As 4.5, for `sglang-glm-ocr`.
 - Confirm SGLang's `/health` answers success only once the engine serves, as the client's readiness check expects. Its source says the port refuses connections while the model loads, `/health` answers 503 until warm-up ends, and, when idle, each `/health` runs a one-token generation; the wrapper's and the client's polling must not keep the container from scaling down. If any of that is wrong on the real engine, the pull request says what was used instead.
 - SGLang refuses a request whose prompt plus `max_tokens` passes the context length (C59): check that no fixture request was refused for it.
-- Move V25 to in place for SGLang; add to V9 that SGLang serves GLM-OCR, with PaddleOCR-VL-1.6 on both engines planned for milestone 10.
+- Move V27 to in place for SGLang; add to V9 that SGLang serves GLM-OCR, with PaddleOCR-VL-1.6 on both engines planned for milestone 10.
 
 **Accept when**
 - The acceptance criteria of 4.5 that concern a parse, the smoke results and the cold-start files hold for this engine.
@@ -256,7 +256,7 @@ Spends GPU: planned about 45 minutes, $0.79; ceiling $2.12. Runs only after the 
 ## 4.8 Close the milestone
 
 **Do**
-- Check every deviation this milestone introduced has its row, with its status current (D29, D34): V2 in place; V8, V9, V13, V16 and V21 updated; V25 and V26 added and in place.
+- Check every deviation this milestone introduced has its row, with its status current (D29, D34): V2 in place; V8, V9, V13, V16 and V21 updated; V27 and V28 added and in place.
 - `docs/modal.md`: a table of the three engines' cold-start timelines, with hardware, versions and commands, and the milestone's actual spend against this file's estimate.
 - Update the README's status and link `docs/modal.md`.
 - Mark this file's tasks done, then set the version (owner question 11) in `core/pyproject.toml` and `services/api/Cargo.toml` and update `uv.lock` and `Cargo.lock`, following `CONTRIBUTING.md`'s release steps. `contract-suite/` and `targets/modal/` stay at `0.0.0`.
