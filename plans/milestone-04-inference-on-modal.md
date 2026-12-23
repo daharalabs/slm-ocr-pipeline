@@ -2,26 +2,34 @@
 
 | | |
 |---|---|
-| Version | v1 draft — 2026-12-23 (not yet agreed by the owner) |
+| Version | v1 — 2026-12-23 (agreed by the owner) |
 | Goal | Real **recognisers** behind real **engines**, at zero cost when idle |
-| Exit evidence | `slm-ocr parse <file>` returns real Markdown through an engine on Modal, for each of vLLM with GLM-OCR, vLLM with Qwen 3.5 4B and SGLang with GLM-OCR; a recorded **cold-start** timeline (container start, weights loaded, engine ready, first token) for each of the three; `v0.4.0` tagged (see owner question 11 on the number) |
+| Exit evidence | `slm-ocr parse <file>` returns real Markdown through an engine on Modal, for each of vLLM with GLM-OCR, vLLM with Qwen 3.5 4B and SGLang with GLM-OCR; a recorded **cold-start** timeline (container start, weights loaded, engine ready, first token) for each of the three; the milestone's release tagged, with the next minor version in the order milestones close (owner question 11) |
 | Real GPU | Planned about $2.40, ceiling about $6.50 (arithmetic in "What it costs"); inside the milestone plan's $5–10, the $50 monthly budget (D16) and the Starter plan's $30 monthly credit. Every task that spends runs only after the owner approves it in that session. |
 
 This milestone is track B of the two tracks the owner agreed on 2026-12-23 (track A: milestones 7 → 8 → 9 → 12, no GPU; track B: 4 → 5 → 6 → 10 → 11, on Modal). Tasks run in the order of the table. 4.1 comes first, because it adds the package the others build in and the budget guard every spending task goes through. After 4.1, tasks 4.2, 4.3 and 4.4 do not depend on each other and may run side by side; 4.4 does not even need 4.1. 4.5 is the first task to start a GPU and needs all three. 4.6 and 4.7 each need 4.5 and may run side by side, each in its own approved session. 4.8 closes the milestone. Each task is one GitHub issue and one pull request. Decision IDs (D16, …) refer to `plans/01-decisions.md`, defect IDs (S1, …) to `plans/00-reference-analysis.md`, section 5, row IDs (V2, …) to `docs/deviations.md`, and C16–C30 to the [milestone 3 breakdown](milestone-03-pipeline.md).
 
 | Task | Issue | Spends | Status |
 |---|---|---|---|
-| 4.0 Write the milestone 4 task breakdown | #65 | No | Draft |
-| 4.1 The Modal package and the budget guard | | No | |
-| 4.2 Weights on a Modal Volume, pinned and checked | | CPU only, about $0.03 | |
-| 4.3 Engine definitions, GPU-free | | No | |
-| 4.4 The engine client behind Modal's proxy | | No | |
-| 4.5 vLLM serving GLM-OCR on Modal | | GPU, about $0.80 (ceiling $2.12) | |
-| 4.6 vLLM serving Qwen 3.5 4B on Modal | | GPU, about $0.80 (ceiling $2.12) | |
-| 4.7 SGLang serving GLM-OCR on Modal | | GPU, about $0.80 (ceiling $2.12) | |
-| 4.8 Close the milestone | | No | |
+| 4.0 Write the milestone 4 task breakdown | #65 | No | In review |
+| 4.1 The Modal package and the budget guard | #72 | No | Open |
+| 4.2 Weights on a Modal Volume, pinned and checked | #74 | CPU only, about $0.03 | Open |
+| 4.3 Engine definitions, GPU-free | #75 | No | Open |
+| 4.4 The engine client behind Modal's proxy | #76 | No | Open |
+| 4.5 vLLM serving GLM-OCR on Modal | #77 | GPU, about $0.80 (ceiling $2.12) | Open |
+| 4.6 vLLM serving Qwen 3.5 4B on Modal | #78 | GPU, about $0.80 (ceiling $2.12) | Open |
+| 4.7 SGLang serving GLM-OCR on Modal | #79 | GPU, about $0.80 (ceiling $2.12) | Open |
+| 4.8 Close the milestone | #80 | No | Open |
 
 GitHub issues are the live record of status; this table is a convenience and may lag.
+
+## Owner actions before the spending tasks
+
+Only the owner can do these (question 2 below). No task that spends starts until they are done.
+
+- Before 4.2: set Modal's workspace budget to $50 and set a spend limit.
+- Before 4.2: confirm that a payment method is on file.
+- Before 4.5: create a proxy token and keep it outside the repository.
 
 ## Where each piece lives
 
@@ -35,7 +43,7 @@ GitHub issues are the live record of status; this table is a convenience and may
 
 ## Choices this breakdown assumes
 
-The IDs start at C51, not at C31 where the numbering left off. Track A's milestone 7 breakdown is being written at the same time and starts at C31, so each track takes its own block: C31–C50 for track A's current milestone, C51–C70 for this one. A C number still means one thing across milestones; owner question 12 asks how later breakdowns take their blocks. None of these choices changes a settled decision as written, but questions 3, 5 and 6 touch D16, D17 and ADR 0005, and are put to the owner below. **ADR** marks a choice that is hard to reverse, surprising and a real trade-off, whose record goes in the named task's pull request.
+The IDs start at C51, not at C31 where the numbering left off. Track A's milestone 7 breakdown is being written at the same time and starts at C31, so each track takes its own block: C31–C50 for track A's current milestone, C51–C70 for this one. A C number still means one thing across milestones; owner question 12 asks how later breakdowns take their blocks. The owner agreed C51–C62 on 2026-12-23, with every question below answered as recommended. None changes a settled decision; question 6 adds an amendment to ADR 0005, made in the pull request that adds this file. **ADR** marks a choice that is hard to reverse, surprising and a real trade-off, whose record goes in the named task's pull request.
 
 | ID | Choice | Used by |
 |---|---|---|
@@ -54,12 +62,14 @@ The IDs start at C51, not at C31 where the numbering left off. Track A's milesto
 
 ### Questions for the owner
 
+Answered by the owner on 2026-12-23: each as recommended.
+
 1. **The spend.** Recommended: approve the plan in "What it costs": about $2.40 planned and about $6.50 at every ceiling, each spending task approved again in its own session. 4.2 spends CPU only (about $0.03); 4.5, 4.6 and 4.7 spend up to $2.12 each.
 2. **Settings only the owner can change.** Before 4.2: set Modal's workspace budget (its usage limit, before credits) to $50 and the spend limit as you prefer; check a payment method is on file (Modal requires one for GPUs). Before 4.5: create a proxy token (dashboard, `/settings/proxy-auth-tokens`, or `modal workspace proxy-tokens create`), named for this project, and keep its secret outside the repository, for example in a file under `~/.config/slm-ocr/` read into `SLM_OCR_ENGINE_HEADERS`. Recommended: all three, as described.
 3. **Can the guard read the month's spend?** `Workspace.billing.summary()` exists in client 1.6.4 and Modal says billing data arrives within minutes, but Modal's billing guide names programmatic billing exports as a Team and Enterprise feature, and does not say whether the summary works on Starter. Checking costs nothing: `modal billing summary --json` reads it and starts nothing. Recommended: let 4.1 run that one read in its session, with your agreement; if the plan refuses it, the guard uses the ledger of C53.
 4. **What the $50 counts.** Recommended: metered cost before credits, which is what Modal's workspace budget limits and what D16's "roughly $80–130 before free credits" counts. The alternative, billed cost after the $30 credit, would let up to $80 of compute through in a month.
 5. **D17 and this milestone.** Recommended: no `modal deploy` in milestone 4; every run is an ephemeral app that the launcher stops (C52). The first deploy waits for a release tag and your approval, as D17 says, and nothing before milestone 6 needs one.
-6. **Engine images and ADR 0005.** The engine images are pulled unmodified from their publishers and not redistributed by the project, but they carry NVIDIA's CUDA libraries (NVIDIA's container and toolkit licences, not permissive), FFmpeg under the LGPL-2.1 (Ubuntu's package and vLLM's required `opencv-python-headless`), which C17 kept out of the pipeline, and, in vLLM 0.35.0's amd64 image, CRIU under the GPL-2.0. No GPU engine runs without CUDA. Recommended: a third amendment to ADR 0005, in 4.3: an engine image used unmodified, pulled from its publisher at a pinned digest and never redistributed by the project, is allowed whatever it bundles; its notable contents are recorded in `NOTICE`; the project's own packages stay under the rule.
+6. **Engine images and ADR 0005.** The engine images are pulled unmodified from their publishers and not redistributed by the project, but they carry NVIDIA's CUDA libraries (NVIDIA's container and toolkit licences, not permissive), FFmpeg under the LGPL-2.1 (Ubuntu's package and vLLM's required `opencv-python-headless`), which C17 kept out of the pipeline, and, in vLLM 0.35.0's amd64 image, CRIU under the GPL-2.0. No GPU engine runs without CUDA. Recommended: a third amendment to [ADR 0005](../docs/adr/0005-licence-and-terms-constraints.md), made with this breakdown: a third-party engine image used unmodified, pulled from its publisher at a pinned digest and never redistributed by the project, is allowed whatever it bundles; its notable contents are recorded in `NOTICE`, which 4.3 does when it picks and pins the images; what the project itself ships keeps the rule.
 7. **The GPU.** Recommended: L4 only (C54): the cheapest GPU on Modal with bfloat16 and enough memory for both recognisers at their context lengths (Qwen 3.5 4B is about 9.3 GB of weights; its KV cache for one 20,480-token sequence is about 640 MiB, as only 8 of its 32 layers use full attention). The reference serves on an A100 80GB, at 3.6 times the price a second; milestone 10 can add an A100 run where a comparison with the reference needs it. A new row, V26, records this.
 8. **Batching flags.** Recommended: the engines' defaults now, and the reference's `--max-num-batched-tokens 262144 --max-num-seqs 512` reproduced in milestone 11 as the "before" of P3's experiment (D2). Reproducing them now risks an engine that does not start on an L4, since vLLM sizes its memory profile from the batched-token limit.
 9. **`@modal.web_server` or `@app.server`.** Recommended: `web_server` (C56), whose waiting behaviour on a cold start is documented. Modal's current examples use `@app.server`, which answers 503 when no container is live.
@@ -90,7 +100,7 @@ The largest image a page can become is set by the cap on its long side, 3,500 px
 | Square, 3,500 × 3,500 | 2,184 × 2,184, 6,084 | 3,488 × 3,488, 11,881 |
 | A4 at 200 DPI, under the cap, 1,654 × 2,339 | 1,652 × 2,352, 4,956 | 1,664 × 2,336, 3,796 |
 
-GLM-OCR's `max_pixels` (4,816,896) caps any image at 6,144 tokens. That figure rests on the profile's reading of the processor's `longest_edge` (9,633,792) as frames × height × width, with an image counted as two frames; read as height × width alone it would allow 12,288 tokens. The client resizes every image before sending it, so the engine never sees more than `max_pixels`, and 4.5 checks the count against the prompt tokens the engine reports. GLM-OCR's bound is therefore 6,144 + 256 + 8,192 = 14,592. Qwen's `max_pixels` (16,777,216) allows 16,384 tokens, but the 3,500 px cap holds a page to 11,881, so its bound is 11,881 + 256 + 8,192 = 20,329. The reference's 16,384 for Qwen is exceeded by an A4 page at the cap plus 8,192 tokens (16,585 before the prompt): that is P5. Both models allow far more (`max_position_embeddings` 131,072 for GLM-OCR and 262,144 for Qwen 3.5 4B). The script is `tokens.py` in the scratch directory of this breakdown; 4.3's test does the same from the shipped profiles.
+GLM-OCR's `max_pixels` (4,816,896) caps any image at 6,144 tokens. That figure rests on the profile's reading of the processor's `longest_edge` (9,633,792) as frames × height × width, with an image counted as two frames; read as height × width alone it would allow 12,288 tokens. The client resizes every image before sending it, so the engine never sees more than `max_pixels`, and 4.5 checks the count against the prompt tokens the engine reports. GLM-OCR's bound is therefore 6,144 + 256 + 8,192 = 14,592. Qwen's `max_pixels` (16,777,216) allows 16,384 tokens, but the 3,500 px cap holds a page to 11,881, so its bound is 11,881 + 256 + 8,192 = 20,329. The reference's 16,384 for Qwen is exceeded by an A4 page at the cap plus 8,192 tokens (16,585 before the prompt): that is P5. Both models allow far more (`max_position_embeddings` 131,072 for GLM-OCR and 262,144 for Qwen 3.5 4B). The script that ran it was not kept; 4.3's test does the same from the shipped profiles.
 
 ## The weights (checked 2026-12-23)
 
@@ -122,7 +132,7 @@ The SHA-256s of the weights are the Git LFS object IDs the API reports. The smal
 
 ## 4.1 The Modal package and the budget guard
 
-Spends nothing. With the owner's agreement in the session, runs one read of the month's spend (owner question 3).
+Spends nothing. Runs one read of the month's spend, `modal billing summary --json`, which the owner agreed on 2026-12-23 (owner question 3).
 
 **Do**
 - `targets/modal/` as a workspace member (C51): `pyproject.toml` with `slm-ocr` and `modal` as dependencies, `uv.lock` updated, covered by `just check` (ruff, pyright strict, pytest) and by CI's Python job.
@@ -138,7 +148,7 @@ Spends nothing. With the owner's agreement in the session, runs one read of the 
 - A session limit above 90 minutes, or a `scaledown_window` above 300 s, is refused before anything starts.
 - The ledger survives two launches and sums them, and a month boundary starts it afresh.
 - The launcher's stop path runs on the limit and on an interrupt, in a test with a stand-in app.
-- The result of the one billing read is in the pull request (the figures may be redacted), with which reader the guard uses as a result; or, if the owner declined the read, the ledger is the default.
+- The result of the one billing read is in the pull request (the figures may be redacted), with which reader the guard uses as a result; or, if the plan refuses the read, the ledger is the default.
 - ADR 0008 is in the pull request, row V16 is updated, and every relative link in the changed documents resolves.
 
 ## 4.2 Weights on a Modal Volume, pinned and checked
@@ -166,7 +176,7 @@ Spends nothing. Needs 4.1. May run beside 4.2 and 4.4.
 - `apps`: one Modal app per engine, built from its specification: L4 and the resources of C54, the scale-to-zero settings of C55, `@modal.web_server` with proxy authentication and `@modal.concurrent` (C56), the weights Volume read-only and the compile-cache Volume, the image's environment (C58), and a `startup_timeout` long enough for a first start with an empty cache (20 minutes to begin with; `web_server`'s default is 5 s).
 - `timeline`, the container side (C60): the wrapper that starts the engine as a child process, passes its output through, checks the weights' marker before it starts the engine, records its points and writes them to the `modal.Dict`.
 - Pick the current releases of vLLM and SGLang and pin their images by digest, after confirming from their release notes that they serve both recognisers' architectures; record the images' licences and notable contents.
-- ADR 0005's amendment for engine images, if the owner agrees (owner question 6), with the images' notable contents in `NOTICE`: for vLLM's, NVIDIA's CUDA base under NVIDIA's container licence, FFmpeg from Ubuntu and from `opencv-python-headless`, and CRIU (GPL-2.0, with its library under LGPL-2.1) on amd64.
+- Add each pinned image to `NOTICE`, by digest, with its notable contents, as ADR 0005's amendment for engine images asks (owner question 6): for vLLM's, NVIDIA's CUDA base under NVIDIA's container licence, FFmpeg from Ubuntu and from `opencv-python-headless`, and CRIU (GPL-2.0, with its library under LGPL-2.1) on amd64.
 - New rows in `docs/deviations.md`: V25 (engine settings: the context length sized per recogniser, batching at the engine's defaults until milestone 11, no `--trust-remote-code`, engines pinned by digest; cites P3, P5, S1, S6) and V26 (the engine's GPU: an L4 instead of an A100 80GB), both planned.
 
 **Accept when**
@@ -175,7 +185,7 @@ Spends nothing. Needs 4.1. May run beside 4.2 and 4.4.
 - With `MODAL_SERVER_URL` at a closed port, every app builds, and a test reads from the specifications that `min_containers` is unset, `buffer_containers` is 0, `max_containers` is 1, `scaledown_window` is 60, the GPU is `L4` with no fallback, proxy authentication is required and the weights are mounted read-only.
 - Every image names its digest, and its environment holds the variables of C58.
 - With a small local HTTP server as the engine, the wrapper records its points in order, passes the engine's exit status on, and refuses to start the engine when the marker is missing or names another manifest.
-- Rows V25 and V26 are in the pull request, and so is the amendment, if agreed.
+- Rows V25 and V26 are in the pull request, and `NOTICE` names each engine image by its digest with its notable contents.
 
 ## 4.4 The engine client behind Modal's proxy
 
