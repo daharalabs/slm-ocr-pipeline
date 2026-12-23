@@ -231,3 +231,19 @@ def test_a_git_dir_inherited_from_the_caller_is_left_alone(tmp_path: Path) -> No
 
     assert state() == before
     assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "v0.4.0: milestone 7, Rust API\nsecond line",
+        "v0.4.0\nmilestone 7, Rust API\n\nA body.",
+    ],
+)
+def test_a_first_paragraph_of_more_than_one_line_is_refused(
+    repository: Repository, message: str
+) -> None:
+    # Git's subject is that whole paragraph, its lines joined by spaces.
+    repository.tag("v0.4.0", message)
+
+    assert_refused(repository.check("v0.4.0"), "v0.4.0 spans more than one line")

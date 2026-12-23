@@ -29,17 +29,28 @@ def git(*arguments: str) -> str:
 
 
 def read_title(tag: str) -> str:
-    """The subject of the annotated tag, or a `ValueError` saying what is wrong."""
+    """The first line of the annotated tag's message, or a `ValueError` saying
+    what is wrong."""
     ref = f"refs/tags/{tag}"
     # The type of the object the ref names, not of the commit behind it: a
     # lightweight tag would pass the commit's subject off as its own.
-    kind, _, subject = git(
-        "for-each-ref", "--format=%(objecttype) %(contents:subject)", ref
-    ).partition(" ")
+    kind, _, rest = git(
+        "for-each-ref",
+        "--format=%(objecttype)%00%(contents:subject)%00%(contents)",
+        ref,
+    ).partition("\0")
     if kind != "tag":
         raise ValueError(
             f"{tag} is not an annotated tag. Create it with: "
             f'git tag -a {tag} -m "{tag}: milestone N, <name>"'
+        )
+    # Git's subject is the whole first paragraph, its lines joined by spaces.
+    # `contents` is the message as written, then any signature.
+    subject, _, message = rest.partition("\0")
+    if subject.rstrip() != message.lstrip("\n").partition("\n")[0].rstrip():
+        raise ValueError(
+            f"the first paragraph of the message of {tag} spans more than one "
+            "line. The first line is the title: leave a blank line before any body."
         )
     if not re.fullmatch(rf"{re.escape(tag)}([: ].*)?", subject):
         raise ValueError(
