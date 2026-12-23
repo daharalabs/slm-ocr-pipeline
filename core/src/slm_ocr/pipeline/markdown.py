@@ -1,4 +1,4 @@
-r"""Markdown from elements (C27), and the reading of math delimiters.
+r"""Markdown from elements (C27).
 
 The Markdown is a pure function of the elements. Recognised text cannot add raw
 HTML or a link to it:
@@ -18,25 +18,30 @@ HTML or a link to it:
   raw HTML turned off and reads it as Markdown.
 
 The Markdown of a whole page, from a single-stage recogniser, keeps its headings,
-lists, such tables and closed code blocks, and the rest of it is escaped as above.
+lists and closed code blocks. A table of it that starts a line and is closed is
+reduced to the allow-list, as the table of an element is (C28), and kept. The rest
+is escaped as above.
 
 Math is found only to keep it intact: what is written for a span taken as math
 opens no HTML and no link either way.
 
 Not covered: an element's own ``text``, which is what was recognised; a bare URL
 that a renderer turns into a link by itself; and the commands with which a math
-renderer makes links. Shown as text rather than as recognised: a table with any
-other tag or attribute than a table's, ``colspan`` and ``rowspan``, or with a
-``<`` in a cell, or with tags that do not balance; and the backslashes in a
-page's code spans, indented code and code blocks in a quote.
+renderer makes links. Shown as text rather than as recognised: an element's table
+with any other tag or attribute than a table's, ``colspan`` and ``rowspan``, with
+a ``<`` in a cell or with tags that do not balance; a page's table that is never
+closed or does not start a line; a table with a line that could open a code
+block; and the backslashes in a page's code spans, indented code and code blocks
+in a quote.
 """
 
 import re
 from bisect import bisect_right
-from collections import Counter
 from collections.abc import Iterable, Iterator
 from itertools import accumulate
 
+from slm_ocr.pipeline._table_html import reduce_table_html
+from slm_ocr.pipeline.normalisation import without_math_delimiters
 from slm_ocr.result import Element, ElementStatus, ElementType, TextFormat
 
 # Page furniture (C22) by element type. A footnote is too, unless it is the note
@@ -102,6 +107,13 @@ _TABLE_TAG = re.compile(
 )
 
 _TABLE_START = re.compile(r"<table", re.IGNORECASE)
+
+# A table's start or end tag, whatever its attributes: a `>` in a quoted value
+# does not end it.
+_TABLE_BOUNDARY = re.compile(
+    r"""<(?P<closing>/?)table(?:\s(?:"[^"]*"|'[^']*'|[^<>"'])*)?/?>""",
+    re.IGNORECASE,
+)
 
 # A blank line inside a table, which would end the block of HTML.
 _LINE_BREAK_BEFORE_BLANK = re.compile(r"\n[ \t]*(?=\n)")
@@ -213,9 +225,9 @@ def _code_block(code: str) -> str:
     return f"{fence}\n{code}{end}{fence}"
 
 
-def _tags_open(html: str) -> Iterator[tuple[re.Match[str], int]]:
-    """Each table tag of ``html`` with the number of tags open after it, which
-    is -1 for one that closes nothing or closes out of order."""
+def _depths(html: str) -> Iterator[int]:
+    """The number of tags open after each table tag of ``html``; -1 after one
+    that closes nothing or closes out of order."""
     opened: list[str] = []
     for tag in _TABLE_TAG.finditer(html):
         name = tag["name"].lower()
@@ -224,17 +236,16 @@ def _tags_open(html: str) -> Iterator[tuple[re.Match[str], int]]:
         if not tag["closing"]:
             opened.append(name)
         elif not opened or opened.pop() != name:
-            opened.clear()
-            yield tag, -1
+            yield -1
             continue
-        yield tag, len(opened)
+        yield len(opened)
 
 
 def _is_table(html: str) -> bool:
     """Whether ``html`` is a table that can be kept as HTML: it holds no tag but
     a table's, every tag it opens it closes, and no line of it could open a code
     block where a renderer reads it as Markdown."""
-    depths = [depth for _, depth in _tags_open(html)]
+    depths = list(_depths(html))
     return (
         bool(_TABLE_START.match(html))
         and "<" not in _TABLE_TAG.sub("", html)
@@ -251,18 +262,15 @@ def _kept_table(table: str) -> str:
 
 
 def _table_ends(markdown: str) -> dict[int, int]:
-    """Where each table of ``markdown`` whose tags balance starts, and where it
+    """Where each table of ``markdown`` that is closed starts, and where it
     ends."""
     ends: dict[int, int] = {}
     starts: list[int] = []  # Those of the tables still open.
-    for tag, depth in _tags_open(markdown):
-        if depth < 0:
-            starts.clear()
-        elif tag["name"].lower() == "table":
-            if tag["closing"]:
-                ends[starts.pop()] = tag.end()
-            else:
-                starts.append(tag.start())
+    for tag in _TABLE_BOUNDARY.finditer(markdown):
+        if not tag["closing"]:
+            starts.append(tag.start())
+        elif starts:
+            ends[starts.pop()] = tag.end()
     return ends
 
 
@@ -277,10 +285,10 @@ def _fence(line: str) -> re.Match[str] | None:
 def _markdown_text(markdown: str) -> str:
     """Markdown from a recogniser that read a whole page.
 
-    It is read line by line. A table that starts a line is kept as HTML, with a
-    blank line before and after it, and a code block that is closed, at the
-    start of a line or in a list item, is left as it is. The lines between them
-    are escaped.
+    It is read line by line. A table that starts a line and is closed is kept as
+    HTML, reduced to the allow-list and with a blank line before and after it,
+    and a code block that is closed, at the start of a line or in a list item, is
+    left as it is. The lines between them are escaped.
     """
     lines = markdown.split("\n")
     offsets = list(accumulate((len(line) + 1 for line in lines), initial=0))
@@ -295,7 +303,7 @@ def _markdown_text(markdown: str) -> str:
         start = offsets[number]
         end = table_ends.get(start)
         if end is not None and start >= text_until:
-            table = _LINE_BREAK_BEFORE_BLANK.sub("", markdown[start:end])
+            table = reduce_table_html(markdown[start:end])
             if _is_table(table):
                 written += _escaped(run)
                 run = []
@@ -399,49 +407,3 @@ def _escaped(run: list[str]) -> list[str]:
         f"{found[1]}\\{line[len(found[1]) :]}" if (found := _fence(line)) else line
         for line in text.split("\n")
     ]
-
-
-# What matters in LaTeX for finding math delimiters. An escaped character, `\\`
-# among them, is matched so that what follows it is not read as a delimiter.
-_LATEX_TOKEN = re.compile(
-    r"(?P<delimiter>\$\$|\$|\\[\[\]()])|\\.|(?P<brace>[{}])", re.DOTALL
-)
-
-# Each closing delimiter's opening one.
-_OPENED_BY = {"$": "$", "$$": "$$", r"\]": r"\[", r"\)": r"\("}
-_OPENERS = frozenset(_OPENED_BY.values())
-
-
-def without_math_delimiters(latex: str) -> str:
-    """``latex`` without its math delimiters, surrounding space and blank lines.
-
-    A pair of delimiters outside every group is removed, however the pairs nest
-    or follow one another. Those inside braces are LaTeX's own, as in
-    ``\\text{if $x > 0$}``, and a delimiter with no partner is printed text.
-    """
-    depth = 0
-    opened: list[re.Match[str]] = []
-    waiting: Counter[str] = Counter()  # How many of each are in `opened`.
-    removed: list[tuple[int, int]] = []
-    for token in _LATEX_TOKEN.finditer(latex):
-        if brace := token["brace"]:
-            depth = depth + 1 if brace == "{" else max(0, depth - 1)
-        elif (delimiter := token["delimiter"]) and depth == 0:
-            opener = _OPENED_BY.get(delimiter)
-            if opener and waiting[opener]:
-                # What opened after the partner has none, and is dropped.
-                while (partner := opened.pop()).group() != opener:
-                    waiting[partner.group()] -= 1
-                waiting[opener] -= 1
-                removed += (partner.span(), token.span())
-            elif delimiter in _OPENERS:
-                opened.append(token)
-                waiting[delimiter] += 1
-    kept: list[str] = []
-    end = 0
-    for start, stop in sorted(removed):
-        kept.append(latex[end:start])
-        end = stop
-    kept.append(latex[end:])
-    # A blank line would end the block the formula is shown in.
-    return re.sub(r"\n\s*\n", "\n", "".join(kept).strip())

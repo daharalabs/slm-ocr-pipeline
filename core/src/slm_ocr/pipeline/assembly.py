@@ -11,7 +11,8 @@ from dataclasses import dataclass
 
 from slm_ocr.pipeline.documents import DocumentPage
 from slm_ocr.pipeline.layout import LabelMapping, Region
-from slm_ocr.pipeline.markdown import to_markdown, without_math_delimiters
+from slm_ocr.pipeline.markdown import to_markdown
+from slm_ocr.pipeline.normalisation import without_math_delimiters
 from slm_ocr.pipeline.recognition import (
     Recognition,
     RecognitionFailure,

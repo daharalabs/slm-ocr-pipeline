@@ -102,7 +102,7 @@ def normalise(
     if element_type is ElementType.FORMULA or (
         other and kind is RecognitionKind.FORMULA
     ):
-        return _without_math_delimiters(text), TextFormat.LATEX
+        return without_math_delimiters(text), TextFormat.LATEX
     if other and kind is RecognitionKind.PAGE:
         return text.strip(), TextFormat.MARKDOWN
     if element_type is ElementType.CODE:
@@ -143,7 +143,7 @@ def _table(text: str, asked_for: TextFormat) -> tuple[str, TextFormat]:
     return text, text_format
 
 
-def _without_math_delimiters(latex: str) -> str:
+def without_math_delimiters(latex: str) -> str:
     """``latex`` without its math delimiters.
 
     A pair of delimiters outside every group is removed, however the pairs nest

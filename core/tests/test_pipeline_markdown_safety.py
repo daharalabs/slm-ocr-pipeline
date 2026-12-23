@@ -410,21 +410,34 @@ def page_element(text: str, *, order: int = 0) -> Element:
         ),
         (
             "<table></table> Source: [1]\n<TABLE><col/></TABLE><table></table>",
-            "<table></table>\n\nSource: [1\\]\n\n<TABLE><col/></TABLE>"
+            "<table></table>\n\nSource: [1\\]\n\n<table><col></table>"
             "\n\n<table></table>",
         ),
         (
             "- a\n<table><tr><td><table></table></td></tr></table>",
             "- a\n\n<table><tr><td><table></table></td></tr></table>",
         ),
-        # Another attribute than a span, or a bare `<`: shown as text.
+        # Reduced to the allow-list, as the table of an element is: another
+        # attribute, a bare `<`, a tag left open, and what is no part of a table.
         (
-            '<table border="1"></table>',
-            '\\<table border="1">\\</table>',
+            '<table border="1" title="a>b"><tr><td colspan="2">a</td></tr></table>',
+            '<table><tr><td colspan="2">a</td></tr></table>',
         ),
         (
             "<table><tr><td>p<0.05</td></tr></table>",
-            "\\<table>\\<tr>\\<td>p\\<0.05\\</td>\\</tr>\\</table>",
+            "<table><tr><td>p&lt;0.05</td></tr></table>",
+        ),
+        ("<table><tr><td>a</table>", "<table><tr><td>a</td></tr></table>"),
+        (
+            "<table><tr><td><b>a</b><script>alert(1)</script></td></tr></table >",
+            "<table><tr><td>a</td></tr></table>",
+        ),
+        # Never closed, so where it ends is not known: shown as text.
+        ("<table><tr><td>a", "\\<table>\\<tr>\\<td>a"),
+        # A line in a cell that could open a code block: shown as text.
+        (
+            "<table><tr><td>\n~~~\n</td></tr></table>",
+            "\\<table>\\<tr>\\<td>\n\\~~~\n\\</td>\\</tr>\\</table>",
         ),
     ],
 )

@@ -264,6 +264,8 @@ def test_a_recognition_of_a_region_that_is_not_read_is_a_bug() -> None:
         ("\\[ $x \\]", "$x"),
         # A blank line would end the block the formula is shown in.
         ("$a$\n\n$b$", "a\nb"),
+        # A brace that is never closed does not keep the pair around it all.
+        ("$\\frac{a$", "\\frac{a"),
     ],
 )
 def test_a_formula_is_latex_without_math_delimiters(given: str, latex: str) -> None:
