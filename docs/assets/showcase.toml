@@ -177,7 +177,7 @@ deviations = ["V5"]
 [[comparison]]
 aspect = "Storage"
 reference = "Each document is stored base64-encoded in a Redis hash that never expires; a status poll fetches the whole hash, payload included, until the job succeeds"
-evidence = "[`main.rs` 128–144](ref:client_rt_producer/src/main.rs#L128-L144), [188](ref:client_rt_producer/src/main.rs#L188), [`worker.py` 79–83](ref:client_rt_consumer/worker.py#L79-L83)"
+evidence = "[`main.rs` 128–146](ref:client_rt_producer/src/main.rs#L128-L146), [188](ref:client_rt_producer/src/main.rs#L188), [`worker.py` 79–83](ref:client_rt_consumer/worker.py#L79-L83)"
 defects = ["R3", "R5"]
 ours = "Raw bytes behind a storage interface, an expiry on every key, and a status read that never touches the payload"
 deviations = ["V7"]
