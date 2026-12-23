@@ -10,7 +10,7 @@ A ruleset on `main` enforces the path: a pull request is required, the checks `c
 
 Work is tracked as GitHub issues grouped into milestones. One issue is one task: a single pull request, sized for one working session, with its acceptance criteria listed under "Accept when". New issues start from one of three forms: a task, a bug, or an experiment, which records its question, method and expected GPU cost before it runs. Labels give each issue a type (`type: feat`, `type: docs`, …) and, where one fits, an area (`area: pipeline`, `area: rust`, …).
 
-The [milestone plan](plans/02-milestones.md) gives the order of the milestones. The current milestone's tasks are in its breakdown in [`plans/`](plans/). You are ready to start a task when you can restate its acceptance criteria.
+The [milestone plan](plans/02-milestones.md) gives the order of the milestones, which run as two tracks after milestone 3, so two milestones can be current at once, one on each track. Each current milestone's tasks are in its breakdown in [`plans/`](plans/). You are ready to start a task when you can restate its acceptance criteria.
 
 ### 2. Branch
 
@@ -121,7 +121,7 @@ A **milestone** is done when all of the following are true:
 
 - **GitHub issues and milestones** are the live record of what is open and what is done.
 - **[`contracts/`](contracts/)** holds the files both targets are held to, such as the output schema, and [its README](contracts/README.md) the versioning policy.
-- **[`plans/`](plans/)** holds the reference analysis, the settled decisions, the milestone plan and the current milestone's task breakdown.
+- **[`plans/`](plans/)** holds the reference analysis, the settled decisions, the milestone plan and the task breakdown of each current milestone.
 - **[`docs/deviations.md`](docs/deviations.md)** lists every deliberate deviation from the reference: what the reference does, what this project does instead, and why. A deviation gets its row in the same pull request that introduces it, or that settles it as a decision.
 - **[`docs/adr/`](docs/adr/)** holds the decision records. A new choice that is hard to reverse, surprising and a real trade-off gets a record in the same pull request. Changing a settled decision is the owner's call, so raise it before building around it.
 - **[`GLOSSARY.md`](GLOSSARY.md)** defines the project's vocabulary. Use its terms in code, documentation and pull requests. In particular, a *job* is the runtime unit and a *task* is a unit of development work.
