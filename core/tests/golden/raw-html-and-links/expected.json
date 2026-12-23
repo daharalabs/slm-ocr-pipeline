@@ -8,7 +8,7 @@
       "unit": "point"
     }
   ],
-  "markdown": "# \\[Read more\\](javascript:alert(1))\n\n\\<script>alert(1)\\</script>\n\nCosts fell \\<!-- by half, then\n\n<!-- element p1-4 failed -->\n\nA !\\[pixel\\](javascript:alert(1)) and \\<https://example.com>.\n\n\\[more\\]: javascript:alert(1)\n\nAlready escaped: \\[not a link\\](javascript:alert(1)) \\[more\\]\n\n\\<table>\\<tr>\\<td>\\<img src=x onerror=alert(1)>\\</td>\\</tr>\\</table>\n\nHere $a< b$ holds.\n\n$$\nf[x] (y) < 1\n$$\n\n\\```\nnever closed\n\n`````\nprint(\"```\")\n````\n<b>[x](y)</b>\n`````\n",
+  "markdown": "# [Read more\\](javascript:alert(1))\n\n\\<script>alert(1)\\</script>\n\nCosts fell \\<!-- by half, then\n\n<!-- element p1-4 failed -->\n\nA ![pixel\\](javascript:alert(1)) and \\<https://example.com>.\n\n[more\\]: javascript:alert(1)\n\nAlready escaped: \\[not a link\\](javascript:alert(1)) [more\\]\n\n\\<table>\\<tr>\\<td>\\<img src=x onerror=alert(1)>\\</td>\\</tr>\\</table>\n\nHere $a< b$ holds.\n\n$$\nf[x] (y) < 1\n$$\n\n\\```\nnever closed\n\n`````\nprint(\"```\")\n````\n<b>[x](y)</b>\n`````\n",
   "elements": [
     {
       "id": "p1-1",

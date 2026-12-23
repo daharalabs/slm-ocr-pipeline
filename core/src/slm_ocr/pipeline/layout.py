@@ -25,7 +25,11 @@ class LabelMapping(ConfigModel):
 
     kind: RecognitionKind | None = Field(strict=False)
     """What the region is read as; ``None`` if it is not sent to the
-    recogniser. It has no default, so that no region goes unread by omission."""
+    recogniser. It has no default, so that no region goes unread by omission.
+
+    The element of a region that is not sent is ``succeeded`` with empty
+    ``text``. It claims nothing to read, whatever the region holds: the result
+    has no way to say "not read". ``docs/pipeline.md`` will say so."""
 
 
 def _text(element_type: ElementType) -> LabelMapping:

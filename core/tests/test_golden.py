@@ -256,6 +256,12 @@ def test_recognised_html_and_links_stay_text() -> None:
     assert result.elements[1].text == "<script>alert(1)</script>"
 
 
+def test_golden_files_are_written_only_when_asked(
+    pytestconfig: pytest.Config, update_golden: bool
+) -> None:
+    assert update_golden == ("--update-golden" in pytestconfig.invocation_params.args)
+
+
 @pytest.mark.parametrize("before", ["old\n", None], ids=["differs", "missing"])
 def test_without_the_option_no_golden_file_is_written(
     tmp_path: Path, before: str | None

@@ -14,7 +14,7 @@
       "unit": "point"
     }
   ],
-  "markdown": "# Delivery note\n\n<table>\n<tr><th>Item</th><th>Count</th></tr>\n<tr><td>Crates</td><td>3</td></tr>\n</table>\n\n```\nref = A7\n```\n\n## Terms\n\n- Received in good order.\n- See \\[the terms\\](https://example.com/terms).\n",
+  "markdown": "# Delivery note\n\n<table>\n<tr><th>Item</th><th>Count</th></tr>\n<tr><td>Crates</td><td>3</td></tr>\n</table>\n\n```\nref = A7\n```\n\n## Terms\n\n- Received in good order.\n- See [the terms\\](https://example.com/terms).\n",
   "elements": [
     {
       "id": "p1-1",

@@ -8,7 +8,7 @@ import itertools
 
 import pytest
 
-from markdown_support import PARSERS, check_safe, comments
+from markdown_support import PARSERS, check_safe, comments, rendered_text
 from slm_ocr.pipeline.markdown import to_markdown
 from slm_ocr.result import (
     Element,
@@ -189,14 +189,16 @@ def test_inline_math_stays_one_math_span() -> None:
 @pytest.mark.parametrize(
     ("text", "markdown"),
     [
-        # Outside math, `<` and the brackets of link syntax are escaped.
+        # Outside math, `<` and `]` are escaped.
         ("a < b", "a \\< b"),
-        ("see [1](x)", "see \\[1\\](x)"),
+        ("see [1](x)", "see [1\\](x)"),
+        # A `[` is not: `\[` would open displayed math.
+        ("As shown in [1].", "As shown in [1\\]."),
         ("\\[not closed", "\\[not closed"),
-        ("a \\\\[b", "a \\\\\\[b"),
+        ("a \\\\]b", "a \\\\\\]b"),
         ("\\<tag>", "\\<tag>"),
         ("Costs $5 < $10", "Costs $5 \\< $10"),
-        ("[x] and `y[0]`", "\\[x\\] and `y\\[0\\]`"),
+        ("[x] and `y[0]`", "[x\\] and `y[0\\]`"),
         # Inside math, a space is added where it matters, and nowhere else.
         ("$a<b$", "$a< b$"),
         ("$a < b$", "$a < b$"),
@@ -286,7 +288,7 @@ def test_a_blank_line_in_a_table_is_left_out() -> None:
         [element(ElementType.TABLE, table, text_format=TextFormat.HTML)]
     )
 
-    assert markdown == "<table>\n<tr><td>[a](b)</td></tr>\n</table>\n"
+    assert markdown == "<table>\n<tr><td>&#91;a&#93;(b)</td></tr>\n</table>\n"
     check_safe(markdown)
 
 
@@ -299,6 +301,14 @@ def test_a_blank_line_in_a_table_is_left_out() -> None:
         "<table><tr><td><!-- a</td></tr></table>",
         "| <table> |",
         "See [x](y) <table></table>",
+        # Tags that do not balance.
+        "<table><tr><td>a",
+        "<table></table></td>",
+        "<table><tr></table></tr>",
+        "<table/>",
+        # With raw HTML off, the fence would run on.
+        "<table><tr><td>\n```\n</td></tr></table>",
+        "<table><tr><td>\n- ~~~\n</td></tr></table>",
     ],
 )
 def test_a_table_with_anything_else_is_shown_and_not_rendered(table: str) -> None:
@@ -327,7 +337,7 @@ def test_a_pages_markdown_keeps_its_blocks_and_its_tables() -> None:
         "# Delivery note\n\n"
         "<table><tr><td>Crates</td><td>3</td></tr></table>\n\n"
         "```\ncount = 3\n```\n\n"
-        "See \\<b>\\[1\\](x)\\</b>.\n"
+        "See \\<b>[1\\](x)\\</b>.\n"
     )
 
 
@@ -336,10 +346,10 @@ def test_a_pages_markdown_keeps_its_blocks_and_its_tables() -> None:
     [
         ("```python\ncode\n```", "```python\ncode\n```"),
         ("```\ncode\n````  ", "```\ncode\n````"),
-        ("- ```\ncode", "- ```\ncode"),
         # Left open: the fence is escaped.
         ("```python\ncode", "\\```python\ncode"),
         ("~~~~\ncode\n~~~", "\\~~~~\ncode\n\\~~~"),
+        ("- ```\ncode", "- \\```\ncode"),
         ("a\n  ```\ncode\n  ```", "a\n  \\```\ncode\n  \\```"),
         # Not a fence: a backtick in what follows it.
         ("``` `a` ```", "``` `a` ```"),
@@ -378,3 +388,148 @@ def test_a_table_cannot_be_used_to_get_a_link_through(page: str) -> None:
     )
 
     check_safe(markdown)
+
+
+def page_element(text: str, *, order: int = 0) -> Element:
+    return element(
+        ElementType.OTHER, text, text_format=TextFormat.MARKDOWN, order=order
+    )
+
+
+@pytest.mark.parametrize(
+    ("page", "markdown"),
+    [
+        (
+            "<table>\n\n<tr><td>a</td></tr>\n \n</table>\n\nAfter the table.",
+            "<table>\n<tr><td>a</td></tr>\n</table>\n\nAfter the table.",
+        ),
+        # A table directly under a line of text, or over one, stays a table.
+        (
+            "## Totals\n<table><tr><td>a</td></tr></table>\nThe end.",
+            "## Totals\n\n<table><tr><td>a</td></tr></table>\n\nThe end.",
+        ),
+        (
+            "<table></table> Source: [1]\n<TABLE><col/></TABLE><table></table>",
+            "<table></table>\n\nSource: [1\\]\n\n<TABLE><col/></TABLE>"
+            "\n\n<table></table>",
+        ),
+        (
+            "- a\n<table><tr><td><table></table></td></tr></table>",
+            "- a\n\n<table><tr><td><table></table></td></tr></table>",
+        ),
+        # Another attribute than a span, or a bare `<`: shown as text.
+        (
+            '<table border="1"></table>',
+            '\\<table border="1">\\</table>',
+        ),
+        (
+            "<table><tr><td>p<0.05</td></tr></table>",
+            "\\<table>\\<tr>\\<td>p\\<0.05\\</td>\\</tr>\\</table>",
+        ),
+    ],
+)
+def test_the_tables_of_a_page(page: str, markdown: str) -> None:
+    made = to_markdown([page_element(page)])
+
+    assert made == markdown + "\n"
+    check_safe(made)
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        page_element("<table>\n\n<tr><td>a</td></tr>\n</table>"),
+        page_element("<table>\n<tr><td>a</td></tr>"),
+        element(ElementType.TABLE, "<table><tr><td>a", text_format=TextFormat.HTML),
+    ],
+    ids=["page-with-a-blank-line", "unclosed-page-table", "unclosed-table-element"],
+)
+def test_what_follows_a_table_is_not_drawn_into_it(first: Element) -> None:
+    markdown = to_markdown([first, page_element("## Page two", order=1)])
+
+    text = rendered_text(markdown)
+    assert text[-1] == ("Page two", 0)
+    assert len(text) > 1
+
+
+def test_links_in_a_kept_table_stay_text_with_raw_html_off() -> None:
+    table = (
+        "<table><tr><td>[pay here](https://evil.example/x)"
+        " ![seen](https://evil.example/y)</td></tr></table>"
+    )
+
+    for found in (
+        element(ElementType.TABLE, table, text_format=TextFormat.HTML),
+        page_element(table),
+    ):
+        markdown = to_markdown([found])
+
+        assert markdown == (
+            "<table><tr><td>&#91;pay here&#93;(https://evil.example/x)"
+            " !&#91;seen&#93;(https://evil.example/y)</td></tr></table>\n"
+        )
+        check_safe(markdown)
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "```\na[0] < n <b> [x](y)\n```",
+        "- Run:\n\n  ```\n  # install\n  make *all* < x[0]\n  ```",
+        "1. Run:\n\n   ```sh\n   echo ${a[0]}\n\n   ```",
+        "- ```\n  a < b]\n  ```",
+        "- a\n- b:\n    ~~~\n    x] <y>\n    ~~~\n- c",
+        "1. a\n2. b:\n\n   ```\n   x]\n     y <\n   ```",
+    ],
+)
+def test_the_content_of_a_pages_code_block_is_left_as_it_is(page: str) -> None:
+    markdown = to_markdown([page_element(page), failed(1)])
+
+    assert markdown == f"{page}\n\n<!-- element p1-2 failed -->\n"
+    check_safe(markdown)
+    for parser in PARSERS:
+        assert "fence" in [token.type for token in parser.parse(markdown)]
+
+
+LINK = "[x](javascript:alert(1))"
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        # The list item ends before the block is closed.
+        f"- a\n\n  ```\n{LINK}\n  ```",
+        f"- a\n\nb\n\n  ```\n  {LINK}\n  ```",
+        # A block that opened further in is closed by what looks like an opening.
+        f"- a\n\n    ```\n  ```\n  {LINK}\n  ```",
+        f"- ```\n  a\n    ```\n  b\n  ```\n  {LINK}\n  ```",
+        # Closed at another indentation than it was opened at.
+        f"- a\n\n  ```\n  x\n   ```\n  {LINK}\n  ```",
+        # Not a list: a number other than 1 cannot interrupt a paragraph. With
+        # tildes, as backticks would pair up as a code span and hide the link.
+        f"text\n10. x\n    ~~~\n    {LINK}\n    ~~~",
+        f"text\n10. ~~~\n    {LINK}\n    ~~~",
+        # A thematic break, and a block too far in to be the item's.
+        f"- - -\n  a\n    ~~~\n    {LINK}\n    ~~~",
+        f"- a\n      ~~~\n      {LINK}\n      ~~~",
+    ],
+)
+def test_a_code_block_of_a_page_cannot_be_used_to_get_a_link_through(
+    page: str,
+) -> None:
+    check_safe(to_markdown([page_element(page)]))
+
+
+# Lines that could open or end a block of a page.
+LINES = [
+    "", "a", "- a", "- ```", "10. a", "```", "  ```", "    ```", "> ```",
+    "<table>", "</table> <b>", LINK, "  " + LINK, "    " + LINK,
+]  # fmt: skip
+
+
+def test_no_four_lines_of_a_page_get_through() -> None:
+    for lines in itertools.product(LINES, repeat=4):
+        markdown = to_markdown([page_element("\n".join(lines)), failed(1)])
+
+        check_safe(markdown)
+        assert comments(markdown) == ["<!-- element p1-2 failed -->"], markdown

@@ -250,12 +250,20 @@ def test_a_recognition_of_a_region_that_is_not_read_is_a_bug() -> None:
         ("\\[\n$$\nx^2\n$$\n\\]", "x^2"),  # Wrapped twice (P4).
         ("  $$ x^2 $$\n", "x^2"),
         ("$$$$", ""),
-        # Delimiters that do not wrap the whole formula stay.
-        ("$a$ + $b$", "$a$ + $b$"),
-        ("$$a$$ = $$b$$", "$$a$$ = $$b$$"),
-        ("\\(a\\) + \\(b\\)", "\\(a\\) + \\(b\\)"),
+        # Every pair goes, side by side too.
+        ("$a$ + $b$", "a + b"),
+        ("$$a$$ = $$b$$", "a = b"),
+        ("\\(a\\) + \\[b\\]", "a + b"),
+        # An escaped dollar is printed, and delimiters inside braces are LaTeX's.
         ("\\text{\\$5}", "\\text{\\$5}"),
         ("$\\$$", "\\$"),
+        ("$\\text{if $x > 0$}$", "\\text{if $x > 0$}"),
+        # A delimiter with no partner is printed text.
+        ("$a", "$a"),
+        ("a \\) + $b$", "a \\) + b"),
+        ("\\[ $x \\]", "$x"),
+        # A blank line would end the block the formula is shown in.
+        ("$a$\n\n$b$", "a\nb"),
     ],
 )
 def test_a_formula_is_latex_without_math_delimiters(given: str, latex: str) -> None:
