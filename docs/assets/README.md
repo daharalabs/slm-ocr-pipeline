@@ -35,6 +35,7 @@ To change a figure, edit its source and run `just readme-figures`:
 - **The output** (figure 2): [`contracts/examples/valid/two-stage-pdf.json`](../../contracts/examples/valid/two-stage-pdf.json); its Markdown is rendered by the pipeline's `to_markdown`, so a change to the Markdown rules shows up here.
 - **The stack** (figure 8): `[[stack]]` in `showcase.toml`.
 - **The pipeline, the targets, the benchmarks** (figures 1, 3 and 7): the drawing code in `readme_assets.py`.
+- **The path of a change** (figure 9): `CHANGE_PATH` in `readme_assets.py`, which follows [`CONTRIBUTING.md`](../../CONTRIBUTING.md); a change to the workflow updates it too.
 
 **When a pending recording can be made** (the `parse` command of task 3.7): run `vhs docs/assets/tapes/parse.tape`, delete its `[[pending_tape]]` entry, add the tape to the `readme-gifs` recipe, point the README at `terminal/parse.gif`, and run `just readme-figures`, which removes the stand-in.
 

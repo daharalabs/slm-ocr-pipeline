@@ -298,22 +298,10 @@ Python runs the pipeline, the worker, the Modal target and the tooling; Rust run
 
 Every change, whoever writes it, takes the same path to `main`:
 
-```mermaid
-flowchart TB
-    subgraph author ["The author"]
-        direction LR
-        A[Issue] --> B[Branch] --> C[Test first] --> D[Pull request]
-    end
-    subgraph land ["Checks, review and merge"]
-        direction LR
-        E{ci-ok, pr-title} -- green --> F[Review] --> G[Answers] --> H[Squash-merge]
-    end
-    D --> E
-```
-
-| Issue | Branch | Test first | Pull request | Checks | Review | Answers | Merge |
-|---|---|---|---|---|---|---|---|
-| acceptance criteria | `type/N-slug` | `just check`, `just hooks` | a Conventional Commit title | `ci-ok`, `pr-title` | in another session | every comment | the owner, by squash |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/contributing-dark.svg">
+  <img alt="Figure 9, the path of a change, in eight steps: 1 issue, with acceptance criteria; 2 branch, type/N-slug from main; 3 test first, just check and just hooks; 4 pull request with a Conventional Commit title; 5 checks, ci-ok and pr-title; 6 review, inline and cold, by another session; 7 answers to every comment; 8 merge by squash, by the owner." src="docs/assets/contributing-light.svg" width="100%">
+</picture>
 
 - **One issue, one pull request**, sized for one working session, with each acceptance criterion backed by a test or captured evidence.
 - **Review happens in a different session** from the one that wrote the change, as inline comments; the owner merges.

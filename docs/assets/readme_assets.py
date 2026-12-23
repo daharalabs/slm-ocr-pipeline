@@ -2183,6 +2183,127 @@ def stack(sources: Sources, p: Palette) -> Figure:
     return f
 
 
+CHANGE_PATH = (
+    ("Issue", "acceptance criteria", "the author"),
+    ("Branch", "type/N-slug from main", "the author"),
+    ("Test first", "just check, just hooks", "the author"),
+    ("Pull request", "a Conventional Commit title", "the author"),
+    ("Checks", "ci-ok and pr-title", "CI"),
+    ("Review", "inline, cold", "another session"),
+    ("Answers", "every comment", "the author"),
+    ("Merge", "by squash", "the owner"),
+)
+
+
+def contributing(sources: Sources, p: Palette) -> Figure:
+    """The path of a change, as CONTRIBUTING.md gives it."""
+    del sources  # drawn from CHANGE_PATH, which mirrors CONTRIBUTING.md
+    f = Figure(
+        p,
+        WIDTH,
+        362,
+        "The path of a change",
+        "Eight steps: "
+        + "; ".join(
+            f"{i + 1} {name}, {note}, by {who}"
+            for i, (name, note, who) in enumerate(CHANGE_PATH)
+        )
+        + ".",
+    )
+    kicker(f, "Fig. 9 · The path of a change")
+    per_row, gap, card_h = 4, 40.0, 92.0
+    card_w = (WIDTH - 80 - (per_row - 1) * gap) / per_row
+    cycle = 9.0
+    for i, (name, note, who) in enumerate(CHANGE_PATH):
+        row, col = divmod(i, per_row)
+        x = 40 + col * (card_w + gap)
+        y = 84 + row * (card_h + 44)
+        lit_at = 2 + 86 * i / (len(CHANGE_PATH) - 1)
+        lit = f.keyframes(
+            f"0%,{num(lit_at)}%{{opacity:0}}{num(lit_at + 2)}%{{opacity:1}}"
+            f"{num(lit_at + 12)}%,100%{{opacity:0}}"
+        )
+        f.css.append(
+            f".step{i}{{opacity:0;animation:{lit} {num(cycle)}s linear infinite}}"
+        )
+        f.add(
+            rect(
+                x,
+                y,
+                card_w,
+                card_h,
+                rx=12,
+                fill=p.page,
+                stroke=p.rule,
+                extra='stroke-width="1.5"',
+            ),
+            rect(
+                x,
+                y,
+                card_w,
+                card_h,
+                rx=12,
+                fill=p.accent_soft,
+                stroke=p.accent,
+                extra=f'stroke-width="2" class="step{i}"',
+            ),
+            text(
+                x + 18,
+                y + 30,
+                f"{i + 1:02d}",
+                "mono accent",
+                extra='font-size="14" font-weight="700"',
+            ),
+            text(
+                x + 54,
+                y + 31,
+                name,
+                "serif ink",
+                extra='font-size="22" font-weight="600"',
+            ),
+            text(x + 18, y + 58, note, "sans ink", extra='font-size="15"'),
+            text(
+                x + 18,
+                y + 79,
+                who,
+                "sans muted",
+                extra='font-size="13.5" font-style="italic"',
+            ),
+        )
+        if col < per_row - 1:
+            ax = x + card_w + 8
+            f.add(
+                f'<path d="M{num(ax)} {num(y + card_h / 2)}h{num(gap - 16)}" '
+                f'stroke="{p.muted}" stroke-width="1.8"/>',
+                f'<path d="M{num(ax + gap - 22)} {num(y + card_h / 2 - 5)}l6 5-6 5" '
+                f'fill="none" stroke="{p.muted}" stroke-width="1.8" '
+                'stroke-linecap="round" stroke-linejoin="round"/>',
+            )
+    # From the end of the first row back to the start of the second.
+    top = 84 + card_h
+    right = 40 + 3 * (card_w + gap) + card_w / 2
+    left = 40 + card_w / 2
+    mid = top + 22
+    f.add(
+        f'<path d="M{num(right)} {num(top + 4)}V{num(mid)}H{num(left)}V{num(top + 36)}" '
+        f'fill="none" stroke="{p.muted}" stroke-width="1.8" stroke-dasharray="5 5"/>',
+        f'<path d="M{num(left - 5)} {num(top + 31)}l5 6 5-6" fill="none" '
+        f'stroke="{p.muted}" stroke-width="1.8" stroke-linecap="round" '
+        'stroke-linejoin="round"/>',
+    )
+    f.add(
+        text(
+            40,
+            344,
+            "CONTRIBUTING.md gives each step in full; main's ruleset "
+            "enforces the checks, the review conversations and the squash merge.",
+            "sans muted",
+            extra='font-size="13.5"',
+        )
+    )
+    return f
+
+
 def parse_placeholder(sources: Sources) -> str:
     """A stand-in for the parse GIF until its tape is recorded; one image for
     both themes, styled as a terminal."""
@@ -2260,6 +2381,7 @@ THEMED: dict[str, Callable[[Sources, Palette], Figure]] = {
     "replicate": replicate,
     "benchmarks": benchmarks,
     "stack": stack,
+    "contributing": contributing,
 }
 
 
