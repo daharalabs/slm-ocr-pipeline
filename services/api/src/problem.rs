@@ -151,6 +151,10 @@ impl Problem {
                 tracing::error!(job_id = %job_id, error = %error, "the job record cannot be read");
                 Self::internal_error()
             }
+            StoreError::CorruptResult { .. } => {
+                tracing::error!(job_id = %job_id, error = %error, "the job's result cannot be read");
+                Self::internal_error()
+            }
             StoreError::DocumentTooLarge { .. } => Self::document_too_large(),
             StoreError::MemoryShort { .. } => {
                 tracing::warn!(job_id = %job_id, error = %error, "the job store is full");

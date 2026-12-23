@@ -68,6 +68,14 @@ pub enum StoreError {
         /// What is wrong with the record.
         reason: String,
     },
+    /// What is under a job's result key is not a result the layout allows.
+    #[error("the result of job {job_id} cannot be read: {reason}")]
+    CorruptResult {
+        /// The job.
+        job_id: JobId,
+        /// What is wrong with the result.
+        reason: String,
+    },
     /// A document is over [`MAX_DOCUMENT_BYTES`].
     #[error("the document is {size} bytes, over the limit of {MAX_DOCUMENT_BYTES}")]
     DocumentTooLarge {
@@ -106,10 +114,11 @@ impl Connections {
 }
 
 /// What a failed read of one of the job's keys means: a key of the wrong type
-/// is stored data that cannot be read, which no retry will change.
-fn unreadable(job_id: &JobId, error: redis::RedisError, reason: &str) -> StoreError {
+/// is stored data that cannot be read, which no retry will change. `corrupt`
+/// says which data that is.
+fn unreadable(error: redis::RedisError, corrupt: impl FnOnce() -> StoreError) -> StoreError {
     if error.code() == Some("WRONGTYPE") {
-        corrupt(job_id, reason.to_owned())
+        corrupt()
     } else {
         StoreError::Server(error)
     }
@@ -242,7 +251,11 @@ impl JobStore {
             .arg(self.keys.record(job_id))
             .query_async(&mut connection)
             .await
-            .map_err(|error| unreadable(job_id, error, "the key does not hold a hash"))?;
+            .map_err(|error| {
+                unreadable(error, || {
+                    corrupt(job_id, "the key does not hold a hash".to_owned())
+                })
+            })?;
         if fields.is_empty() {
             return Ok(None);
         }
@@ -263,7 +276,12 @@ impl JobStore {
             .arg(self.keys.result(job_id))
             .query_async(&mut connection)
             .await
-            .map_err(|error| unreadable(job_id, error, "the result key does not hold a string"))
+            .map_err(|error| {
+                unreadable(error, || StoreError::CorruptResult {
+                    job_id: job_id.clone(),
+                    reason: "the result key does not hold a string".to_owned(),
+                })
+            })
     }
 
     /// Ask the server to answer.

@@ -440,6 +440,7 @@ async fn a_corrupt_record_is_an_internal_error_logged_with_the_job_id() {
 
             assert_eq!(line["level"], "ERROR", "{line}");
             assert_eq!(line["job_id"], job_id.as_str(), "{line}");
+            assert_eq!(line["message"], "the job record cannot be read", "{line}");
         }
     }
 }
@@ -470,6 +471,13 @@ async fn a_result_that_is_not_a_string_is_an_internal_error() {
 
     assert_eq!(line["level"], "ERROR", "{line}");
     assert_eq!(line["job_id"], job_id.as_str(), "{line}");
+    // The record is fine: the line must send its reader to the result.
+    assert_eq!(line["message"], "the job's result cannot be read", "{line}");
+    assert_eq!(
+        line["error"],
+        format!("the result of job {job_id} cannot be read: the result key does not hold a string"),
+        "{line}"
+    );
 }
 
 /// Polling moves no result either, and only a finished job has one to move.
