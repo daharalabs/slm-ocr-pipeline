@@ -537,6 +537,23 @@ async def test_the_overall_timeout_counts_the_attempts_before_it() -> None:
     assert raised.value.attempts == 3
 
 
+async def test_the_overall_timeout_covers_the_redirects_followed() -> None:
+    async def engine(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0.05)
+        return redirect()
+
+    async with EngineClient(
+        "http://engine:8000",
+        "test/recogniser",
+        transport=httpx.MockTransport(engine),
+        timeouts=Timeouts(overall=0.2),
+    ) as client:
+        with pytest.raises(EngineTimeoutError, match="overall timeout") as raised:
+            await read_page(client)
+
+    assert raised.value.attempts == 1
+
+
 @pytest.mark.parametrize(
     "failure",
     [httpx.ReadTimeout("slow"), httpx.WriteTimeout("slow"), httpx.PoolTimeout("busy")],
@@ -947,6 +964,26 @@ async def test_the_engines_own_credentials_in_its_url_go_with_a_followed_get() -
 
     [sent, followed] = engine.requests
     assert followed.headers["Authorization"] == sent.headers["Authorization"]
+
+
+async def test_credentials_in_a_location_do_not_replace_an_authorization_header() -> (
+    None
+):
+    # `httpx` would send the user and password of a URL as `Authorization`.
+    engine = ScriptedEngine(
+        redirect("http://a:b@engine:8000/v1/chat/completions?id=1"), ok()
+    )
+
+    async with EngineClient(
+        "http://engine:8000",
+        "test/recogniser",
+        headers={"Authorization": "Bearer ws-1"},
+        transport=httpx.MockTransport(engine),
+    ) as client:
+        await read_page(client)
+
+    [_, followed] = engine.requests
+    assert followed.headers["Authorization"] == "Bearer ws-1"
 
 
 async def test_a_call_follows_as_many_as_20_redirects() -> None:
