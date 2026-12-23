@@ -455,11 +455,12 @@ class EngineClient:
 
         For a **cold start**: asks every ``interval`` seconds for up to
         ``timeout`` seconds, through connection errors, timeouts and error
-        statuses. A 4xx other than 408 and 429 is raised at once, since waiting
-        does not mend the request, and so is a 303 that cannot be followed, to
-        another origin or the 21st of one question. After a redirected question
-        fails, ``/health`` is asked afresh. The timeout error names the last
-        failure, and has its exception as the cause if it raised one.
+        statuses. Waiting does not mend the request, so these are raised at
+        once: a 4xx other than 408 and 429, a 3xx that is not followed (any but
+        a 303 with a ``Location``, one to another origin, the 21st of one
+        question) and a ``Location`` that is not a URL. After a redirected
+        question fails, ``/health`` is asked afresh. The timeout error names the
+        last failure, and has its exception as the cause if it raised one.
         """
         last, cause = "no answer yet", None
         attempts = 0
@@ -485,7 +486,10 @@ class EngineClient:
                         if response.is_success:
                             return
                         status = response.status_code
-                        if response.is_client_error and status not in {408, 429}:
+                        # A redirect here is one that is not followed.
+                        if response.is_redirect or (
+                            response.is_client_error and status not in {408, 429}
+                        ):
                             raise EngineRejectedError(
                                 status, response.text, attempts=attempts
                             )

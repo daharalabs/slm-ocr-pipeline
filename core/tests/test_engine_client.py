@@ -699,7 +699,7 @@ async def test_the_readiness_check_waits_out_a_cold_start() -> None:
     ] * 4
 
 
-@pytest.mark.parametrize("status", [303, 408, 429, 500, 502, 503, 504])
+@pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504])
 async def test_the_readiness_check_keeps_waiting_through(status: int) -> None:
     engine, time = ScriptedEngine(error(status), httpx.Response(200)), FakeTime()
 
@@ -1069,14 +1069,45 @@ async def test_the_readiness_check_asks_again_after_a_redirect_that_failed(
     ]
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        error(300),
+        error(301, Location="/secret-from-engine"),
+        error(302, Location="/secret-from-engine"),
+        error(303),
+        error(304),
+        error(307, Location="/secret-from-engine"),
+        error(308, Location="http://secret-from-engine:8000/health"),
+    ],
+    ids=["300", "301", "302", "303 without Location", "304", "307", "308"],
+)
+async def test_the_readiness_check_does_not_wait_out_a_redirect_it_does_not_follow(
+    answer: httpx.Response,
+) -> None:
+    engine, time = ScriptedEngine(answer, httpx.Response(200)), FakeTime()
+
+    async with client_for(engine, time) as client:
+        with pytest.raises(EngineRejectedError) as raised:
+            await client.wait_until_ready()
+
+    assert str(raised.value).endswith(f"status {answer.status_code}")
+    assert raised.value.status == answer.status_code
+    assert raised.value.attempts == 1
+    assert len(engine.requests) == 1
+    assert time.sleeps == []
+    assert "secret-from-engine" not in printed(raised.value)
+
+
 async def test_the_readiness_check_sends_nothing_to_another_origin() -> None:
     engine = ScriptedEngine(redirect("http://elsewhere:8000/health"), ok())
     time = FakeTime()
 
     async with client_for(engine, time) as client:
-        with pytest.raises(EngineRejectedError, match=r"303.*another origin"):
+        with pytest.raises(EngineRejectedError, match=r"303.*another origin") as raised:
             await client.wait_until_ready()
 
+    assert "elsewhere" not in printed(raised.value)
     assert len(engine.requests) == 1
     assert time.sleeps == []
 
@@ -1098,9 +1129,10 @@ async def test_a_21st_redirect_of_one_readiness_question_is_an_error() -> None:
     time = FakeTime()
 
     async with client_for(engine, time) as client:
-        with pytest.raises(EngineRejectedError, match=r"more than 20.*303"):
+        with pytest.raises(EngineRejectedError, match=r"more than 20.*303") as raised:
             await client.wait_until_ready()
 
+    assert "__modal" not in printed(raised.value)
     assert len(engine.requests) == 21
     assert time.sleeps == []
 
