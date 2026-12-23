@@ -5,6 +5,7 @@ description = "The pipeline: the portable core that turns a document into elemen
 license = "Apache-2.0"
 requires-python = "==3.12.*"
 dependencies = [
+    "httpx>=0.29.0",
     "pydantic>=2.14.4",
 ]
 classifiers = [

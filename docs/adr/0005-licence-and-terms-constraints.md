@@ -10,3 +10,11 @@ This is a constraint the code cannot show, and it is one of the few advantages a
 - Excluded from published comparisons: Reducto and Datalab's hosted API (terms forbid it for a competing project) and LlamaParse (requires written consent).
 - Benchmark datasets with research-only licences are downloaded at run time and never redistributed.
 - A new dependency's licence, and a new comparison target's terms, are checked before it is added.
+
+## Amendment, 2026-12-23: unmodified dependencies under file-level copyleft
+
+The rule above stands, with one allowance. A dependency under a file-level copyleft licence (MPL-2.0) is allowed when it is used unmodified, because such a licence's obligations reach only changes to its own files.
+
+- `certifi`, the Mozilla CA bundle that `httpx` and `httpcore` require, is the first such case.
+- Strong and library-level copyleft (GPL, AGPL, LGPL) stays excluded from what the project ships.
+- A dependency that is modified falls back to the rule.
