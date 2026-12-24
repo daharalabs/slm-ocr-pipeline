@@ -193,11 +193,14 @@ def _client(server: RedisServer, connections: int) -> Redis:
 class JobStore:
     """The job store that ``config`` names, through a pool of
     ``WORKER_MAX_JOBS`` plus 3 connections, one of them for blocking reads
-    (C83)."""
+    (C83). ``ping`` has a connection of its own."""
 
     def __init__(self, config: Config) -> None:
         self.keys = Keys(config.key_prefix)
         self._client = _client(config.redis, config.max_jobs + 3)
+        # So that probing the server neither waits for a connection that the
+        # jobs are using nor takes one from them.
+        self._probe = _client(config.redis, 1)
         self._claim_idle_ms = config.claim_idle * 1000
         self._job_ttl = config.job_ttl
         self._dead_letter_maxlen = config.dead_letter_maxlen
@@ -208,6 +211,11 @@ class JobStore:
         self._dead_letter = self._script("dead_letter_job.lua")
         self._delete_idle = self._script("delete_idle_consumers.lua")
         self.documents: DocumentStore = RedisDocumentStore(self._client, self.keys)
+
+    async def ping(self) -> None:
+        """Ask the server to answer; a ``RedisError`` if it does not."""
+        # redis-py leaves the return type of ``ping`` unannotated.
+        await cast("Awaitable[object]", self._probe.ping())  # pyright: ignore[reportUnknownMemberType]
 
     async def ensure_group(self) -> None:
         """Make sure the job stream has its consumer group, from the start of the
@@ -451,6 +459,7 @@ class JobStore:
 
     async def aclose(self) -> None:
         """Close the connections to the server."""
+        await self._probe.aclose()
         await self._client.aclose()
 
     async def __aenter__(self) -> Self:

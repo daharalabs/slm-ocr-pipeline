@@ -2,7 +2,7 @@
 
 The **worker** is the Kubernetes **target**'s service that takes **jobs** from the [job store](job-store.md), runs the **pipeline** on each and finishes it. It is a Python package of its own, `slm-ocr-worker` in [`services/worker/`](../services/worker/), which depends on the pipeline (`slm-ocr`), the job store's client and the metrics library. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
-It is being built in milestone 8. What is in place: its [configuration](#configuration), its [logs](#logs), the job store's scripts and the module that runs them ([`store.py`](../services/worker/src/slm_ocr_worker/store.py)), [the loop](#how-a-job-moves-through-the-worker) ([`loop.py`](../services/worker/src/slm_ocr_worker/loop.py)), and the [parse process](#the-parse-process) with the code that runs it ([`parsing.py`](../services/worker/src/slm_ocr_worker/parsing.py)).
+It is being built in milestone 8. What is in place: its [configuration](#configuration), its [logs](#logs), the job store's scripts and the module that runs them ([`store.py`](../services/worker/src/slm_ocr_worker/store.py)), [the loop](#how-a-job-moves-through-the-worker) ([`loop.py`](../services/worker/src/slm_ocr_worker/loop.py)), the [parse process](#the-parse-process) with the code that runs it ([`parsing.py`](../services/worker/src/slm_ocr_worker/parsing.py)), and its [health endpoints](#health-and-readiness) and [metrics](#metrics) ([`http.py`](../services/worker/src/slm_ocr_worker/http.py), [`metrics.py`](../services/worker/src/slm_ocr_worker/metrics.py)).
 
 ## Two programs
 
@@ -21,13 +21,15 @@ just sim
 just worker
 ```
 
+It then answers on `127.0.0.1:8081`, as in `curl http://127.0.0.1:8081/readyz` ([health and readiness](#health-and-readiness)).
+
 The worker's parse process loads the layout model, so `just fetch-models` comes first. `just worker` sets the pipeline's three required variables for the simulator, and `WORKER_MAX_RESULT_BYTES` to 2 MiB, which [fits the memory of that Valkey](job-store.md#unfinished-jobs-are-limited) with the limits `just serve-api` sets. A variable that is already set is kept.
 
 ## How a job moves through the worker
 
 One event loop does the worker's own input and output: a coroutine that reads the job stream, one for each job in hand, and one each for the heartbeats, the engine's readiness and the tidying of the consumer group. The document is parsed outside it.
 
-**At startup** the worker first [checks its parse process](#the-check-at-startup), so that it takes no job it could not parse. It then makes sure the job stream has its [consumer group](job-store.md#the-job-stream), looking before it creates, refuses to start if the [dead-letter stream's](job-store.md#giving-a-job-up) key holds something else, and [deletes idle consumers](job-store.md#idle-consumers), which it then does hourly. Its consumer name, `<hostname>-<pid>-<8 random hex digits>`, is new for every process.
+**At startup** the worker first [listens](#health-and-readiness) on `WORKER_LISTEN_ADDR`, then [checks its parse process](#the-check-at-startup), so that it takes no job it could not parse. It then makes sure the job stream has its [consumer group](job-store.md#the-job-stream), looking before it creates, refuses to start if the [dead-letter stream's](job-store.md#giving-a-job-up) key holds something else, and [deletes idle consumers](job-store.md#idle-consumers), which it then does hourly. Its consumer name, `<hostname>-<pid>-<8 random hex digits>`, is new for every process.
 
 **The engine's readiness.** The worker asks the engine `GET /health` once a second, each question limited to 1 s. While the answer is not a success it reads no entry, so jobs wait in the stream instead of failing on an engine that has not started, which is a **cold start**. It logs once when the engine becomes unready and then once a minute. An answer that waiting cannot mend (a 4xx other than 408 and 429, a redirect it does not follow) stops the worker with an error naming `SLM_OCR_ENGINE_URL`.
 
@@ -55,7 +57,7 @@ One event loop does the worker's own input and output: a coroutine that reads th
 | The job store refuses a step of one job | It gives that job up as `store_refused` |
 | The job store's user lacks a permission (`NOPERM`, or `ACL failure in script`) | It stops, naming `WORKER_REDIS_URL`, and hands back what it holds |
 
-The worker **stops with exit status 1** and a log line naming what to look at when the fault is not a job's: the engine refuses its readiness question (`SLM_OCR_ENGINE_URL`), the parse process does not pass its check at startup or cannot be started (`WORKER_PARSER`, `WORKER_JOB_MEMORY`), the job store refuses what every job needs, a missing or wrong password and a missing permission among them (`WORKER_REDIS_URL`), or the dead-letter stream cannot be written to (its key). It hands back the jobs it holds, not counted, so none is used up by a broken deployment. A hand-back is itself a script (`XPENDING` and `XCLAIM`): a user who may not run it leaves the deliveries counted. [ADR 0010](adr/0010-how-the-worker-retries-and-gives-up.md) says why the worker retries and gives up as it does.
+The worker **stops with exit status 1** and a log line naming what to look at when the fault is not a job's: it cannot listen (`WORKER_LISTEN_ADDR`), the engine refuses its readiness question (`SLM_OCR_ENGINE_URL`), the parse process does not pass its check at startup or cannot be started (`WORKER_PARSER`, `WORKER_JOB_MEMORY`), the job store refuses what every job needs, a missing or wrong password and a missing permission among them (`WORKER_REDIS_URL`), or the dead-letter stream cannot be written to (its key). It hands back the jobs it holds, not counted, so none is used up by a broken deployment. A hand-back is itself a script (`XPENDING` and `XCLAIM`): a user who may not run it leaves the deliveries counted. [ADR 0010](adr/0010-how-the-worker-retries-and-gives-up.md) says why the worker retries and gives up as it does.
 
 ## Shutting down
 
@@ -64,6 +66,67 @@ On `SIGTERM` or `SIGINT` the worker starts no more reads. The read under way, at
 Everything after that wait has one deadline, 3 s: the read under way, the hand-backs under way and those of the attempts it ends. The heartbeats stop first, so that a touch waiting on the job store holds up no hand-back. With the defaults the worker is gone within 28 s of the signal, inside Kubernetes' grace period of 30 s, however slow the job store is.
 
 If the job store cannot be reached, or does not answer by the deadline, the entry stays pending, and is taken back after `WORKER_CLAIM_IDLE` and counted.
+
+The [listener](#health-and-readiness) goes on answering all this time, and is closed last.
+
+## Health and readiness
+
+The worker listens on `WORKER_LISTEN_ADDR` from before it reads its first job until its attempts have ended. It takes one `GET` on a connection and closes it. An address it cannot listen on stops it, with exit status 1 and a log line that names `WORKER_LISTEN_ADDR`. Workers on one host need an address each; port 0 takes a free one, which the line that says the worker starts names as `listening`.
+
+The default, `127.0.0.1:8081`, answers this host only. There is no authentication, so give it another address only where whoever can reach it may see the [metrics](#metrics).
+
+| Request | What it says | Answers |
+|---|---|---|
+| `GET /healthz` | Liveness: the event loop answers. It looks at neither the job store nor the engine, so that an outage of either restarts no worker. | 200 |
+| `GET /readyz` | Readiness: the engine's last answer to the [readiness question](#how-a-job-moves-through-the-worker) was a success, and the job store answers `PING` within 1 s, asked at each request. | 200, or 503 with which of the two is not there |
+| `GET /metrics` | The [metrics](#metrics), in the Prometheus text format | 200 |
+
+`/readyz` does not wait for a slot: the engine is asked once a second whatever the attempts are doing, so a worker that is busy turns unready within about 2 s of its engine stopping, and at once when its job store does. `PING` goes over a connection of its own, and the job store's user has to be allowed it, or the worker is never ready.
+
+| A request that | Is |
+|---|---|
+| Names another path | answered 404 |
+| Uses another method, `HEAD` among them, on a path above | answered 405 |
+| Has a request line over 8 KiB | answered 414 |
+| Has a request line and headers over 16 KiB together | answered 431 |
+| Is not an HTTP request line | answered 400 |
+| Does not arrive within 1 s | closed without an answer |
+
+An answer a client does not take within 1 s is dropped with its connection.
+
+## Metrics
+
+All are named `slm_ocr_worker_…`, and only the worker's own are exported. They start at zero with each process. No label takes its value from a job or a document: every series is there from the start.
+
+| Metric | Type | Labels | What it says |
+|---|---|---|---|
+| `slm_ocr_worker_attempts_ended_total` | counter | `ending` | Entries of the job stream the worker took in hand and let go of, by [how it let go of them](#how-an-attempt-ends) |
+| `slm_ocr_worker_attempt_seconds` | histogram | `ending` | Seconds from the worker taking an entry in hand to letting go of it: the steps on the job store, the parse process's start and the parse |
+| `slm_ocr_worker_stage_seconds` | histogram | `stage` | Seconds a parse spent in each stage of the pipeline: `open`, `triage`, `rasterise`, `layout`, `crop`, `recognise` and `assemble`, as its [parse report](pipeline.md#the-parse-report) says. A stage is summed over pages and requests, which run side by side, so the stages can add up to more than the parse took. |
+| `slm_ocr_worker_attempts_running` | gauge | | Entries the worker has in hand now, at most `WORKER_MAX_JOBS` |
+| `slm_ocr_worker_entries_taken_back_total` | counter | | Entries [taken back](job-store.md#heartbeats-and-taking-back) from a worker that stopped touching them or that handed them back |
+| `slm_ocr_worker_pages_total` | counter | | Pages of the documents parsed |
+| `slm_ocr_worker_recognition_requests_total` | counter | | Regions, or whole pages, sent to the recogniser |
+| `slm_ocr_worker_recognition_retries_total` | counter | | Recognition requests sent again |
+| `slm_ocr_worker_heartbeats_entry_gone_total` | counter | | Heartbeats that found the entry another consumer's, or gone |
+| `slm_ocr_worker_engine_ready` | gauge | | 1 if the engine's last answer to the readiness question was a success, else 0 |
+
+The stage times and the counts of pages, requests and retries come from the parse report, one observation for each attempt that has one: an attempt whose parse answered `succeeded`, `partial` or `failed`, whatever became of the job, so a job parsed twice counts twice. A parse that did not answer, or whose result was too large to send, has no report.
+
+### How an attempt ends
+
+The `ending` label is one of:
+
+| `ending` | The worker |
+|---|---|
+| `succeeded`, `partial`, `failed` | Finished the job so |
+| `dead_lettered` | Gave the job up and added it to the dead-letter stream |
+| `handed_back` | Handed the entry back, not counted: it is stopping, or the engine is not ready |
+| `left_pending` | Left the entry to be taken back and counted: the attempt failed for no known fault of the document, or the job store could not be told |
+| `lost` | Found the entry another consumer's |
+| `gone` | Found nothing left to do: the job's record had expired, or the job had finished already |
+
+Milestone 9 configures the scraping and the dashboards. Autoscaling does not read these: with no worker running there is nothing to scrape, so it reads the job store.
 
 ## Configuration
 
@@ -76,7 +139,7 @@ For the `WORKER_*` variables, an empty value is an error, not the default, and t
 | `WORKER_REDIS_URL` | `redis://127.0.0.1:16379` | The job store's server: `redis://` or `valkey://`, or a Unix socket as `unix://` or `redis+unix://` with `db`, `user` and `pass`. A password in the URL is used, a socket's path may be percent-encoded, and the URL is never logged. TLS is not built in, so `rediss://` is refused. |
 | `WORKER_KEY_PREFIX` | `slm-ocr` | The start of every [key](job-store.md#keys). Set it as `API_KEY_PREFIX`. |
 | `WORKER_JOB_TTL` | 86400 | How long, in seconds, a finished job's keys last. Set it as `API_JOB_TTL`. |
-| `WORKER_MAX_JOBS` | 1 | The most attempts at once, from 1 to 10,000. The pool holds 3 connections more, one of them for blocking reads. |
+| `WORKER_MAX_JOBS` | 1 | The most attempts at once, from 1 to 10,000. The pool holds 3 connections more, one of them for blocking reads, and [readiness](#health-and-readiness) has one of its own. |
 | `WORKER_JOB_TIMEOUT` | 1800 | The longest, in seconds, an [attempt](#its-bounds) may take |
 | `WORKER_JOB_MEMORY` | 6442450944 (6 GiB) | The parse process's [address-space cap](#its-bounds), on Linux, set from [measurements](#what-a-parse-takes). It must be more than 805306368 (768 MiB), which the [check at startup](#the-check-at-startup) runs without. |
 | `WORKER_MAX_RESULT_BYTES` | 16777216 (16 MiB) | The largest result a job may have. A bound chosen, not measured, and chosen [together with the API's limit on unfinished jobs and the server's `maxmemory`](job-store.md#unfinished-jobs-are-limited). |
@@ -85,7 +148,7 @@ For the `WORKER_*` variables, an empty value is an error, not the default, and t
 | `WORKER_CLAIM_IDLE` | 60 | How long, in seconds, an entry goes untouched before another worker takes it; at least three heartbeats |
 | `WORKER_DEAD_LETTER_MAXLEN` | 10000 | About the most entries the [dead-letter stream](job-store.md#giving-a-job-up) keeps |
 | `WORKER_SHUTDOWN_TIMEOUT` | 25 | The longest, in seconds, the attempts running may take to finish once the worker is told to stop |
-| `WORKER_LISTEN_ADDR` | `127.0.0.1:8081` | Where health and metrics will be served, as `host:port` |
+| `WORKER_LISTEN_ADDR` | `127.0.0.1:8081` | Where [health](#health-and-readiness) and [metrics](#metrics) are served, as `host:port` |
 | `WORKER_PARSER` | `slm-ocr-parse-job` | The parse process's program: a path, or a name found on `PATH` |
 
 Of the pipeline's variables, `SLM_OCR_ENGINE_URL`, `SLM_OCR_MODEL` and `SLM_OCR_PROFILE` are required, and `SLM_OCR_MAX_PAGES` is to be set as the API's `API_PAGE_LIMIT`. `SLM_OCR_REPORT` and `SLM_OCR_WAIT_READY` do not apply and are not read: the parse report is always logged, and the worker always waits for the engine.

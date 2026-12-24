@@ -432,6 +432,7 @@ def test_the_command_exits_0_once_it_is_told_to_stop(
     monkeypatch.setenv("SLM_OCR_ENGINE_URL", engine.url)
     monkeypatch.setenv("SLM_OCR_ENGINE_HEADERS", "X-Key: k")
     monkeypatch.setenv("WORKER_REDIS_URL", valkey_url)
+    monkeypatch.setenv("WORKER_LISTEN_ADDR", "127.0.0.1:0")
     root = logging.getLogger()
     monkeypatch.setattr(root, "handlers", root.handlers[:])
     monkeypatch.setattr(root, "level", root.level)
@@ -465,6 +466,7 @@ def worker_process(
     environment |= PIPELINE | {
         "SLM_OCR_ENGINE_URL": engine.url,
         "WORKER_REDIS_URL": url,
+        "WORKER_LISTEN_ADDR": "127.0.0.1:0",
         "TEST_ATTEMPT_SECONDS": str(attempt_seconds),
     }
     process = subprocess.Popen(  # noqa: S603 - the tests' own program

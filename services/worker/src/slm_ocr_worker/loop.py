@@ -12,6 +12,7 @@ import logging
 import os
 import secrets
 import socket
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import timedelta
@@ -22,6 +23,7 @@ import redis
 from slm_ocr.engine import EngineError
 from slm_ocr.pipeline.report import ParseReport
 from slm_ocr_worker.config import Config
+from slm_ocr_worker.metrics import Ending, Metrics
 from slm_ocr_worker.parsing import (
     Attempt,
     DocumentFault,
@@ -53,6 +55,8 @@ _LONGEST_BACKOFF = 5.0
 # may take (C80).
 _ASK_EVERY = 1.0
 _ASK_WITHIN = 1.0
+# How long readiness waits for the job store (C84).
+_PING_WITHIN = 1.0
 # How long, at most, a stopping worker spends on everything that is left to do
 # once the attempts have had their time: the read under way, the hand-backs under
 # way and those of the attempts it ends, all against this one deadline. With the
@@ -124,6 +128,13 @@ class _Held:
         self.lost = False
         """Whether a touch found that another consumer has the entry."""
         self.handing_back = False
+        self.concluding = False
+        """Whether a step that drops the entry is under way or done, so that a
+        heartbeat may find it gone by the worker's own doing."""
+        self.since = time.monotonic()
+        self.ending: Ending | None = None
+        """How the worker is letting go of the entry, once that is known."""
+        self.counted = False
         # Held over a touch and over a hand-back, so that no touch comes after a
         # hand-back and undoes the idle time it gave.
         self.lock = asyncio.Lock()
@@ -164,7 +175,7 @@ class Worker:
     ``WorkerError`` if no job can be parsed here (C81). ``tidy_every`` and
     ``consumer_idle`` say how often the group's idle consumers are deleted, and
     how long one has to be idle for that; ``remind_every``, how often an engine
-    that stays unready is logged.
+    that stays unready is logged. ``metrics`` is what it counts and times.
     """
 
     def __init__(
@@ -179,6 +190,7 @@ class Worker:
         tidy_every: float = 3600.0,
         consumer_idle: timedelta = timedelta(hours=1),
         remind_every: float = 60.0,
+        metrics: Metrics | None = None,
     ) -> None:
         self._config = config
         self._store = store
@@ -193,6 +205,8 @@ class Worker:
         # another's entries by its name (C81).
         self.consumer = f"{socket.gethostname()}-{os.getpid()}-{secrets.token_hex(4)}"
         self._held: dict[str, _Held] = {}
+        self._metrics = Metrics() if metrics is None else metrics
+        self._metrics.count_running(lambda: len(self._held))
         self._fault: str | None = None
         self._missed_heartbeat = False
         # Whether the reader is touching the entries, as the heartbeats do.
@@ -268,6 +282,18 @@ class Worker:
             )
         await self._tidy()
 
+    async def not_ready(self) -> str | None:
+        """Why the worker is not ready, or ``None`` if it is (C84): the engine's
+        last answer was a success, and the job store answers, asked now."""
+        if not self._ready:
+            return "the engine is not ready"
+        try:
+            async with asyncio.timeout(_PING_WITHIN):
+                await self._store.ping()
+        except (TimeoutError, redis.RedisError):
+            return "the job store does not answer"
+        return None
+
     # Reading.
 
     async def _read(self) -> None:
@@ -318,6 +344,8 @@ class Worker:
             # A new entry has been delivered once.
             return None if entry is None else (entry, 1)
         logger.info("an entry was taken back", extra=_about(entry))
+        if entry.id not in self._held:
+            self._metrics.entry_taken_back()
         # Asked until it is answered: left unread, the entry would wait to be
         # taken back again, and be counted for it. A stop's deadline ends this.
         attempts = await self._retrying(
@@ -344,7 +372,10 @@ class Worker:
             attempts = held.attempts
         taken = _Held(entry, attempts)
         if self._stop.requested.is_set() or not self._ready:
-            await self._hand_back(taken)
+            try:
+                await self._hand_back(taken)
+            finally:
+                self._let_go(taken)
             return
         self._held[entry.id] = taken
         taken.work = asyncio.create_task(self._work(taken))
@@ -356,10 +387,15 @@ class Worker:
         another consumer has the entry."""
         held.work.cancel()
         await asyncio.wait([held.work])
+        kept = True
         try:
-            return await self._set_back(held)
+            kept = await self._set_back(held)
         except _AbandonedError:  # Told to stop: the caller hands it back.
-            return True
+            pass
+        finally:
+            held.ending = "handed_back" if kept else "lost"
+            self._let_go(held)
+        return kept
 
     async def _set_back(self, held: _Held) -> bool:
         """After a reclaim of an entry this worker holds, set its delivery count
@@ -383,6 +419,7 @@ class Worker:
             except redis.RedisError as error:
                 await self._refused(held, error)
         except _AbandonedError:
+            held.ending = "lost"
             logger.warning(
                 "the entry is no longer this worker's, so the attempt is ended",
                 extra=held.about,
@@ -391,8 +428,21 @@ class Worker:
             # The entry stays pending, so the attempt is counted, and the job
             # given up on in the end.
             self._log_failure(held, error)
+            held.ending = "left_pending"
         finally:
             del self._held[held.entry.id]
+            # Else the attempt was cancelled before its end was known, and
+            # whoever cancelled it says how it ended.
+            if held.ending is not None:
+                self._let_go(held)
+
+    def _let_go(self, held: _Held) -> None:
+        """Count how the worker let go of ``held``, once."""
+        if held.counted:
+            return
+        held.counted = True
+        ending = held.ending or ("lost" if held.lost else "left_pending")
+        self._metrics.attempt_ended(ending, time.monotonic() - held.since)
 
     def _log_failure(self, held: _Held, error: Exception) -> None:
         """Log a fault of the worker's own in an attempt, which may quote the
@@ -438,8 +488,11 @@ class Worker:
                 f"it was delivered {attempts} times",
             )
             return
+        held.concluding = True
         state = await self._on_entry(held, lambda: self._store.start(job_id, entry.id))
+        held.concluding = state != "running"
         if state != "running":
+            held.ending = "gone"
             logger.info("nothing to do: the job is %s", state, extra=held.about)
             return
         document = await self._on_entry(held, lambda: self._store.documents.get(job_id))
@@ -514,6 +567,7 @@ class Worker:
         if attempts >= self._config.max_attempts:
             await self._give_up(held, DeadLetterReason.ATTEMPTS_EXHAUSTED, message)
             return
+        held.ending = "left_pending"
         logger.warning(
             "the attempt failed, and the job is left to be taken back",
             extra=held.about | {"attempts": attempts, "why": message},
@@ -527,10 +581,13 @@ class Worker:
     ) -> None:
         job_id = held.entry.job_id
         assert job_id is not None  # noqa: S101 - `_attempt` saw to it
+        held.concluding = True
         status = await self._on_entry(
             held,
             lambda: self._store.finish(job_id, held.entry.id, outcome, detail),
         )
+        # Another status is one another worker gave the job, or ``gone``.
+        held.ending = outcome if status == outcome else "gone"
         logger.info("the job is %s", status, extra=held.about)
 
     async def _give_up(
@@ -539,6 +596,7 @@ class Worker:
         """Dead-letter the job of ``held``. A reply that refuses it is not the
         job's fault, since the script writes whatever the job's record holds: the
         worker stops, and the job stays."""
+        held.concluding = True
         try:
             answer = await self._on_entry(
                 held,
@@ -555,6 +613,10 @@ class Worker:
             self._fail(f"{what}: {_described(error)}")
             await self._hand_back(held)
             return
+        if answer in ("dead_lettered", "lost"):
+            held.ending = answer
+        else:  # It had finished, or was gone, and only the entry was dropped.
+            held.ending = "gone"
         logger.warning(
             "giving a job up answered %s",
             answer,
@@ -590,10 +652,12 @@ class Worker:
                     f"{_described(error)}"
                 )
             return
+        held.ending = "handed_back" if handed else "lost"
         if handed:
             logger.info("the job was handed back", extra=held.about)
 
     def _not_handed_back(self, held: _Held, error: Exception) -> None:
+        held.ending = "left_pending"
         logger.warning(
             "the entry could not be handed back",
             extra=held.about | {"error": type(error).__name__},
@@ -641,6 +705,8 @@ class Worker:
     ) -> None:
         """Log what the parse answered, its report with it, which holds counts
         and times but no text of the document (C85)."""
+        if report is not None:
+            self._metrics.parsed(report)
         extra: dict[str, object] = dict(held.about)
         if code is not None:
             extra["code"] = code
@@ -682,6 +748,8 @@ class Worker:
                         )
                     continue
                 if not kept:
+                    if not (held.lost or held.concluding):
+                        self._metrics.heartbeat_found_entry_gone()
                     held.lose()
         self._missed_heartbeat = not answered
         return answered
@@ -709,6 +777,7 @@ class Worker:
                     f"is ready: {why_not}"
                 )
             self._ready = why_not is None
+            self._metrics.engine_answered(self._ready)
             self._note_readiness(why_not)
             return self._ready
 
@@ -812,13 +881,16 @@ class Worker:
         """End the attempt of ``held``, and hand its entry back."""
         held.work.cancel()
         try:
-            await asyncio.wait([held.work])
-        except asyncio.CancelledError:  # By the deadline of the stop.
-            self._not_handed_back(held, TimeoutError())
-            raise
-        # One that ended by itself has seen to its entry.
-        if held.work.cancelled() and not held.lost:
-            await self._hand_back(held)
+            try:
+                await asyncio.wait([held.work])
+            except asyncio.CancelledError:  # By the deadline of the stop.
+                self._not_handed_back(held, TimeoutError())
+                raise
+            # One that ended by itself has seen to its entry.
+            if held.work.cancelled() and not held.lost:
+                await self._hand_back(held)
+        finally:
+            self._let_go(held)
 
     def _jobs(self) -> list["_Held"]:
         """The entries whose jobs are still being worked on."""
