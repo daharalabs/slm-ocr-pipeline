@@ -40,6 +40,10 @@ test: test-python test-rust
 test-python:
     uv run --locked pytest
 
+# Run the worker's tests alone, as CI's worker job does (needs Docker)
+test-worker:
+    uv run --locked pytest services/worker/tests
+
 # Run the Rust tests, with the Python environment's checker on PATH
 test-rust:
     uv run --locked cargo test --workspace --locked
