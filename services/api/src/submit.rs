@@ -14,7 +14,7 @@ use axum::Json;
 use axum::body::{Body, BodyDataStream, Bytes};
 use axum::extract::{FromRequest, Multipart, Request, State};
 use axum::http::request::Parts;
-use axum::http::{HeaderName, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, StatusCode, header};
 use futures_util::{StreamExt, stream};
 use serde::Serialize;
 use tokio::sync::Semaphore;
@@ -160,7 +160,7 @@ async fn parse(request: Request) -> Result<Vec<u8>, Problem> {
     while let Some(mut part) = parts.next_field().await.map_err(unreadable)? {
         let is_named = part.name() == Some("document");
         named += usize::from(is_named);
-        let is_file = part.file_name().is_some();
+        let is_file = part.file_name().is_some() || has_file_name_outside_utf_8(part.headers());
         // Room for all a part can hold, so that the document is never copied to
         // a larger one as it arrives.
         let mut kept =
@@ -180,6 +180,47 @@ async fn parse(request: Request) -> Result<Vec<u8>, Problem> {
         return Err(Problem::document_too_large());
     }
     Ok(document)
+}
+
+/// Whether a part with these headers has a `filename` in a
+/// `Content-Disposition` that is not UTF-8. `multer` gives no file name for
+/// one, although a quoted string may hold any byte from 0x80 up (RFC 9110,
+/// section 5.6.4). The name is only looked for, never read.
+fn has_file_name_outside_utf_8(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_DISPOSITION)
+        .is_some_and(|disposition| {
+            let disposition = disposition.as_bytes();
+            std::str::from_utf8(disposition).is_err() && has_file_name(disposition)
+        })
+}
+
+/// Whether a `Content-Disposition` value has a `filename` parameter.
+fn has_file_name(disposition: &[u8]) -> bool {
+    let (mut quoted, mut escaped) = (false, false);
+    // Parted at each `;` that is not in a quoted string.
+    let mut parameters = disposition.split(|&byte| {
+        if escaped {
+            escaped = false;
+        } else if quoted && byte == b'\\' {
+            escaped = true;
+        } else if byte == b'"' {
+            quoted = !quoted;
+        }
+        byte == b';' && !quoted
+    });
+    parameters.any(|parameter| {
+        let mut halves = parameter.splitn(2, |&byte| byte == b'=');
+        let name = halves.next().map(<[u8]>::trim_ascii);
+        let value = halves.next().map(<[u8]>::trim_ascii);
+        // A value that opens a quoted string has to end it.
+        name == Some(b"filename")
+            && value.is_some_and(|value| {
+                value
+                    .strip_prefix(b"\"")
+                    .is_none_or(|string| string.ends_with(b"\""))
+            })
+    })
 }
 
 /// The request's body, lent to the multipart parser and counted, so that what

@@ -194,6 +194,8 @@ async fn the_type_is_judged_by_content_not_by_name_or_media_type() {
         ("image.png", "scan.pdf", "application/pdf"),
         ("image.jpg", "no-extension", "application/octet-stream"),
         ("image.jpg", "", "image/png"),
+        // A tab, the one control character a header may hold, and UTF-8.
+        ("image.png", "scan\t\u{e9}.png", "image/png"),
         // Encrypted with an owner password only, which opens without one.
         ("encrypted-owner-only.pdf", "locked.pdf", "application/pdf"),
     ] {
@@ -201,6 +203,34 @@ async fn the_type_is_judged_by_content_not_by_name_or_media_type() {
         let bytes = fixture(name);
 
         let part = document(bytes.clone()).declared(filename, media_type);
+        let answer = api.submit(&[part]).await;
+
+        api.assert_accepted(&answer, &bytes).await;
+    }
+}
+
+/// A quoted string may hold any byte from 0x80 up (RFC 9110, section 5.6.4),
+/// so a file name need not be UTF-8: one in Latin-1 makes a file part like any
+/// other.
+#[tokio::test]
+async fn a_file_name_that_is_not_utf_8_still_makes_the_part_a_file() {
+    let Some(api) = api().await else {
+        return;
+    };
+    let bytes = fixture("image.png");
+    for parameters in [
+        // `é` in Latin-1.
+        &b"; filename=\"scan\xe9.png\""[..],
+        b"; filename=\"\x80\xff\"",
+        // Behind a quoted quote and a `;` of the name's own.
+        b"; filename=\"a \\\"scan\\\"; \xe9.png\"",
+        // Unquoted, as some older clients send it.
+        b"; filename=scan\xe9.png",
+        b"; note=\"\xe9\" ; filename = \"scan.png\"",
+    ] {
+        api.clear().await;
+        let part = field("document", bytes.clone()).with_parameters(parameters);
+
         let answer = api.submit(&[part]).await;
 
         api.assert_accepted(&answer, &bytes).await;
@@ -404,21 +434,75 @@ async fn a_request_without_a_document_file_part_is_missing_a_document() {
     }
 }
 
-/// A known difference from the contract (issue #101), recorded so that a change
-/// to it is noticed, and not a requirement. The contract accepts this request:
-/// other fields are ignored. The API cannot read a part's header that holds a
-/// control character, and refuses the whole request. Whatever settles the issue
-/// replaces this test.
 #[tokio::test]
-async fn known_difference_a_control_character_in_a_part_header_is_refused() {
+async fn a_part_whose_header_is_not_utf_8_and_names_no_file_is_a_field() {
     let Some(api) = api().await else {
         return;
     };
-    let parts = [field("a\u{13}b", "null"), document(fixture("one-page.pdf"))];
+    for parameters in [
+        &b"; note=\"\xe9\""[..],
+        // Inside a quoted value, so no parameter of its own.
+        b"; note=\"; filename=\xe9\"",
+        // Another parameter, which RFC 7578 (section 4.2) rules out here.
+        b"; filename*=\"\xe9\"",
+        // No value, and a value whose quoted string does not end.
+        b"; filename; note=\xe9",
+        b"; filename=\"scan\xe9.png",
+    ] {
+        let part = field("document", fixture("one-page.pdf")).with_parameters(parameters);
 
-    let answer = api.submit(&parts).await;
+        let answer = api.submit(&[part]).await;
 
-    api.assert_refused(&answer, 400, "missing_document").await;
+        api.assert_refused(&answer, 400, "missing_document").await;
+    }
+}
+
+#[tokio::test]
+async fn a_file_name_that_is_not_utf_8_is_neither_logged_nor_echoed() {
+    let Some(api) = api().await else {
+        return;
+    };
+    let name = &b"; filename=\"private-\xe9-ledger\""[..];
+    // One that gets a job, and one that is refused with a logged reason.
+    for (document, status) in [("one-page.pdf", 202), ("text-named.pdf", 415)] {
+        api.clear().await;
+        let captured = Captured::default();
+        let logs = captured.capture();
+        let part = field("document", fixture(document)).with_parameters(name);
+
+        let answer = api.submit(&[part]).await;
+
+        drop(logs);
+        assert_eq!(answer.status, status);
+        assert_ne!(captured.text(), "");
+        let body = String::from_utf8_lossy(&answer.body);
+        let said = format!("{}{body}{:?}", captured.text(), answer.headers);
+        for part in ["private", "ledger"] {
+            assert!(!said.contains(part), "{said}");
+        }
+    }
+}
+
+/// The contract lets a target answer 400 `missing_document` to a request with a
+/// part header it cannot parse, and the API's multipart parser reads none that
+/// holds a control character other than the tab, whichever part it is of.
+#[tokio::test]
+async fn a_control_character_in_a_part_header_is_refused_as_the_contract_permits() {
+    let Some(api) = api().await else {
+        return;
+    };
+    let pdf = fixture("one-page.pdf");
+    let named = |filename| document(pdf.clone()).declared(filename, "application/pdf");
+    for parts in [
+        vec![field("a\u{13}b", "null"), document(pdf.clone())],
+        vec![named("scan\u{13}.pdf")],
+        vec![named("scan\u{1b}.pdf")],
+        vec![named("scan\u{7f}.pdf")],
+    ] {
+        let answer = api.submit(&parts).await;
+
+        api.assert_refused(&answer, 400, "missing_document").await;
+    }
 }
 
 #[tokio::test]
