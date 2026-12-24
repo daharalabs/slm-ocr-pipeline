@@ -2,7 +2,7 @@
 
 The Kubernetes **target**'s front door: a Rust service built on Axum, in [`services/api/`](../services/api/). It implements the [contract](../contracts/README.md), keeps **documents** and **jobs** in the [job store](job-store.md), and hands jobs to workers through a stream there. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
-It was built in [milestone 7](../plans/milestone-07-rust-api.md). It serves the contract's three operations, [submitting a document](#submitting-a-document) and the two [reads of a job](#reading-a-job), with its [document check](#document-checks), health endpoints and logs. No worker takes its jobs yet (milestone 8), so each stays `queued` until it expires. For tests and local work, the [stand-in worker](contract.md#the-api-and-the-stand-in-worker) moves them through their life without parsing them.
+It was built in [milestone 7](../plans/milestone-07-rust-api.md). It serves the contract's three operations, [submitting a document](#submitting-a-document) and the two [reads of a job](#reading-a-job), with its [document check](#document-checks), health endpoints and logs. No worker takes its jobs yet (milestone 8), so each stays `queued` until it expires, and its stream entry stays after that: with no worker at all, the API takes `API_MAX_UNFINISHED` documents and then [refuses more](job-store.md#unfinished-jobs-are-limited). For tests and local work, the [stand-in worker](contract.md#the-api-and-the-stand-in-worker) moves them through their life without parsing them.
 
 ## Running it
 
@@ -14,7 +14,7 @@ just serve-api    # in another: the API, built and run with the checker on PATH
 curl -i -F document=@contracts/examples/documents/one-page.pdf http://127.0.0.1:8080/v1/jobs
 ```
 
-`just serve-api` runs `uv run --locked cargo run --locked -p slm-ocr-api`: a debug build, for local work.
+`just serve-api` runs `uv run --locked cargo run --locked -p slm-ocr-api`: a debug build, for local work. It sets `API_MAX_UNFINISHED` to 32 and `API_MAX_SUBMISSIONS` to 8, unless they are set already, so that they [fit the 512 MiB](job-store.md#unfinished-jobs-are-limited) of the server that `just valkey` runs.
 
 `just valkey` runs the `valkey` service of [`compose.yaml`](../compose.yaml) on `127.0.0.1:16379`, which is where the API looks by default. `SLM_OCR_VALKEY_PORT` changes the port and `SLM_OCR_VALKEY_MAXMEMORY` the memory limit (512 MiB). The server has no password. Its port is published on the loopback interface only, but other containers on Docker's default bridge can reach it too. Ctrl-C stops it, and `docker compose --profile valkey rm --stop --force --volumes valkey` removes it and its data, and nothing else of the Compose project.
 
@@ -34,7 +34,7 @@ On SIGTERM or SIGINT (Ctrl-C) the API takes no more connections, finishes the re
 | It does not begin with the signature of a PDF, a PNG or a JPEG | 415 `unsupported_document_type` |
 | It cannot be opened, or is over the pixel limit, or cannot be checked [within what a check may use](#document-checks) | 422 `unreadable_document` |
 | It is a PDF of more than `API_PAGE_LIMIT` pages | 422 `too_many_pages` |
-| The check gives no verdict, or the job store cannot take the job | 503 `service_unavailable` |
+| The check gives no verdict, [too many jobs are unfinished](job-store.md#unfinished-jobs-are-limited), or the job store cannot take the job | 503 `service_unavailable` |
 
 A file part is one whose `Content-Disposition` has a `filename` parameter, its name in any case, even an empty one. The file name and the declared media type are not used, and other parts are ignored. A file name need not be UTF-8: one in Latin-1, say, makes a file part too. A part header may not hold a control character other than the tab, whichever part it is of, the file name included: the multipart parser reads no such header, and the request is 400 `missing_document`, as the contract permits. A client can percent-encode such a character. A part may have no more than 32 headers, which is as many as the multipart parser reads; one with more is 400 `missing_document` too, as the contract also permits. A header's length has no limit of its own, only the body's. The signature and everything after it are judged by the [checker](#document-checks); the API itself looks only at the request and at the document's size.
 
@@ -85,6 +85,7 @@ The API starts whether or not the job store is there. Until it is, `/readyz` ans
 | `API_REDIS_POOL_SIZE` | 16 | The most connections to the job store |
 | `API_REDIS_POOL_TIMEOUT` | 5 | The longest, in seconds, getting a connection from the pool may take, waiting for a server that does not answer included; then 503 |
 | `API_REDIS_HIGH_WATER` | 0.8 | The share of the server's `maxmemory` at which new documents are refused with 503, over 0 and at most 1. [Memory](job-store.md#memory) says how. |
+| `API_MAX_UNFINISHED` | 100 | The jobs unfinished at which new documents are refused with 503, at least 1. It is chosen with the server's `maxmemory`: [Unfinished jobs are limited](job-store.md#unfinished-jobs-are-limited) says how. |
 | `API_KEY_PREFIX` | `slm-ocr` | The start of every [key](job-store.md#keys): letters A to Z, digits, `_`, `.`, `:` and `-` |
 | `API_JOB_TTL` | 86400 | How long, in seconds, a job's keys last |
 | `API_MAX_SUBMISSIONS` | 32 | The most submissions [in progress at once](#submitting-a-document) |
@@ -146,7 +147,7 @@ Before it listens, the API checks a PDF of one page that is built into it. If th
 
 ## Errors
 
-Errors are Problem Details (RFC 9457) with the contract's `code`. A job store that cannot be reached, a connection that is not ready in time, a server too short of memory for a new document, a write the server refuses, a [check](#document-checks) that gives no verdict and a submission that gets no [turn](#submitting-a-document) in time are 503 `service_unavailable`. A job record the API cannot read, or a result that is not stored as a string, is 500 `internal_error`. A path or method that does not exist is 404 or 405 with no `code`. The cause goes to the log, not to the client.
+Errors are Problem Details (RFC 9457) with the contract's `code`. A job store that cannot be reached, a connection that is not ready in time, a server too short of memory for a new document, as many jobs unfinished as `API_MAX_UNFINISHED` allows, a write the server refuses, a [check](#document-checks) that gives no verdict and a submission that gets no [turn](#submitting-a-document) in time are 503 `service_unavailable`. A job record the API cannot read, or a result that is not stored as a string, is 500 `internal_error`. A path or method that does not exist is 404 or 405 with no `code`. The cause goes to the log, not to the client.
 
 ## Logs
 

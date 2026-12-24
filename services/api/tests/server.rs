@@ -523,6 +523,8 @@ fn an_invalid_value_of_any_variable_stops_the_api_naming_it() {
         ("API_REDIS_POOL_SIZE", "0"),
         ("API_REDIS_POOL_TIMEOUT", "soon"),
         ("API_REDIS_HIGH_WATER", "1.5"),
+        ("API_MAX_UNFINISHED", "0"),
+        ("API_MAX_UNFINISHED", ""),
         ("API_MAX_SUBMISSIONS", "0"),
         ("API_BODY_TIMEOUT", "0"),
         ("API_BODY_IDLE_TIMEOUT", "0"),

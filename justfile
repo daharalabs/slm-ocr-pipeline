@@ -78,8 +78,12 @@ sim:
 valkey:
     docker compose --profile valkey up valkey
 
+# The API's limits on unfinished jobs and submissions here fit the 512 MiB of
+# `just valkey` with results of up to 2 MiB (docs/job-store.md, Memory); a
+# variable that is already set is kept.
+
 # Run the API in the foreground, with the checker on PATH (its job store: just valkey)
-serve-api:
+serve-api $API_MAX_UNFINISHED=env("API_MAX_UNFINISHED", "32") $API_MAX_SUBMISSIONS=env("API_MAX_SUBMISSIONS", "8"):
     uv run --locked cargo run --locked -p slm-ocr-api
 
 # Run the in-memory implementation of the contract in the foreground

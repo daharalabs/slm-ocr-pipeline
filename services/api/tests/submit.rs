@@ -622,6 +622,91 @@ async fn a_server_short_of_memory_takes_no_new_document() {
         .await;
 }
 
+#[tokio::test]
+async fn a_submission_at_the_limit_on_unfinished_jobs_is_unavailable_and_writes_nothing() {
+    let Some(api) = api_with(&[("API_MAX_UNFINISHED", "2")]).await else {
+        return;
+    };
+    let pdf = fixture("one-page.pdf");
+    // One below the limit is accepted, the last of them too.
+    for _ in 0..2 {
+        let answer = api.submit(&[document(pdf.clone())]).await;
+        assert_eq!(answer.status, 202);
+    }
+    let (keys, entries) = (api.keys().await, api.entries().await);
+    assert_eq!(entries.len(), 2);
+
+    let answer = api.submit(&[document(pdf.clone())]).await;
+
+    assert_problem(&answer, 503, "service_unavailable");
+    assert_eq!(
+        answer.json()["detail"],
+        "Too many jobs are unfinished. Try again later."
+    );
+    // No document, record or entry.
+    assert_eq!(api.keys().await, keys);
+    assert_eq!(api.entries().await, entries);
+
+    // A worker finishes a job, deleting its entry, and there is room again at
+    // once: the stream's length is read for each submission.
+    let mut server = api.valkey.connection().await;
+    let first: redis::streams::StreamRangeReply = server
+        .xrange_count("slm-ocr:jobs", "-", "+", 1)
+        .await
+        .unwrap();
+    let removed: usize = server
+        .xdel("slm-ocr:jobs", &[&first.ids[0].id])
+        .await
+        .unwrap();
+    assert_eq!(removed, 1);
+
+    let answer = api.submit(&[document(pdf)]).await;
+
+    assert_eq!(answer.status, 202);
+    assert_eq!(api.entries().await.len(), 2);
+}
+
+/// `XLEN` is a read, which a full server still answers, so a full server says
+/// which of the two keeps the document out.
+#[tokio::test]
+async fn a_server_over_its_maxmemory_still_answers_how_many_jobs_are_unfinished() {
+    let Some(api) = api_with(&[("API_MAX_UNFINISHED", "1")]).await else {
+        return;
+    };
+    let pdf = fixture("one-page.pdf");
+    assert_eq!(api.submit(&[document(pdf.clone())]).await.status, 202);
+    set_maxmemory(&api.valkey, "1mb").await;
+    let captured = Captured::default();
+    let logs = captured.capture();
+
+    let answer = api.submit(&[document(pdf.clone())]).await;
+
+    drop(logs);
+    assert_problem(&answer, 503, "service_unavailable");
+    assert_eq!(
+        answer.json()["detail"],
+        "Too many jobs are unfinished. Try again later."
+    );
+    let line = line_about_a_job(&captured);
+    assert_eq!(line["level"], "WARN", "{line}");
+    assert_eq!(line["message"], "too many jobs are unfinished", "{line}");
+    assert_eq!(
+        line["error"], "1 jobs are unfinished, at or over the limit of 1",
+        "{line}"
+    );
+
+    // Below the limit, the server's memory is what refuses.
+    let (address, _store) = serve(&api.valkey.url(), &[("API_MAX_UNFINISHED", "2")]).await;
+    let answer = post(address, JOBS, MULTIPART, &multipart(&[document(pdf)])).await;
+
+    assert_problem(&answer, 503, "service_unavailable");
+    assert_eq!(
+        answer.json()["detail"],
+        "Job storage is full. Try again later."
+    );
+    assert_eq!(api.entries().await.len(), 1);
+}
+
 /// The document is written outside the transaction, so it stays when the
 /// transaction is refused, and expires (C34).
 #[tokio::test]

@@ -44,6 +44,10 @@ fn every_store_failure_is_logged_with_the_job_it_was_for() {
         StoreError::Pool("closed".to_owned()),
         StoreError::Server(redis::RedisError::from(std::io::Error::other("reset"))),
         StoreError::MemoryShort { used: 9, max: 10 },
+        StoreError::TooManyUnfinished {
+            unfinished: 100,
+            limit: 100,
+        },
         StoreError::MemoryUnread("no answer".to_owned()),
     ];
     for failure in failures {

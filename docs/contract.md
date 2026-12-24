@@ -84,6 +84,8 @@ $ just standin-worker --delay-before-running 1 --delay-before-end 1
 $ just contract http://127.0.0.1:8080 --require-unfinished --page-limit 500 --poll-interval 0.2
 ```
 
+`just serve-api` [refuses a submission](job-store.md#unfinished-jobs-are-limited) once 32 jobs are unfinished, so keep the stand-in worker running: without it the suite, with its twenty or so jobs, fits an empty job store only once, and a Schemathesis run, with about 85, does not fit at all. With the delays, let the worker empty the stream before the next run, and run Schemathesis against a stand-in worker started without them, as CI does: with one second before running and one before the end, the worker ends about one job every two seconds, and a single Schemathesis run then reaches the limit and fails on the refusals.
+
 For the `partial` and `failed` outcomes, start the stand-in worker with `--outcome` and give the suite the same value as `--expect-outcome`. Run one stand-in worker at a time: two on one job store share its jobs, and each ends those it takes in its own way.
 
 | Option of `just standin-worker` | Default |
@@ -95,7 +97,7 @@ For the `partial` and `failed` outcomes, start the stand-in worker with `--outco
 | `--key-prefix PREFIX`, as the API's `API_KEY_PREFIX` | `slm-ocr` |
 | `--job-ttl SECONDS`, how long a finished job is kept, as the API's `API_JOB_TTL` | `86400` |
 
-It works one job at a time, so with delays a job also waits behind those submitted before it. A job that it is working when it is stopped stays as it is until it expires, as nothing takes it back yet.
+It works one job at a time, so with delays a job also waits behind those submitted before it. A job that it is working when it is stopped stays as it is until it expires, as nothing takes it back yet, and its stream entry, which stays after that, keeps counting towards the API's limit.
 
 CI's `contract-api` job runs the suite and Schemathesis this way, with a release build of the API, and an API and a stand-in worker for each outcome, each pair on a logical database of its own. A Schemathesis run passes even with no worker, so after each one the job also requires the stand-in worker to have taken every job from the stream and to have ended one with its outcome.
 

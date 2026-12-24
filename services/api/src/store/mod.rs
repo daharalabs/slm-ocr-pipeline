@@ -60,6 +60,14 @@ pub enum StoreError {
     /// The server's memory could not be read, so no document is admitted.
     #[error("the job store's memory could not be read: {0}")]
     MemoryUnread(String),
+    /// As many jobs are unfinished as may be, so no new one is taken.
+    #[error("{unfinished} jobs are unfinished, at or over the limit of {limit}")]
+    TooManyUnfinished {
+        /// The job stream's length.
+        unfinished: u64,
+        /// `API_MAX_UNFINISHED`.
+        limit: u64,
+    },
     /// A job's record is not one the layout allows.
     #[error("the record of job {job_id} cannot be read: {reason}")]
     CorruptRecord {
@@ -138,6 +146,7 @@ pub struct JobStore {
     keys: Keys,
     job_ttl: Duration,
     admission: Admission,
+    max_unfinished: u64,
 }
 
 impl JobStore {
@@ -169,6 +178,7 @@ impl JobStore {
             keys: Keys::new(config.key_prefix.clone()),
             job_ttl: config.job_ttl,
             admission: Admission::new(config.redis_high_water),
+            max_unfinished: config.max_unfinished.into(),
         })
     }
 
@@ -200,16 +210,39 @@ impl JobStore {
 
     /// Take `document` as the new job `job_id` (C34): the document first,
     /// through the storage of documents, then the record and the stream entry
-    /// together, each key of the job with its expiry.
+    /// together, each key of the job with its expiry. Nothing is written when as
+    /// many jobs are unfinished as may be (C90).
     ///
     /// # Errors
     ///
-    /// The document or the job could not be written, as [`DocumentStore::put`]
+    /// Too many jobs are unfinished, or their number could not be read, or the
+    /// document or the job could not be written, as [`DocumentStore::put`]
     /// and [`JobStore::enqueue`] say. A document that was written is then left
     /// to expire.
     pub async fn submit(&self, job_id: &JobId, document: &[u8]) -> Result<(), StoreError> {
+        self.room_for_a_job().await?;
         self.documents().put(job_id, document, self.job_ttl).await?;
         self.enqueue(job_id, RecordTime::now()).await
+    }
+
+    /// Refuse a new job when the jobs unfinished, which are the entries of the
+    /// job stream, are at or over `API_MAX_UNFINISHED`. The number is read for
+    /// each submission, so it is never stale; but the check and the write are
+    /// not one step, so submissions in progress at once can all pass it.
+    /// `XLEN` is a read, which a server over its `maxmemory` still answers.
+    async fn room_for_a_job(&self) -> Result<(), StoreError> {
+        let mut connection = self.connections.get().await?;
+        let unfinished: u64 = redis::cmd("XLEN")
+            .arg(self.keys.stream())
+            .query_async(&mut connection)
+            .await?;
+        if unfinished >= self.max_unfinished {
+            return Err(StoreError::TooManyUnfinished {
+                unfinished,
+                limit: self.max_unfinished,
+            });
+        }
+        Ok(())
     }
 
     /// Queue a job: write its record, with its expiry, and add it to the job
