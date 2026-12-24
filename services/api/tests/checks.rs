@@ -8,7 +8,6 @@ use support::make_large_documents;
 
 use std::collections::{BTreeMap, HashMap};
 use std::env::VarError;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -18,6 +17,7 @@ use serde_json::{Value, json};
 use slm_ocr_api::checks::{CheckError, Checker, Refusal, Verdict};
 use slm_ocr_api::config::Config;
 use slm_ocr_api::problem::Problem;
+use support::documents::pdf_of_pages;
 use support::{real_checker, root, scratch};
 
 fn config(vars: &[(&str, &str)]) -> Config {
@@ -44,40 +44,6 @@ fn as_in_the_table(verdict: &Verdict) -> Value {
         Verdict::Accepted { pages } => json!({"verdict": "accepted", "pages": pages}),
         Verdict::Refused { code, .. } => json!({"verdict": code.code()}),
     }
-}
-
-/// A PDF of this many blank pages.
-fn pdf_of_pages(pages: usize) -> Vec<u8> {
-    let kids: Vec<String> = (0..pages).map(|page| format!("{} 0 R", 3 + page)).collect();
-    let mut objects = vec![
-        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
-        format!(
-            "<< /Type /Pages /Kids [{}] /Count {pages} >>",
-            kids.join(" ")
-        ),
-    ];
-    objects.extend(std::iter::repeat_n(
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 200] >>".to_owned(),
-        pages,
-    ));
-    let mut pdf = "%PDF-1.7\n".to_owned();
-    let mut offsets = Vec::new();
-    for (number, object) in objects.iter().enumerate() {
-        offsets.push(pdf.len());
-        writeln!(pdf, "{} 0 obj\n{object}\nendobj", number + 1).unwrap();
-    }
-    let table = pdf.len();
-    let size = objects.len() + 1;
-    writeln!(pdf, "xref\n0 {size}\n0000000000 65535 f ").unwrap();
-    for offset in offsets {
-        writeln!(pdf, "{offset:010} 00000 n ").unwrap();
-    }
-    writeln!(
-        pdf,
-        "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF"
-    )
-    .unwrap();
-    pdf.into_bytes()
 }
 
 #[tokio::test]

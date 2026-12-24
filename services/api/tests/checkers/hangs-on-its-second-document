@@ -1,0 +1,10 @@
+#!/bin/sh
+# Accepts its first document, the API's at startup, then hangs on the second,
+# having written down its process ID, and accepts every one after that.
+dir="$(dirname "$0")"
+cat > /dev/null
+if ! mkdir "$dir/first" 2> /dev/null && mkdir "$dir/second" 2> /dev/null; then
+    echo $$ > "$dir/pid"
+    exec sleep 600
+fi
+echo '{"verdict": "accepted", "pages": 1}'

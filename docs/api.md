@@ -2,21 +2,49 @@
 
 The Kubernetes **target**'s front door: a Rust service built on Axum, in [`services/api/`](../services/api/). It implements the [contract](../contracts/README.md), keeps **documents** and **jobs** in the [job store](job-store.md), and hands jobs to workers through a stream there. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
-It is being built in [milestone 7](../plans/milestone-07-rust-api.md). Today it has its configuration, its connection to the job store, its [document check](#document-checks), its health endpoints and its logs, and it serves the contract's two [reads of a job](#reading-a-job). Submitting a document, `POST /v1/jobs`, is not served yet (task 7.5), so nothing outside the tests puts a job in the store.
+It is being built in [milestone 7](../plans/milestone-07-rust-api.md). Today it serves the contract's three operations, [submitting a document](#submitting-a-document) and the two [reads of a job](#reading-a-job), with its [document check](#document-checks), health endpoints and logs. No worker takes its jobs yet (milestone 8), so each stays `queued` until it expires.
 
 ## Running it
 
 It needs [Rust](../CONTRIBUTING.md#running-the-checks-locally), [uv](https://docs.astral.sh/uv/) for the Python environment that holds the [checker](#document-checks), and, for the job store, Docker.
 
 ```sh
-just valkey                                               # in one terminal: the job store's server
-uv run --locked cargo run --locked -p slm-ocr-api         # in another: the API, with the checker on PATH
-curl -i http://127.0.0.1:8080/readyz
+just valkey       # in one terminal: the job store's server
+just serve-api    # in another: the API, built and run with the checker on PATH
+curl -i -F document=@contracts/examples/documents/one-page.pdf http://127.0.0.1:8080/v1/jobs
 ```
+
+`just serve-api` runs `uv run --locked cargo run --locked -p slm-ocr-api`: a debug build, for local work.
 
 `just valkey` runs the `valkey` service of [`compose.yaml`](../compose.yaml) on `127.0.0.1:16379`, which is where the API looks by default. `SLM_OCR_VALKEY_PORT` changes the port and `SLM_OCR_VALKEY_MAXMEMORY` the memory limit (512 MiB). The server has no password. Its port is published on the loopback interface only, but other containers on Docker's default bridge can reach it too. Ctrl-C stops it, and `docker compose --profile valkey rm --stop --force --volumes valkey` removes it and its data, and nothing else of the Compose project.
 
 On SIGTERM or SIGINT (Ctrl-C) the API takes no more connections, finishes the requests in flight and exits with status 0. It waits for them `API_SHUTDOWN_TIMEOUT` seconds at most, 25 by default: what is still open then is dropped, a [check](#document-checks) still running among it, whose checker is killed, the log says so, and the status is still 0. A signal during [the check at startup](#the-check-at-startup) kills that checker and exits with status 0 too. While it serves, no time limit applies to the head of a request, so a client that never ends one keeps its connection open. Windows, a development platform only, has no signals, and there Ctrl-C does the same.
+
+## Submitting a document
+
+`POST /v1/jobs` takes one document as the file part named `document` of a `multipart/form-data` request, and answers 202 with `{"job_id": "...", "status": "queued"}` and `Location: jobs/<job_id>`. The reference is relative, so it resolves to the job's status URL under whatever path prefix a gateway serves the API. The job ID is a random UUID. The limits and their order are the [contract](../contracts/openapi.yaml)'s:
+
+| What is wrong, first to last | Answer |
+|---|---|
+| The body is over 10 MiB + 64 KiB (10,551,296 bytes), whatever it holds | 413 `document_too_large` |
+| It is not `multipart/form-data`, cannot be read as it, is cut short, or has no file part named `document` | 400 `missing_document` |
+| It has more than one part named `document` | 400 `multiple_documents` |
+| The document is over 10 MiB (10,485,760 bytes) | 413 `document_too_large` |
+| It does not begin with the signature of a PDF, a PNG or a JPEG | 415 `unsupported_document_type` |
+| It cannot be opened, or is over the pixel limit, or cannot be checked [within what a check may use](#document-checks) | 422 `unreadable_document` |
+| It is a PDF of more than `API_PAGE_LIMIT` pages | 422 `too_many_pages` |
+| The check gives no verdict, or the job store cannot take the job | 503 `service_unavailable` |
+
+A file part is one whose `Content-Disposition` has a `filename`, even an empty one. Its name and declared media type are not used, and other parts are ignored. The signature and everything after it are judged by the [checker](#document-checks); the API itself looks only at the request and at the document's size.
+
+An accepted document is written to the [job store](job-store.md#submitting-a-job) first, then its job record and stream entry in one transaction. A refused request leaves nothing there. A write that fails part of the way can leave a document, which expires.
+
+Two bounds keep uploads from exhausting the API:
+
+- **At once.** At most `API_MAX_SUBMISSIONS` submissions are in progress. The body of one over that is not read until another has been answered, so the documents held in memory are at most that many. A document is copied again while it is written to the job store.
+- **In time.** A body has `API_BODY_TIMEOUT` seconds from when the API starts to read it. One that has not arrived by then is treated as cut short, 400 `missing_document`, or 413 if what did arrive is already over the body's limit. Waiting for a turn, the check and the writes are not counted.
+
+A body that arrives in time is read to its end before anything is answered, a refusal too, so that a client that sends all of it before it listens still gets the answer. A client that closes its connection while its document is being checked gives up its submission: the checker is killed and the turn freed. One that goes away while the job is being written may leave a job that no client knows of, which expires.
 
 ## Reading a job
 
@@ -54,17 +82,12 @@ The API starts whether or not the job store is there. Until it is, `/readyz` ans
 | `API_REDIS_HIGH_WATER` | 0.8 | The share of the server's `maxmemory` at which new documents are refused with 503, over 0 and at most 1. [Memory](job-store.md#memory) says how. |
 | `API_KEY_PREFIX` | `slm-ocr` | The start of every [key](job-store.md#keys): letters A to Z, digits, `_`, `.`, `:` and `-` |
 | `API_JOB_TTL` | 86400 | How long, in seconds, a job's keys last |
+| `API_MAX_SUBMISSIONS` | 32 | The most submissions [in progress at once](#submitting-a-document) |
+| `API_BODY_TIMEOUT` | 60 | The longest, in seconds, a submission's body may take to arrive |
 | `API_PAGE_LIMIT` | 500 | The most pages a PDF may have. [The check](#document-checks) refuses a longer one. |
 | `API_CHECK_TIMEOUT` | 10 | The longest, in seconds, a check of one document may take, Python's start-up included |
 | `API_MAX_CHECKS` | The number of CPUs | The most documents checked at once |
 | `API_CHECKER` | `slm-ocr-check-document` | The program that checks a document: a path, or a name found on `PATH` |
-
-These are read and checked too, and nothing uses them until submission is served:
-
-| Variable | Default | What it will set | Used from task |
-|---|---|---|---|
-| `API_MAX_SUBMISSIONS` | 32 | Submissions read at once | 7.5 |
-| `API_BODY_TIMEOUT` | 60 | The longest, in seconds, a submission's body may take to arrive | 7.5 |
 
 Times are whole numbers of seconds, at least 1. The pool size, the submissions and the checks are from 1 to 10,000.
 
@@ -72,7 +95,7 @@ Four limits are fixed: a new connection to the job store may take 5 s, the check
 
 ## Document checks
 
-The API never parses a **document** itself. For each one it runs the **checker**, `slm-ocr-check-document` (`API_CHECKER`), in a process of its own, which opens the document with the pipeline's own [`open_document`](../core/src/slm_ocr/pipeline/documents.py) and exits. So the API and the worker judge a document with the same code, and give the same verdict and page count when both are installed from the same `uv.lock` and given the same page limit. Nothing calls the check yet but [the one at startup](#the-check-at-startup): submission does from task 7.5.
+The API never parses a **document** itself. For each one it runs the **checker**, `slm-ocr-check-document` (`API_CHECKER`), in a process of its own, which opens the document with the pipeline's own [`open_document`](../core/src/slm_ocr/pipeline/documents.py) and exits. So the API and the worker judge a document with the same code, and give the same verdict and page count when both are installed from the same `uv.lock` and given the same page limit. [Every submission](#submitting-a-document) runs it once, as does [the start of the API](#the-check-at-startup).
 
 The checker reads the document on standard input and writes one JSON object to standard output:
 
@@ -120,7 +143,7 @@ Errors are Problem Details (RFC 9457) with the contract's `code`. A job store th
 
 ## Logs
 
-One JSON object a line on standard output, with `timestamp`, `level`, `message`, `target` and the event's own fields. Every line about a job holds its `job_id`.
+One JSON object a line on standard output, with `timestamp`, `level`, `message`, `target` and the event's own fields. Every line about a job holds its `job_id`. A refused document has no job: its line holds the contract's `code` and what is wrong with it. No line holds any of a document's content.
 
 ## Retention
 

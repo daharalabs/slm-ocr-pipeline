@@ -331,14 +331,14 @@ status = "in use"
 group = "Toolchain"
 name = "Rust"
 icon = "rust"
-role = "the API, a skeleton"
+role = "the API"
 status = "in use"
 
 [[stack]]
 group = "Toolchain"
 name = "Axum"
 monogram = "Ax"
-role = "/healthz so far"
+role = "the HTTP API"
 status = "in use"
 
 [[stack]]

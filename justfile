@@ -74,6 +74,10 @@ sim:
 valkey:
     docker compose --profile valkey up valkey
 
+# Run the API in the foreground, with the checker on PATH (its job store: just valkey)
+serve-api:
+    uv run --locked cargo run --locked -p slm-ocr-api
+
 # Run the in-memory implementation of the contract in the foreground
 serve-memory *options:
     uv run --locked python -m slm_ocr_contract.memory {{options}}
