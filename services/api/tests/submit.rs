@@ -18,8 +18,8 @@ use slm_ocr_api::health;
 use slm_ocr_api::store::JobStore;
 use support::contract::assert_conforms;
 use support::documents::{
-    BODY_ALLOWANCE, DOCUMENT_LIMIT, MULTIPART, Part, document, field, file, fixture, multipart,
-    pdf_of_pages, png_of_size,
+    BODY_ALLOWANCE, DOCUMENT_LIMIT, MULTIPART, Part, disposed, document, field, file, fixture,
+    multipart, pdf_of_pages, png_of_size,
 };
 use support::http::{Answer, get, post, post_chunked, post_head};
 use support::{Captured, Valkey, config, free_port, make_large_documents, real_checker, scratch};
@@ -468,6 +468,86 @@ async fn a_part_without_a_filename_parameter_is_a_field() {
         b"; filename= \"scan.png",
     ] {
         let part = field("document", fixture("one-page.pdf")).with_parameters(parameters);
+
+        let answer = api.submit(&[part]).await;
+
+        api.assert_refused(&answer, 400, "missing_document").await;
+    }
+}
+
+/// Which part is `document` is for its `name` parameter to say, and for no
+/// text that another parameter's value holds.
+#[tokio::test]
+async fn a_name_inside_another_parameter_s_value_names_no_part() {
+    let Some(api) = api().await else {
+        return;
+    };
+    let pdf = fixture("one-page.pdf");
+    let other = disposed(
+        b"; note=\"x name=document y\"; name=\"other\"; filename=\"a.pdf\"",
+        pdf.clone(),
+    );
+
+    let answer = api.submit(std::slice::from_ref(&other)).await;
+    api.assert_refused(&answer, 400, "missing_document").await;
+
+    // Nor does it count as a second document.
+    let answer = api.submit(&[other, document(pdf.clone())]).await;
+    api.assert_accepted(&answer, &pdf).await;
+}
+
+/// The part's `name` parameter is found whatever comes before it, and its own
+/// name is matched in any case (RFC 9110, section 5.6.6).
+#[tokio::test]
+async fn the_name_parameter_is_found_in_any_case_and_any_place() {
+    let Some(api) = api().await else {
+        return;
+    };
+    let bytes = fixture("image.png");
+    for parameters in [
+        &b"; filename=\"x name=y\"; name=\"document\""[..],
+        b"; Name=\"document\"; filename=\"a.png\"",
+        // Without quotes.
+        b"; NAME=document; filename=a.png",
+        // A quoted pair stands for its second byte (RFC 9110, section 5.6.4).
+        b"; name=\"docu\\ment\"; filename=\"a.png\"",
+        // Sent twice, which RFC 7578 does not provide for: the last one counts,
+        // as for the in-memory implementation.
+        b"; name=\"other\"; name=\"document\"; filename=\"a.png\"",
+    ] {
+        api.clear().await;
+        let part = disposed(parameters, bytes.clone());
+
+        let answer = api.submit(&[part]).await;
+
+        api.assert_accepted(&answer, &bytes).await;
+    }
+}
+
+#[tokio::test]
+async fn a_part_whose_name_parameter_says_something_else_is_not_the_document() {
+    let Some(api) = api().await else {
+        return;
+    };
+    for parameters in [
+        // The value is matched in its own case.
+        &b"; name=\"Document\""[..],
+        b"; name=\"document\"; name=\"other\"",
+        // Another parameter, which RFC 7578 (section 4.2) rules out here.
+        b"; name*=UTF-8''document",
+        // Quoted strings that do not end where the value does, the second
+        // because its last quote is escaped.
+        b"; name=\"document",
+        b"; name=\"document\\\"",
+        b"; name=\"document\" x",
+        b"; name=\"docu\"ment\"",
+        // The last name counts even when it cannot be read.
+        b"; name=\"document\"; name=\"other",
+        // `name*` is another parameter, whatever its value.
+        b"; name*=document",
+    ] {
+        let part =
+            disposed(b"; filename=\"a.pdf\"", fixture("one-page.pdf")).with_parameters(parameters);
 
         let answer = api.submit(&[part]).await;
 

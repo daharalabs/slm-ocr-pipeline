@@ -14,7 +14,7 @@ use axum::Json;
 use axum::body::{Body, BodyDataStream, Bytes};
 use axum::extract::{FromRequest, Multipart, Request, State};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, HeaderName, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use futures_util::{StreamExt, stream};
 use serde::Serialize;
 use tokio::sync::Semaphore;
@@ -158,7 +158,7 @@ async fn parse(request: Request) -> Result<Vec<u8>, Problem> {
     let mut named = 0_usize;
     let mut document = None;
     while let Some(mut part) = parts.next_field().await.map_err(unreadable)? {
-        let is_named = part.name() == Some("document");
+        let is_named = is_named_document(part.headers());
         named += usize::from(is_named);
         let is_file = has_file_name(part.headers());
         // Room for all a part can hold, so that the document is never copied to
@@ -182,21 +182,69 @@ async fn parse(request: Request) -> Result<Vec<u8>, Problem> {
     Ok(document)
 }
 
+/// Whether the part with these headers is named `document`: that is what its
+/// `name` parameter says, the parameter's own name in any case (RFC 9110,
+/// section 5.6.6). Of two `name` parameters, which RFC 7578 does not provide
+/// for, the last counts.
+///
+/// `multer`'s `name()` is not asked. It takes `name=` inside another
+/// parameter's quoted value for the parameter, and matches the parameter's name
+/// in one case only.
+fn is_named_document(headers: &HeaderMap) -> bool {
+    disposition_parameters(headers)
+        .filter(|(name, _)| name.eq_ignore_ascii_case(b"name"))
+        .last()
+        .and_then(|(_, value)| value_said(value))
+        .is_some_and(|said| said == b"document")
+}
+
 /// Whether the part with these headers is a file part: its
-/// `Content-Disposition` has a `filename` parameter, its name in any case
-/// (RFC 9110, section 5.6.6). The file name is only looked for, never read.
+/// `Content-Disposition` has a `filename` parameter, its name in any case. The
+/// file name is only looked for, never read.
 ///
 /// `multer`'s `file_name()` is not asked. It gives no name that is not UTF-8,
 /// misses a `filename` that follows `filename*` or ends in an escaped
 /// backslash, matches the parameter's name in one case only, and takes
 /// `filename=` inside another parameter's quoted value for the parameter.
 fn has_file_name(headers: &HeaderMap) -> bool {
-    let Some(disposition) = headers.get(header::CONTENT_DISPOSITION) else {
-        return false;
+    disposition_parameters(headers).any(|(name, value)| {
+        // A value that opens a quoted string has to end with a quote.
+        name.eq_ignore_ascii_case(b"filename")
+            && value
+                .strip_prefix(b"\"")
+                .is_none_or(|string| string.ends_with(b"\""))
+    })
+}
+
+/// What a parameter's value says: a token as it is, or what a quoted string
+/// holds, each quoted pair standing for its second byte (RFC 9110, section
+/// 5.6.4). `None` for a quoted string that does not end where the value does.
+fn value_said(value: &[u8]) -> Option<Vec<u8>> {
+    let Some(string) = value.strip_prefix(b"\"") else {
+        return Some(value.to_vec());
     };
+    let mut bytes = string.iter();
+    let mut said = Vec::new();
+    while let Some(&byte) = bytes.next() {
+        match byte {
+            b'"' => return bytes.as_slice().is_empty().then_some(said),
+            b'\\' => said.push(*bytes.next()?),
+            _ => said.push(byte),
+        }
+    }
+    None
+}
+
+/// The parameters of the part's `Content-Disposition` that have a value, in the
+/// order they were sent: the name of each, and its value with any quotes and
+/// escapes still in it.
+fn disposition_parameters(headers: &HeaderMap) -> impl Iterator<Item = (&[u8], &[u8])> {
+    let disposition = headers
+        .get(header::CONTENT_DISPOSITION)
+        .map_or(&b""[..], HeaderValue::as_bytes);
     let (mut quoted, mut escaped) = (false, false);
     // Parted at each `;` that is not in a quoted string.
-    let mut parameters = disposition.as_bytes().split(|&byte| {
+    let parameters = disposition.split(move |&byte| {
         if escaped {
             escaped = false;
         } else if quoted && byte == b'\\' {
@@ -206,17 +254,10 @@ fn has_file_name(headers: &HeaderMap) -> bool {
         }
         byte == b';' && !quoted
     });
-    parameters.any(|parameter| {
+    // The first piece is the disposition type (`form-data`), never a parameter.
+    parameters.skip(1).filter_map(|parameter| {
         let mut halves = parameter.splitn(2, |&byte| byte == b'=');
-        let name = halves.next().map(<[u8]>::trim_ascii);
-        let value = halves.next().map(<[u8]>::trim_ascii);
-        // A value that opens a quoted string has to end with a quote.
-        name.is_some_and(|name| name.eq_ignore_ascii_case(b"filename"))
-            && value.is_some_and(|value| {
-                value
-                    .strip_prefix(b"\"")
-                    .is_none_or(|string| string.ends_with(b"\""))
-            })
+        Some((halves.next()?.trim_ascii(), halves.next()?.trim_ascii()))
     })
 }
 
