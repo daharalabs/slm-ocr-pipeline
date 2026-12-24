@@ -2,21 +2,21 @@
 
 The Kubernetes **target**'s front door: a Rust service built on Axum, in [`services/api/`](../services/api/). It implements the [contract](../contracts/README.md), keeps **documents** and **jobs** in the [job store](job-store.md), and hands jobs to workers through a stream there. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
-It is being built in [milestone 7](../plans/milestone-07-rust-api.md). Today it has its configuration, its connection to the job store, its health endpoints and its logs, and it serves the contract's two [reads of a job](#reading-a-job). Submitting a document, `POST /v1/jobs`, is not served yet (task 7.5), so nothing outside the tests puts a job in the store.
+It is being built in [milestone 7](../plans/milestone-07-rust-api.md). Today it has its configuration, its connection to the job store, its [document check](#document-checks), its health endpoints and its logs, and it serves the contract's two [reads of a job](#reading-a-job). Submitting a document, `POST /v1/jobs`, is not served yet (task 7.5), so nothing outside the tests puts a job in the store.
 
 ## Running it
 
-It needs [Rust](../CONTRIBUTING.md#running-the-checks-locally) and, for the job store, Docker.
+It needs [Rust](../CONTRIBUTING.md#running-the-checks-locally), [uv](https://docs.astral.sh/uv/) for the Python environment that holds the [checker](#document-checks), and, for the job store, Docker.
 
 ```sh
-just valkey                              # in one terminal: the job store's server
-cargo run --locked -p slm-ocr-api        # in another: the API
+just valkey                                               # in one terminal: the job store's server
+uv run --locked cargo run --locked -p slm-ocr-api         # in another: the API, with the checker on PATH
 curl -i http://127.0.0.1:8080/readyz
 ```
 
 `just valkey` runs the `valkey` service of [`compose.yaml`](../compose.yaml) on `127.0.0.1:16379`, which is where the API looks by default. `SLM_OCR_VALKEY_PORT` changes the port and `SLM_OCR_VALKEY_MAXMEMORY` the memory limit (512 MiB). The server has no password. Its port is published on the loopback interface only, but other containers on Docker's default bridge can reach it too. Ctrl-C stops it, and `docker compose --profile valkey rm --stop --force --volumes valkey` removes it and its data, and nothing else of the Compose project.
 
-On SIGTERM the API takes no more connections, finishes the requests in flight and exits with status 0. It waits for them `API_SHUTDOWN_TIMEOUT` seconds at most, 25 by default: what is still open then is dropped, the log says so, and the status is still 0. While it serves, no time limit applies to the head of a request, so a client that never ends one keeps its connection open. Windows, a development platform only, has no SIGTERM, and there Ctrl-C does the same.
+On SIGTERM or SIGINT (Ctrl-C) the API takes no more connections, finishes the requests in flight and exits with status 0. It waits for them `API_SHUTDOWN_TIMEOUT` seconds at most, 25 by default: what is still open then is dropped, a [check](#document-checks) still running among it, whose checker is killed, the log says so, and the status is still 0. A signal during [the check at startup](#the-check-at-startup) kills that checker and exits with status 0 too. While it serves, no time limit applies to the head of a request, so a client that never ends one keeps its connection open. Windows, a development platform only, has no signals, and there Ctrl-C does the same.
 
 ## Reading a job
 
@@ -38,7 +38,7 @@ Neither endpoint is part of the contract.
 | `GET /healthz` | Liveness: the process serves requests. It does not look at the job store. | 200 |
 | `GET /readyz` | Readiness: the job store answers within 1 s and has the workers' consumer group, which the check creates if it is missing. | 200, or 503 `service_unavailable` |
 
-The API starts whether or not the job store is there. Until it is, `/readyz` answers 503.
+The API starts whether or not the job store is there. Until it is, `/readyz` answers 503. It does not start without a checker that works: see [the check at startup](#the-check-at-startup).
 
 ## Configuration
 
@@ -47,32 +47,76 @@ The API starts whether or not the job store is there. Until it is, `/readyz` ans
 | Variable | Default | What it sets |
 |---|---|---|
 | `API_LISTEN_ADDR` | `127.0.0.1:8080` | Where the API listens, as `host:port` |
-| `API_SHUTDOWN_TIMEOUT` | 25 | The longest, in seconds, the requests in flight may take to finish after SIGTERM |
+| `API_SHUTDOWN_TIMEOUT` | 25 | The longest, in seconds, the requests in flight may take to finish after SIGTERM or SIGINT |
 | `API_REDIS_URL` | `redis://127.0.0.1:16379` | The job store's server: `redis://`, `valkey://` or `redis+unix://`. A password in the URL is used, and the URL is never logged. TLS is not built in, so `rediss://` is refused. |
 | `API_REDIS_POOL_SIZE` | 16 | The most connections to the job store |
 | `API_REDIS_POOL_TIMEOUT` | 5 | The longest, in seconds, getting a connection from the pool may take, waiting for a server that does not answer included; then 503 |
 | `API_REDIS_HIGH_WATER` | 0.8 | The share of the server's `maxmemory` at which new documents are refused with 503, over 0 and at most 1. [Memory](job-store.md#memory) says how. |
 | `API_KEY_PREFIX` | `slm-ocr` | The start of every [key](job-store.md#keys): letters A to Z, digits, `_`, `.`, `:` and `-` |
 | `API_JOB_TTL` | 86400 | How long, in seconds, a job's keys last |
+| `API_PAGE_LIMIT` | 500 | The most pages a PDF may have. [The check](#document-checks) refuses a longer one. |
+| `API_CHECK_TIMEOUT` | 10 | The longest, in seconds, a check of one document may take, Python's start-up included |
+| `API_MAX_CHECKS` | The number of CPUs | The most documents checked at once |
+| `API_CHECKER` | `slm-ocr-check-document` | The program that checks a document: a path, or a name found on `PATH` |
 
-These are read and checked too, and nothing uses them until the operations that need them are served:
+These are read and checked too, and nothing uses them until submission is served:
 
 | Variable | Default | What it will set | Used from task |
 |---|---|---|---|
 | `API_MAX_SUBMISSIONS` | 32 | Submissions read at once | 7.5 |
 | `API_BODY_TIMEOUT` | 60 | The longest, in seconds, a submission's body may take to arrive | 7.5 |
-| `API_PAGE_LIMIT` | 500 | The most pages a PDF may have | 7.3 |
-| `API_CHECK_TIMEOUT` | 10 | The longest, in seconds, a check of one document may take | 7.3 |
-| `API_MAX_CHECKS` | The number of CPUs | Documents checked at once | 7.3 |
-| `API_CHECKER` | `slm-ocr-check-document` | The program that checks a document | 7.3 |
 
 Times are whole numbers of seconds, at least 1. The pool size, the submissions and the checks are from 1 to 10,000.
 
 Four limits are fixed: a new connection to the job store may take 5 s, the check of an idle connection before it is used again 1 s, the server may take 30 s to answer a command, and readiness waits 1 s.
 
+## Document checks
+
+The API never parses a **document** itself. For each one it runs the **checker**, `slm-ocr-check-document` (`API_CHECKER`), in a process of its own, which opens the document with the pipeline's own [`open_document`](../core/src/slm_ocr/pipeline/documents.py) and exits. So the API and the worker judge a document with the same code, and give the same verdict and page count when both are installed from the same `uv.lock` and given the same page limit. Nothing calls the check yet but [the one at startup](#the-check-at-startup): submission does from task 7.5.
+
+The checker reads the document on standard input and writes one JSON object to standard output:
+
+```json
+{"verdict": "accepted", "pages": 2}
+{"verdict": "too_many_pages", "message": "the document has 501 pages, more than 500"}
+```
+
+It takes the page limit (`--page-limit`) and its caps (`--cpu-seconds`, `--address-space`, in bytes) as options, and can be run by hand:
+
+```sh
+uv run --locked slm-ocr-check-document < document.pdf
+```
+
+At most `API_MAX_CHECKS` checks run at once, and the time waited for a slot does not count. Each is bounded:
+
+- **Time.** The API kills a checker that has not ended `API_CHECK_TIMEOUT` seconds after it started. The checker also caps its own CPU time at the same number of seconds, with the hard limit a second above the soft one, so that the cap ends it with SIGXCPU and not with SIGKILL.
+- **Memory.** On Linux the checker caps its address space at 2 GiB before it reads, which every image up to the pixel limit fits in. Elsewhere it is not capped.
+
+So that a crash leaves no copy of the document, the checker limits the size of a core file to 0 and, on Linux, makes its process undumpable, so that no dump is written to a file or handed to the program that `core_pattern` names. On Windows, a development platform only, it has none of these limits.
+
+| A check ends with | What it comes to |
+|---|---|
+| A verdict of accepted | The document's page count |
+| A verdict of refused | The contract's code: 413, 415 or 422 |
+| No answer within the time limit | 422 `unreadable_document` |
+| Death by SIGXCPU, from its cap on CPU time, or by a crash: SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL or SIGTRAP, which a crash trap inside a decoder raises | 422 `unreadable_document` |
+| Death by any other signal, such as the SIGKILL of an out-of-memory killer | 503 `service_unavailable`, and an error in the log |
+| An allocation over the address-space cap, which the checker answers itself | 422 `unreadable_document` |
+| Failing to start, ending without success, or answering something else | 503 `service_unavailable`, and an error in the log |
+
+The one way the API and the pipeline can differ is the caps: a document that needs more time or memory than a check may use is refused here, although the pipeline, which has neither cap, would parse it.
+
+A process per check costs Python's start-up each time, and an image at the pixel limit holds up to about 1.75 GiB while it is checked ([measured here](../plans/milestone-07-rust-api.md#the-checkers-start-up-and-memory-done-2026-12-24), with the hardware and versions), so `API_MAX_CHECKS` also sets how much memory the API needs.
+
+The checker is run outside the API's process group, so that Ctrl-C or a SIGTERM to the group, on which the API drains, does not refuse the documents of requests still in flight, and without `API_REDIS_URL`, which may hold a password. What it writes to standard error goes to the API's.
+
+### The check at startup
+
+Before it listens, the API checks a PDF of one page that is built into it. If the checker cannot be run or does not accept the PDF, the API exits with a log line that begins `API_CHECKER:`, so that a broken installation shows at once and not as refused documents.
+
 ## Errors
 
-Errors are Problem Details (RFC 9457) with the contract's `code`. A job store that cannot be reached, a connection that is not ready in time, a server too short of memory for a new document and a write the server refuses are 503 `service_unavailable`. A job record the API cannot read, or a result that is not stored as a string, is 500 `internal_error`. A path or method that does not exist is 404 or 405 with no `code`. The cause goes to the log, not to the client.
+Errors are Problem Details (RFC 9457) with the contract's `code`. A job store that cannot be reached, a connection that is not ready in time, a server too short of memory for a new document, a write the server refuses and a [check](#document-checks) that gives no verdict are 503 `service_unavailable`. A job record the API cannot read, or a result that is not stored as a string, is 500 `internal_error`. A path or method that does not exist is 404 or 405 with no `code`. The cause goes to the log, not to the client.
 
 ## Logs
 
@@ -84,6 +128,6 @@ The contract does not fix how long a job is kept. Here its record and document a
 
 ## Tests
 
-`cargo test`, or `just test-rust`. The tests that need the job store start their own Valkey from `compose.yaml`, on a free port and in a Compose project of their own, and remove it afterwards. Without Docker they return early and say why on standard error; with `SLM_OCR_REQUIRE_VALKEY=1`, as in CI, they fail instead.
+`just test-rust`, which runs `cargo test` through `uv run`, so that the checker is on `PATH`. A bare `cargo test` returns early from the tests that need the checker and says why on standard error; with `SLM_OCR_REQUIRE_CHECKER=1`, as in CI, they fail instead. The test of the checker's limits writes what a check costs to standard error; with `SLM_OCR_MEASURE_AT_ONCE=1`, as in CI, it also runs one check for each CPU at once, each of which holds up to about 1.75 GiB. The tests that need the job store start their own Valkey from `compose.yaml`, on a free port and in a Compose project of their own, and remove it afterwards. Without Docker they return early and say why on standard error; with `SLM_OCR_REQUIRE_VALKEY=1`, as in CI, they fail instead.
 
 A test run that is killed removes nothing and can leave a project named `slm-ocr-valkey-test-<id>`. `docker compose ls --all` lists it, and `docker compose -p <name> down --volumes` removes it.

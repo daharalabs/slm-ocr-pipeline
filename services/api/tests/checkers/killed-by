@@ -1,0 +1,3 @@
+#!/bin/sh
+# Dies by the signal its name ends in, as `killed-by-SEGV` by SIGSEGV.
+kill -s "${0##*-}" $$

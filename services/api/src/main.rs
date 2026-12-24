@@ -1,8 +1,9 @@
-//! Serve the API, configured by the `API_*` variables, until SIGTERM.
+//! Serve the API, configured by the `API_*` variables, until SIGTERM or SIGINT.
 
 use std::future::IntoFuture;
 use std::process::ExitCode;
 
+use slm_ocr_api::checks::Checker;
 use slm_ocr_api::config::Config;
 use slm_ocr_api::store::JobStore;
 use slm_ocr_api::{health, logging};
@@ -25,6 +26,22 @@ async fn main() -> ExitCode {
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
     let store = JobStore::new(&config)?;
+    // Before any checker runs, which is in a process group of its own and so is
+    // left running by a signal that ends the API at once, and before the address
+    // is announced, so that no signal to stop is missed.
+    let mut stop = Box::pin(stop_signal()?);
+
+    // A checker that cannot work stops the API now, and does not wait for a
+    // client's document.
+    let checker = Checker::new(&config);
+    tokio::select! {
+        probed = checker.probe() => probed?,
+        // Dropping the check kills its checker.
+        () = &mut stop => {
+            tracing::info!("stopped");
+            return Ok(());
+        }
+    }
 
     // The consumer group, so that the API and the worker need not start in
     // order. Without a server the API still starts: `/readyz` creates the group
@@ -41,8 +58,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 config.listen_addr
             )
         })?;
-    // Before the address is announced, so that SIGTERM is never missed.
-    let stop = stop_signal()?;
     tracing::info!(address = %listener.local_addr()?, "listening");
 
     // On the signal, no more connections are taken, and the requests in flight
@@ -75,9 +90,13 @@ fn stop_signal() -> std::io::Result<impl Future<Output = ()>> {
     use tokio::signal::unix::{SignalKind, signal};
 
     let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
     Ok(async move {
-        terminate.recv().await;
-        tracing::info!("SIGTERM received, finishing the requests in flight");
+        let name = tokio::select! {
+            _ = terminate.recv() => "SIGTERM",
+            _ = interrupt.recv() => "SIGINT",
+        };
+        tracing::info!("{name} received, finishing the requests in flight");
     })
 }
 

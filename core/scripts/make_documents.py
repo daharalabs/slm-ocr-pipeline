@@ -1,6 +1,7 @@
 """Write the pipeline's fixture documents under ``core/tests/documents/``.
 
-All of them are made here, so their licence is the project's own. Run it from
+All of them are made here, so their licence is the project's own. Some are
+damaged on purpose. Run it from
 anywhere with ``uv run --locked python core/scripts/make_documents.py``. The
 PDFs use the standard fonts, which are not embedded. The pixels of
 ``scanned-page.pdf`` come from Pillow's default font, and the compressed bytes
@@ -9,6 +10,7 @@ of the images from Pillow's libraries, so they can change with their versions.
 can also change with PDFium's.
 """
 
+import hashlib
 import struct
 import zlib
 from collections.abc import Sequence
@@ -380,6 +382,52 @@ def palette_png() -> bytes:
     return _encode(image, "PNG")
 
 
+def _noise_jpeg(**options: object) -> bytes:
+    """A 64 x 64 JPEG of noise, which codes to many blocks of scan data."""
+    pixels = hashlib.shake_256(b"slm-ocr noise").digest(64 * 64 * 3)
+    return _encode(Image.frombytes("RGB", (64, 64), pixels), "JPEG", **options)
+
+
+def _mid_scan(jpeg: bytes) -> bytes:
+    """``jpeg`` cut halfway through."""
+    return jpeg[: len(jpeg) // 2]
+
+
+def _without_end_marker(jpeg: bytes) -> bytes:
+    return jpeg.removesuffix(b"\xff\xd9")
+
+
+def stray_bytes_jpeg() -> bytes:
+    """A whole JPEG with three bytes between two of its header segments, which
+    decoders skip."""
+    jpeg = _noise_jpeg()
+    # The first segment after the signature, its length counting itself.
+    second = 4 + int.from_bytes(jpeg[4:6], "big")
+    return jpeg[:second] + bytes(3) + jpeg[second:]
+
+
+def no_end_chunk_png() -> bytes:
+    """A PNG whose end chunk is missing, so that its pixels are all there."""
+    png = _encode(Image.new("RGB", (64, 64), "white"), "PNG")
+    # The end chunk has no data: a length, its name and a checksum, 12 bytes.
+    return png[:-12]
+
+
+def damaged_images() -> dict[str, bytes]:
+    """Images damaged in ways that the pipeline refuses or accepts, held to the
+    verdicts of ``services/api/tests/verdicts.json``."""
+    baseline, progressive = _noise_jpeg(), _noise_jpeg(progressive=True)
+    return {
+        "truncated-baseline.jpg": _mid_scan(baseline),
+        "truncated-progressive.jpg": _mid_scan(progressive),
+        "no-end-marker-baseline.jpg": _without_end_marker(baseline),
+        "no-end-marker-progressive.jpg": _without_end_marker(progressive),
+        "closed-mid-scan.jpg": _mid_scan(baseline) + b"\xff\xd9",
+        "stray-bytes.jpg": stray_bytes_jpeg(),
+        "no-end-chunk.png": no_end_chunk_png(),
+    }
+
+
 def documents() -> dict[str, bytes]:
     return {
         "rotated-page.pdf": rotated_page(),
@@ -393,6 +441,7 @@ def documents() -> dict[str, bytes]:
         "cmyk.jpg": cmyk_jpeg(),
         "grey-16-bit.png": grey_16_bit_png(),
         "palette.png": palette_png(),
+        **damaged_images(),
     }
 
 

@@ -1,0 +1,3 @@
+#!/bin/sh
+cat > /dev/null
+echo '{"verdict": "processing_failed", "message": "a code a check cannot end with"}'

@@ -298,3 +298,71 @@ pub fn config(url: &str, overrides: &[(&str, &str)]) -> Config {
     })
     .unwrap()
 }
+
+/// Set to 1, as CI does, to fail rather than skip without the checker.
+const REQUIRE_CHECKER_VARIABLE: &str = "SLM_OCR_REQUIRE_CHECKER";
+
+/// The real checker, `slm-ocr-check-document`, where `just` puts it: on `PATH`,
+/// from the project's Python environment. `None` when it is not there, so the
+/// test can return early.
+pub fn real_checker() -> Option<PathBuf> {
+    let name = format!("slm-ocr-check-document{}", std::env::consts::EXE_SUFFIX);
+    let found = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|directory| directory.join(&name))
+            .find(|program| program.is_file())
+    });
+    if found.is_none() {
+        let reason = format!("{name} is not on PATH; run the tests through `just test-rust`");
+        let required = std::env::var(REQUIRE_CHECKER_VARIABLE).is_ok_and(|value| value == "1");
+        assert!(!required, "{reason} ({REQUIRE_CHECKER_VARIABLE}=1)");
+        // Written directly, so that the test harness does not capture it.
+        let _ = writeln!(std::io::stderr(), "skipped, no checker: {reason}");
+    }
+    found
+}
+
+/// Whether there is a process with this ID.
+#[cfg(unix)]
+pub fn exists(process: &str) -> bool {
+    Command::new("kill")
+        .args(["-0", process])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+/// The root of the repository.
+pub fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A new, empty directory of this test's own.
+pub fn scratch() -> PathBuf {
+    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&directory).unwrap();
+    directory
+}
+
+/// Write the large images `names` of `core/tests/large_documents.py`, or every
+/// one when none is named, into `directory`, with the Python that `checker` runs
+/// on.
+pub fn make_large_documents(
+    checker: &std::path::Path,
+    directory: &std::path::Path,
+    names: &[&str],
+) {
+    let python = checker.with_file_name(format!("python{}", std::env::consts::EXE_SUFFIX));
+    let made = Command::new(&python)
+        .arg(root().join("core/tests/large_documents.py"))
+        .arg(directory)
+        .args(names)
+        .status()
+        .unwrap();
+    assert!(
+        made.success(),
+        "{} did not make the large documents",
+        python.display()
+    );
+}

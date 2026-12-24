@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs until it is killed, having written down its process ID.
+echo $$ > "$(dirname "$0")/pid"
+exec sleep 600

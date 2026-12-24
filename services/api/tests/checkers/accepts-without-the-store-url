@@ -1,0 +1,5 @@
+#!/bin/sh
+# Fails if it is handed the job store's URL, which may hold a password.
+[ -z "${API_REDIS_URL+set}" ] || exit 1
+cat > /dev/null
+echo '{"verdict": "accepted", "pages": 1}'

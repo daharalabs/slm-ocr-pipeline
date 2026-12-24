@@ -1,0 +1,5 @@
+#!/bin/sh
+# Writes a verdict but does not exit as one that reached it does.
+cat > /dev/null
+echo '{"verdict": "accepted", "pages": 1}'
+exit 1

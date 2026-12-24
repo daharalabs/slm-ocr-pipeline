@@ -15,6 +15,8 @@ import pytest
 from openapi_spec_validator.readers import read_from_filename
 from PIL import ExifTags, Image, ImageOps, PngImagePlugin
 
+from document_verdicts import ACCEPTED_FIXTURES
+from large_documents import blank_png, png_chunk
 from slm_ocr.pipeline.documents import (
     DocumentConfig,
     DocumentError,
@@ -156,13 +158,6 @@ def png_of_size(size: int) -> bytes:
     return head + png_chunk(b"paDd", bytes(size - len(png) - 12)) + end
 
 
-def png_chunk(name: bytes, data: bytes) -> bytes:
-    checked = name + data
-    return (
-        struct.pack(">I", len(data)) + checked + struct.pack(">I", zlib.crc32(checked))
-    )
-
-
 def test_a_document_of_exactly_10_mib_is_accepted() -> None:
     document = png_of_size(10_485_760)
     assert len(document) == 10_485_760
@@ -246,28 +241,6 @@ def test_an_image_at_the_pixel_limit_is_judged_on_its_pixels() -> None:
     error = refusal(image_header(17_895_697, 5))
 
     assert str(error) == "the image cannot be decoded"
-
-
-def blank_png(width: int, height: int, depth: int, colour_type: int) -> bytes:
-    """A whole PNG of this size, every sample 0, made without holding its pixels."""
-    channels = {0: 1, 2: 3, 4: 2, 6: 4}[colour_type]
-    # Each row is a filter byte and then its samples.
-    remaining = height * (1 + width * channels * depth // 8)
-    zeros = bytes(1 << 20)
-    compressor = zlib.compressobj()
-    pixels = bytearray()
-    while remaining:
-        chunk = zeros[: min(remaining, len(zeros))]
-        pixels += compressor.compress(chunk)
-        remaining -= len(chunk)
-    pixels += compressor.flush()
-    header = struct.pack(">IIBBBBB", width, height, depth, colour_type, 0, 0, 0)
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + png_chunk(b"IHDR", header)
-        + png_chunk(b"IDAT", bytes(pixels))
-        + png_chunk(b"IEND", b"")
-    )
 
 
 # The file of issue #86: at the pixel limit, in 700 KB.
@@ -495,7 +468,7 @@ WHITE = (255, 255, 255)
 
 @pytest.mark.parametrize(
     "path",
-    sorted(DOCUMENTS.iterdir())
+    list(ACCEPTED_FIXTURES)
     + [CONTRACT_DOCUMENTS / name for name, code in VERDICTS.items() if code is None],
     ids=lambda path: path.name,
 )
@@ -883,7 +856,7 @@ def test_the_values_of_a_filled_form_are_drawn() -> None:
 def test_opening_reading_and_rendering_create_no_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    documents = [path.read_bytes() for path in sorted(DOCUMENTS.iterdir())]
+    documents = [path.read_bytes() for path in ACCEPTED_FIXTURES]
     temporary, working = tmp_path / "temporary", tmp_path / "working"
     temporary.mkdir()
     working.mkdir()

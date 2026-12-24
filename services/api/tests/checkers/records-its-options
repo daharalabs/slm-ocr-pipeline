@@ -1,0 +1,5 @@
+#!/bin/sh
+# Writes down the options it was run with.
+echo "$*" > "$(dirname "$0")/options"
+cat > /dev/null
+echo '{"verdict": "accepted", "pages": 1}'

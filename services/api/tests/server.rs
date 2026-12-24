@@ -14,7 +14,15 @@ use redis::streams::{StreamInfoGroupsReply, StreamReadOptions, StreamReadReply};
 use serde_json::Value;
 use support::Valkey;
 
-/// The API's command, with no `API_*` variable but those of `vars`.
+/// The stand-in checker `name` of `tests/checkers`.
+#[cfg(unix)]
+fn stand_in(name: &str) -> String {
+    format!("{}/tests/checkers/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The API's command, with no `API_*` variable but those of `vars`, and on Unix
+/// a checker that accepts anything, so that the tests of the process do not need
+/// the Python one. Elsewhere it is the one on `PATH`.
 fn command(vars: &[(&str, &str)]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_slm-ocr-api"));
     for (name, _) in std::env::vars_os() {
@@ -22,6 +30,8 @@ fn command(vars: &[(&str, &str)]) -> Command {
             command.env_remove(name);
         }
     }
+    #[cfg(unix)]
+    command.env("API_CHECKER", stand_in("accepts"));
     command.envs(vars.iter().copied());
     command.stdin(Stdio::null()).stdout(Stdio::piped());
     command
@@ -69,26 +79,63 @@ impl Api {
         get(self.address, path)
     }
 
-    /// Send SIGTERM, as a cluster does to stop a container.
+    /// Send the signal `name`: SIGTERM as a cluster does to stop a container,
+    /// SIGINT as Ctrl-C does.
     #[cfg(unix)]
-    fn terminate(&self) {
-        let killed = Command::new("kill")
-            .args(["-TERM", &self.process.id().to_string()])
-            .status()
-            .unwrap();
-        assert!(killed.success());
+    fn signal(&self, name: &str) {
+        send_signal(name, &self.process.id().to_string());
     }
 
     fn exit_status(&mut self, within: Duration) -> ExitStatus {
-        let deadline = Instant::now() + within;
-        loop {
-            if let Some(status) = self.process.try_wait().unwrap() {
-                return status;
-            }
-            assert!(Instant::now() < deadline, "the API did not exit");
-            std::thread::sleep(Duration::from_millis(10));
+        exit_status(&mut self.process, within)
+    }
+}
+
+/// Send the signal `name` to `to`: a process, or with a `-` before it a group.
+#[cfg(unix)]
+fn send_signal(name: &str, to: &str) {
+    let sent = Command::new("kill")
+        .args(["-s", name, "--", to])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+}
+
+/// How `process` ends. One still running after `within` is killed, and the test
+/// fails.
+fn exit_status(process: &mut Child, within: Duration) -> ExitStatus {
+    let deadline = Instant::now() + within;
+    loop {
+        if let Some(status) = process.try_wait().unwrap() {
+            return status;
+        }
+        if Instant::now() >= deadline {
+            let _ = process.kill();
+            let _ = process.wait();
+            panic!("the API did not exit within {within:?}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A stand-in's process, killed when dropped if it is still there, so that a
+/// failed test leaves none.
+#[cfg(unix)]
+struct Stray(String);
+
+#[cfg(unix)]
+impl Drop for Stray {
+    fn drop(&mut self) {
+        if support::exists(&self.0) {
+            send_signal("KILL", &self.0);
         }
     }
+}
+
+/// Whether there is a checker for an API under test to start with: on Unix the
+/// stand-in, elsewhere the one on `PATH`, without which a test returns early.
+fn has_checker() -> bool {
+    cfg!(unix) || support::real_checker().is_some()
 }
 
 impl Drop for Api {
@@ -157,6 +204,9 @@ async fn add_entry(valkey: &Valkey, job_id: &str) {
 
 #[tokio::test]
 async fn starting_twice_against_one_server_leaves_one_group() {
+    if !has_checker() {
+        return;
+    }
     let Some(valkey) = Valkey::start().await else {
         return;
     };
@@ -172,6 +222,9 @@ async fn starting_twice_against_one_server_leaves_one_group() {
 
 #[tokio::test]
 async fn entries_added_before_the_api_starts_are_delivered() {
+    if !has_checker() {
+        return;
+    }
     let Some(valkey) = Valkey::start().await else {
         return;
     };
@@ -185,6 +238,9 @@ async fn entries_added_before_the_api_starts_are_delivered() {
 
 #[tokio::test]
 async fn readiness_follows_the_server_and_liveness_does_not() {
+    if !has_checker() {
+        return;
+    }
     let Some(valkey) = Valkey::start().await else {
         return;
     };
@@ -214,6 +270,9 @@ async fn readiness_follows_the_server_and_liveness_does_not() {
 
 #[tokio::test]
 async fn an_api_started_without_a_server_creates_the_group_once_it_is_there() {
+    if !has_checker() {
+        return;
+    }
     let Some(valkey) = Valkey::start().await else {
         return;
     };
@@ -230,6 +289,9 @@ async fn an_api_started_without_a_server_creates_the_group_once_it_is_there() {
 
 #[tokio::test]
 async fn readyz_creates_the_group_again_after_the_server_lost_its_data() {
+    if !has_checker() {
+        return;
+    }
     let Some(valkey) = Valkey::start().await else {
         return;
     };
@@ -248,6 +310,9 @@ async fn readyz_creates_the_group_again_after_the_server_lost_its_data() {
 
 #[tokio::test]
 async fn a_full_server_that_has_the_group_is_still_ready() {
+    if !has_checker() {
+        return;
+    }
     let Some(valkey) = Valkey::start().await else {
         return;
     };
@@ -292,6 +357,17 @@ fn silent_server() -> (String, mpsc::Receiver<()>) {
 #[cfg(unix)]
 #[test]
 fn sigterm_lets_the_request_in_flight_finish_and_exits_0() {
+    lets_the_request_in_flight_finish_and_exits_0("TERM");
+}
+
+#[cfg(unix)]
+#[test]
+fn sigint_lets_the_request_in_flight_finish_and_exits_0() {
+    lets_the_request_in_flight_finish_and_exits_0("INT");
+}
+
+#[cfg(unix)]
+fn lets_the_request_in_flight_finish_and_exits_0(signal: &str) {
     let (url, sent) = silent_server();
     let mut api = Api::start(&url);
     // Forget what the check at startup sent.
@@ -303,7 +379,7 @@ fn sigterm_lets_the_request_in_flight_finish_and_exits_0() {
         .expect("the request did not reach the job store");
 
     let asked = Instant::now();
-    api.terminate();
+    api.signal(signal);
 
     let (status, body) = request.join().unwrap();
     assert_eq!(status, 503, "{body}");
@@ -328,18 +404,68 @@ fn sigterm_does_not_wait_for_a_request_that_stalls_past_the_drain_deadline() {
     assert_eq!(api.get("/healthz").0, 200);
 
     let asked = Instant::now();
-    api.terminate();
+    api.signal("TERM");
 
     assert_eq!(api.exit_status(Duration::from_secs(10)).code(), Some(0));
     let took = asked.elapsed();
     assert!(took >= Duration::from_secs(1), "{took:?}");
 }
 
+// Ctrl-C reaches the API's process group, which the checker is not in, so the
+// API has to end a check in progress itself.
+#[cfg(unix)]
+#[test]
+fn a_signal_during_the_check_at_startup_stops_the_api_and_its_checker() {
+    use std::os::unix::process::CommandExt;
+
+    for signal in ["INT", "TERM"] {
+        let program = support::scratch().join("never-ends");
+        std::os::unix::fs::symlink(stand_in("never-ends"), &program).unwrap();
+        let url = format!("redis://127.0.0.1:{}", support::free_port());
+        let mut api = command(&[
+            ("API_LISTEN_ADDR", "127.0.0.1:0"),
+            ("API_REDIS_URL", &url),
+            ("API_CHECKER", program.to_str().unwrap()),
+            // So that it is not the time limit that ends the checker.
+            ("API_CHECK_TIMEOUT", "60"),
+        ])
+        // A group of its own, as a shell gives each command it runs.
+        .process_group(0)
+        .spawn()
+        .unwrap();
+        // The process ID, once the stand-in has written the whole of it.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let checker = loop {
+            match std::fs::read_to_string(program.with_file_name("pid")) {
+                Ok(checker) if checker.ends_with('\n') => break Stray(checker.trim().to_owned()),
+                _ => std::thread::sleep(Duration::from_millis(10)),
+            }
+            assert!(Instant::now() < deadline, "the checker did not start");
+        };
+
+        send_signal(signal, &format!("-{}", api.id()));
+        let status = exit_status(&mut api, Duration::from_secs(10));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while support::exists(&checker.0) {
+            assert!(
+                Instant::now() < deadline,
+                "SIG{signal} left the checker running"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(status.code(), Some(0), "SIG{signal}: {status}");
+    }
+}
+
 /// The log of an API that is expected to stop by itself.
 fn stopped_by(vars: &[(&str, &str)]) -> Value {
-    let output = command(vars).output().unwrap();
-    assert!(!output.status.success(), "{vars:?} did not stop the API");
-    let log = String::from_utf8(output.stdout).unwrap();
+    let mut api = command(vars).spawn().unwrap();
+    // One that does not stop would serve for ever.
+    let status = exit_status(&mut api, Duration::from_secs(60));
+    assert!(!status.success(), "{vars:?} did not stop the API");
+    let mut log = String::new();
+    api.stdout.take().unwrap().read_to_string(&mut log).unwrap();
     let last = log.lines().last().expect("nothing was logged");
     serde_json::from_str(last).unwrap_or_else(|error| panic!("not JSON ({error}): {last}"))
 }
@@ -371,6 +497,9 @@ fn an_invalid_value_of_any_variable_stops_the_api_naming_it() {
 
 #[test]
 fn an_address_that_cannot_be_bound_stops_the_api_naming_the_variable() {
+    if !has_checker() {
+        return;
+    }
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = taken.local_addr().unwrap().to_string();
     let url = format!("redis://127.0.0.1:{}", support::free_port());
@@ -378,4 +507,50 @@ fn an_address_that_cannot_be_bound_stops_the_api_naming_the_variable() {
     let entry = stopped_by(&[("API_LISTEN_ADDR", &address), ("API_REDIS_URL", &url)]);
 
     assert!(entry.to_string().contains("API_LISTEN_ADDR"), "{entry}");
+}
+
+#[test]
+fn an_api_whose_checker_cannot_check_stops_at_startup_naming_the_variable() {
+    let url = format!("redis://127.0.0.1:{}", support::free_port());
+    let mut programs = vec!["/no/such/checker".to_owned()];
+    #[cfg(unix)]
+    programs.extend(["exits-without-verdict", "answers-something-else"].map(stand_in));
+
+    for program in &programs {
+        let entry = stopped_by(&[
+            ("API_LISTEN_ADDR", "127.0.0.1:0"),
+            ("API_REDIS_URL", &url),
+            ("API_CHECKER", program),
+        ]);
+
+        assert_eq!(entry["level"], "ERROR", "{entry}");
+        assert!(entry.to_string().contains("API_CHECKER: "), "{entry}");
+        assert!(entry.to_string().contains(program.as_str()), "{entry}");
+    }
+}
+
+#[test]
+fn the_api_starts_with_the_project_s_checker() {
+    if support::real_checker().is_none() {
+        return;
+    }
+    let url = format!("redis://127.0.0.1:{}", support::free_port());
+
+    // The default, found on `PATH`.
+    let api = Api::start_with(&url, &[("API_CHECKER", "slm-ocr-check-document")]);
+
+    assert_eq!(api.get("/healthz").0, 200);
+}
+
+// The checker parses untrusted documents, and has no use for the job store's
+// password.
+#[cfg(unix)]
+#[test]
+fn the_checker_is_not_given_the_job_store_s_url() {
+    let url = format!("redis://:secret@127.0.0.1:{}", support::free_port());
+    let program = stand_in("accepts-without-the-store-url");
+
+    let api = Api::start_with(&url, &[("API_CHECKER", &program)]);
+
+    assert_eq!(api.get("/healthz").0, 200);
 }

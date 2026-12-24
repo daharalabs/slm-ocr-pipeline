@@ -1,0 +1,1 @@
+Stand-ins for the **checker**, for the tests of the API's `checks`: each ends in one of the ways a checker can. The tests link to them from a directory of their own, where the scripts that record what they did leave it.

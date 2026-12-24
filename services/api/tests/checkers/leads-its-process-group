@@ -1,0 +1,6 @@
+#!/bin/sh
+# Accepts only when its process group is its own, so that a signal to the API's
+# group does not reach it.
+[ "$(ps -o pgid= -p $$ | tr -d ' ')" = "$$" ] || exit 1
+cat > /dev/null
+echo '{"verdict": "accepted", "pages": 1}'

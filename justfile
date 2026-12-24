@@ -40,9 +40,9 @@ test: test-python test-rust
 test-python:
     uv run --locked pytest
 
-# Run the Rust tests
+# Run the Rust tests, with the Python environment's checker on PATH
 test-rust:
-    cargo test --workspace --locked
+    uv run --locked cargo test --workspace --locked
 
 # Run every check in both languages; changes no tracked files
 check: check-python check-rust

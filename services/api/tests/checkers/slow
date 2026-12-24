@@ -1,0 +1,8 @@
+#!/bin/sh
+# Takes two seconds, and fails if another run of it is in progress.
+running="$(dirname "$0")/running"
+mkdir "$running" || exit 3
+cat > /dev/null
+sleep 2
+rmdir "$running"
+echo '{"verdict": "accepted", "pages": 1}'
