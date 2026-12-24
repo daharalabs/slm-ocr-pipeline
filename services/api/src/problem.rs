@@ -15,6 +15,10 @@ const CONTENT_TYPE: &str = "application/problem+json";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
+    /// The request has no file part named `document`.
+    MissingDocument,
+    /// The request has more than one part named `document`.
+    MultipleDocuments,
     /// The document is over 10 MiB.
     DocumentTooLarge,
     /// The document is not of a type the contract has.
@@ -40,6 +44,8 @@ impl ErrorCode {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::MissingDocument => "missing_document",
+            Self::MultipleDocuments => "multiple_documents",
             Self::DocumentTooLarge => "document_too_large",
             Self::UnsupportedDocumentType => "unsupported_document_type",
             Self::UnreadableDocument => "unreadable_document",
@@ -108,6 +114,27 @@ impl Problem {
             StatusCode::INTERNAL_SERVER_ERROR,
             Some(ErrorCode::InternalError),
             "The request could not be answered.",
+        )
+    }
+
+    /// 400 `missing_document`, which a request that cannot be read as
+    /// `multipart/form-data` is too.
+    #[must_use]
+    pub fn missing_document() -> Self {
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            Some(ErrorCode::MissingDocument),
+            "The request has no file part named document.",
+        )
+    }
+
+    /// 400 `multiple_documents`.
+    #[must_use]
+    pub fn multiple_documents() -> Self {
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            Some(ErrorCode::MultipleDocuments),
+            "The request has more than one part named document.",
         )
     }
 

@@ -191,7 +191,7 @@ def test_check_fails_on_a_broken_link(
     [
         (r"Deviations: the \d+ rows", "Deviations: the 3 rows"),
         (r"(<img alt=\"Figure 4[^\"]*?)\d+ fixed", r"\g<1>30 fixed"),
-        (r"\| Planned \(M7, M8, M9\) \|", "| **In place** (M7) |"),
+        (r"\| Planned \(M5, M10, M13\) \|", "| **In place** (M5) |"),
     ],
 )
 def test_check_fails_when_the_readmes_counts_or_status_are_edited(

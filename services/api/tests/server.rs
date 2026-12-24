@@ -13,6 +13,10 @@ use redis::AsyncCommands;
 use redis::streams::{StreamInfoGroupsReply, StreamReadOptions, StreamReadReply};
 use serde_json::Value;
 use support::Valkey;
+#[cfg(unix)]
+use support::documents::{MULTIPART, document, fixture, multipart};
+#[cfg(unix)]
+use support::http::post_head;
 
 /// The stand-in checker `name` of `tests/checkers`.
 #[cfg(unix)]
@@ -130,6 +134,61 @@ impl Drop for Stray {
             send_signal("KILL", &self.0);
         }
     }
+}
+
+/// The process of the stand-in at `program`, once it has written the whole of
+/// its ID.
+#[cfg(unix)]
+fn running_checker(program: &std::path::Path) -> Stray {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match std::fs::read_to_string(program.with_file_name("pid")) {
+            Ok(checker) if checker.ends_with('\n') => return Stray(checker.trim().to_owned()),
+            _ => std::thread::sleep(Duration::from_millis(10)),
+        }
+        assert!(Instant::now() < deadline, "the checker did not start");
+    }
+}
+
+/// Wait 5 s at most for `checker` to be gone: the runtime reaps a killed child
+/// in its own time.
+#[cfg(unix)]
+#[track_caller]
+fn assert_gone(checker: &Stray, otherwise: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while support::exists(&checker.0) {
+        assert!(Instant::now() < deadline, "{otherwise}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Send a submission of a document, and give the connection its answer comes on.
+#[cfg(unix)]
+fn submit(address: SocketAddr) -> TcpStream {
+    let body = multipart(&[document(fixture("one-page.pdf"))]);
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let head = post_head("/v1/jobs", MULTIPART, body.len());
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(&body).unwrap();
+    stream
+}
+
+/// An API whose checker hangs on the first document submitted to it, and the
+/// checker's path.
+#[cfg(unix)]
+fn api_with_a_checker_that_hangs(url: &str, vars: &[(&str, &str)]) -> (Api, std::path::PathBuf) {
+    let program = support::scratch().join("hangs-on-its-second-document");
+    std::os::unix::fs::symlink(stand_in("hangs-on-its-second-document"), &program).unwrap();
+    let mut all = vec![
+        ("API_CHECKER", program.to_str().unwrap()),
+        // So that it is not the time limit that ends the checker.
+        ("API_CHECK_TIMEOUT", "60"),
+    ];
+    all.extend_from_slice(vars);
+    (Api::start_with(url, &all), program)
 }
 
 /// Whether there is a checker for an API under test to start with: on Unix the
@@ -433,27 +492,12 @@ fn a_signal_during_the_check_at_startup_stops_the_api_and_its_checker() {
         .process_group(0)
         .spawn()
         .unwrap();
-        // The process ID, once the stand-in has written the whole of it.
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let checker = loop {
-            match std::fs::read_to_string(program.with_file_name("pid")) {
-                Ok(checker) if checker.ends_with('\n') => break Stray(checker.trim().to_owned()),
-                _ => std::thread::sleep(Duration::from_millis(10)),
-            }
-            assert!(Instant::now() < deadline, "the checker did not start");
-        };
+        let checker = running_checker(&program);
 
         send_signal(signal, &format!("-{}", api.id()));
         let status = exit_status(&mut api, Duration::from_secs(10));
 
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while support::exists(&checker.0) {
-            assert!(
-                Instant::now() < deadline,
-                "SIG{signal} left the checker running"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        assert_gone(&checker, &format!("SIG{signal} left the checker running"));
         assert_eq!(status.code(), Some(0), "SIG{signal}: {status}");
     }
 }
@@ -481,6 +525,8 @@ fn an_invalid_value_of_any_variable_stops_the_api_naming_it() {
         ("API_REDIS_HIGH_WATER", "1.5"),
         ("API_MAX_SUBMISSIONS", "0"),
         ("API_BODY_TIMEOUT", "0"),
+        ("API_BODY_IDLE_TIMEOUT", "0"),
+        ("API_SUBMISSION_WAIT", "0"),
         ("API_KEY_PREFIX", "a b"),
         ("API_JOB_TTL", "1d"),
         ("API_PAGE_LIMIT", "0"),
@@ -553,4 +599,98 @@ fn the_checker_is_not_given_the_job_store_s_url() {
     let api = Api::start_with(&url, &[("API_CHECKER", &program)]);
 
     assert_eq!(api.get("/healthz").0, 200);
+}
+
+/// The most the process `id` has had resident, in bytes. Linux keeps the figure.
+#[cfg(target_os = "linux")]
+fn peak_resident(id: u32) -> u64 {
+    let status = std::fs::read_to_string(format!("/proc/{id}/status")).unwrap();
+    let line = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))
+        .expect("no VmHWM");
+    let kib: u64 = line.trim().trim_end_matches(" kB").parse().unwrap();
+    kib * 1024
+}
+
+/// The body limit is what bounds the memory a submission takes: of a document
+/// far over it, no more than the limit is kept. The answer is the same without
+/// the limit, so only memory tells.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_document_far_over_the_limit_is_not_kept_in_memory() {
+    const MIB: usize = 1024 * 1024;
+    const SENT: usize = 384 * MIB;
+    let url = format!("redis://127.0.0.1:{}", support::free_port());
+    let api = Api::start(&url);
+    // A body with an empty document, to be filled between its head and its end.
+    let empty = multipart(&[document("")]);
+    let head_ends = empty.windows(4).position(|bytes| bytes == b"\r\n\r\n");
+    let (before, after) = empty.split_at(head_ends.unwrap() + 4);
+    let mut stream = TcpStream::connect(api.address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let head = post_head("/v1/jobs", MULTIPART, empty.len() + SENT);
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(before).unwrap();
+    let chunk = vec![0; MIB];
+    for _ in 0..SENT / MIB {
+        stream.write_all(&chunk).unwrap();
+    }
+    stream.write_all(after).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+
+    assert!(answer.starts_with("HTTP/1.1 413 "), "{answer}");
+    let peak = peak_resident(api.process.id());
+    println!("peak resident: {} MiB", peak / MIB as u64);
+    // Under 30 MiB as built: the limit, and what the process is without it.
+    assert!(peak < 128 * MIB as u64, "{} MiB", peak / MIB as u64);
+}
+
+/// The future of the request is dropped with its connection: the checker is
+/// killed, and the check's slot and the submission's turn are free again.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_client_that_disconnects_during_a_check_ends_the_checker() {
+    let Some(valkey) = Valkey::start().await else {
+        return;
+    };
+    let one = [("API_MAX_CHECKS", "1"), ("API_MAX_SUBMISSIONS", "1")];
+    let (api, program) = api_with_a_checker_that_hangs(&valkey.url(), &one);
+    let client = submit(api.address);
+    let checker = running_checker(&program);
+
+    drop(client);
+
+    assert_gone(&checker, "the checker outlived its client");
+    let mut answer = String::new();
+    submit(api.address).read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 202 "), "{answer}");
+    // Nothing of the submission that was given up.
+    let entries: usize = valkey
+        .connection()
+        .await
+        .xlen("slm-ocr:jobs")
+        .await
+        .unwrap();
+    assert_eq!(entries, 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_check_still_running_at_the_drain_deadline_is_killed() {
+    let url = format!("redis://127.0.0.1:{}", support::free_port());
+    let (mut api, program) = api_with_a_checker_that_hangs(&url, &[("API_SHUTDOWN_TIMEOUT", "1")]);
+    let _client = submit(api.address);
+    let checker = running_checker(&program);
+
+    let asked = Instant::now();
+    api.signal("TERM");
+
+    assert_eq!(api.exit_status(Duration::from_secs(10)).code(), Some(0));
+    let took = asked.elapsed();
+    assert!(took >= Duration::from_secs(1), "{took:?}");
+    assert_gone(&checker, "the checker outlived the API");
 }

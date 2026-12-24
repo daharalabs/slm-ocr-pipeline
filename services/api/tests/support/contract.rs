@@ -5,11 +5,11 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-/// Panic unless `GET` on the path `template`, such as `/v1/jobs/{job_id}`, may
-/// answer `status` with `body` as `content_type`.
+/// Panic unless `method` (in lower case) on the path `template`, such as
+/// `/v1/jobs/{job_id}`, may answer `status` with `body` as `content_type`.
 #[track_caller]
-pub fn assert_conforms(template: &str, status: u16, content_type: &str, body: &[u8]) {
-    let violations = violations(template, status, content_type, body);
+pub fn assert_conforms(method: &str, template: &str, status: u16, content_type: &str, body: &[u8]) {
+    let violations = violations(method, template, status, content_type, body);
     assert!(
         violations.is_empty(),
         "{}\n{violations:#?}",
@@ -22,10 +22,19 @@ pub fn assert_conforms(template: &str, status: u16, content_type: &str, body: &[
 /// # Panics
 ///
 /// The contract lists no such answer, or `body` is not JSON.
-pub fn violations(template: &str, status: u16, content_type: &str, body: &[u8]) -> Vec<String> {
+pub fn violations(
+    method: &str,
+    template: &str,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+) -> Vec<String> {
     let openapi = openapi();
-    let operation = &openapi["paths"][template]["get"];
-    assert!(operation.is_object(), "no GET {template} in the contract");
+    let operation = &openapi["paths"][template][method];
+    assert!(
+        operation.is_object(),
+        "no {method} {template} in the contract"
+    );
     let mut response = &operation["responses"][status.to_string()];
     if let Some(name) = response["$ref"].as_str() {
         response = openapi
@@ -35,7 +44,7 @@ pub fn violations(template: &str, status: u16, content_type: &str, body: &[u8]) 
     let schema = &response["content"][content_type]["schema"];
     assert!(
         schema.is_object(),
-        "GET {template} has no {status} {content_type} response"
+        "{method} {template} has no {status} {content_type} response"
     );
     // The one reference to another file.
     let root = if schema["$ref"] == "result.v1.schema.json" {

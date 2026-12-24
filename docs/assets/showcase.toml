@@ -331,14 +331,14 @@ status = "in use"
 group = "Toolchain"
 name = "Rust"
 icon = "rust"
-role = "the API, a skeleton"
+role = "the API"
 status = "in use"
 
 [[stack]]
 group = "Toolchain"
 name = "Axum"
 monogram = "Ax"
-role = "/healthz so far"
+role = "the HTTP API"
 status = "in use"
 
 [[stack]]
@@ -395,11 +395,10 @@ milestones = [4, 6]
 
 [[stack]]
 group = "Serving and targets"
-name = "Redis"
-icon = "redis"
+name = "Valkey"
+monogram = "Vk"
 role = "job streams"
-status = "planned"
-milestones = [7]
+status = "in use"
 
 [[stack]]
 group = "Serving and targets"

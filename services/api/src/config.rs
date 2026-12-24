@@ -32,6 +32,11 @@ pub struct Config {
     pub max_submissions: usize,
     /// `API_BODY_TIMEOUT`: the longest a submission's body may take to arrive.
     pub body_timeout: Duration,
+    /// `API_BODY_IDLE_TIMEOUT`: the longest a submission's body may go without
+    /// any more of it arriving.
+    pub body_idle_timeout: Duration,
+    /// `API_SUBMISSION_WAIT`: the longest a submission waits for its turn.
+    pub submission_wait: Duration,
     /// `API_KEY_PREFIX`: the start of every key in the job store.
     pub key_prefix: String,
     /// `API_JOB_TTL`: how long a job's keys last.
@@ -108,6 +113,10 @@ impl Config {
             redis_high_water: vars.read("API_REDIS_HIGH_WATER", share, || 0.8)?,
             max_submissions: vars.read("API_MAX_SUBMISSIONS", at_once, || 32)?,
             body_timeout: vars.read("API_BODY_TIMEOUT", seconds, || Duration::from_secs(60))?,
+            body_idle_timeout: vars
+                .read("API_BODY_IDLE_TIMEOUT", seconds, || Duration::from_secs(10))?,
+            submission_wait: vars
+                .read("API_SUBMISSION_WAIT", seconds, || Duration::from_secs(10))?,
             key_prefix: vars.read("API_KEY_PREFIX", key_prefix, || "slm-ocr".to_owned())?,
             job_ttl: vars.read("API_JOB_TTL", seconds, || Duration::from_hours(24))?,
             page_limit: vars.read("API_PAGE_LIMIT", positive, || 500)?,

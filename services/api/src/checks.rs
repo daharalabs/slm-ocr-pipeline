@@ -200,7 +200,7 @@ impl Checker {
     /// Judge `document`, once a slot is free. The time limit starts with the
     /// checker's process. A check that runs out of time, or whose process its
     /// cap on CPU time or a crash ends, refuses the document. Dropping the
-    /// future kills the process.
+    /// future kills the process, which is then waited for.
     ///
     /// # Errors
     ///
@@ -208,14 +208,17 @@ impl Checker {
     ///
     /// # Panics
     ///
-    /// Never: the semaphore of the slots is never closed.
+    /// Never: the semaphore of the slots is never closed, and the process is
+    /// there until the check's end.
     pub async fn check(&self, document: &[u8]) -> Result<Verdict, CheckError> {
         let _slot = self.slots.acquire().await.expect("never closed");
-        let mut child = self.command().spawn().map_err(|source| CheckError::Start {
+        let child = self.command().spawn().map_err(|source| CheckError::Start {
             program: self.program.clone(),
             source,
         })?;
-        let Ok(ended) = tokio::time::timeout(self.time_limit, converse(&mut child, document)).await
+        let mut process = Process(Some(child));
+        let child = process.0.as_mut().expect("taken only when dropped");
+        let Ok(ended) = tokio::time::timeout(self.time_limit, converse(child, document)).await
         else {
             // Waits too, so that no process is left.
             if let Err(error) = child.kill().await {
@@ -298,6 +301,30 @@ impl Checker {
         serde_json::from_slice::<Answer>(answer)
             .map(Verdict::from)
             .map_err(|_| CheckError::NotAVerdict { program: program() })
+    }
+}
+
+/// A checker's process. One whose check is given up, as when its client goes
+/// away, is killed and then waited for. `kill_on_drop` kills it too, but on
+/// Linux can leave it a zombie until another child of the API ends.
+struct Process(Option<Child>);
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        // It has no ID once it has been waited for.
+        let Some(mut child) = self.0.take().filter(|child| child.id().is_some()) else {
+            return;
+        };
+        // Here, so that it is killed even if the task below never runs, as at
+        // shutdown. It may have ended by itself already.
+        let _ = child.start_kill();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                if let Err(error) = child.wait().await {
+                    tracing::warn!(error = %error, "the checker could not be waited for");
+                }
+            });
+        }
     }
 }
 

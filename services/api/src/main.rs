@@ -64,11 +64,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // are finished, but not past the drain's deadline: one that stalls would
     // otherwise hold the process until it is killed.
     let (signalled, signal) = oneshot::channel();
-    let serving =
-        axum::serve(listener, slm_ocr_api::router(store)).with_graceful_shutdown(async move {
-            stop.await;
-            let _ = signalled.send(());
-        });
+    let router = slm_ocr_api::router(&config, store, checker);
+    let serving = axum::serve(listener, router).with_graceful_shutdown(async move {
+        stop.await;
+        let _ = signalled.send(());
+    });
     let deadline = async {
         if signal.await.is_ok() {
             tokio::time::sleep(config.shutdown_timeout).await;

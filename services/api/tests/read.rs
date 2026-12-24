@@ -10,6 +10,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use redis::AsyncCommands;
 use serde_json::{Value, json};
+use slm_ocr_api::checks::Checker;
 use slm_ocr_api::store::{DocumentStore, JobId, JobStore, MAX_DOCUMENT_BYTES, RecordTime};
 use support::contract::{assert_conforms, violations};
 use support::{Captured, Monitor, Valkey, config};
@@ -38,6 +39,7 @@ impl Answer {
     #[track_caller]
     fn conforms(&self, template: &str) {
         assert_conforms(
+            "get",
             template,
             self.status.as_u16(),
             &self.content_type,
@@ -48,7 +50,9 @@ impl Answer {
 
 async fn get(store: &JobStore, path: &str) -> Answer {
     let request = Request::get(path).body(Body::empty()).unwrap();
-    let response = slm_ocr_api::router(store.clone())
+    let config = config("redis://127.0.0.1:16379", &[]);
+    let checker = Checker::new(&config);
+    let response = slm_ocr_api::router(&config, store.clone(), checker)
         .oneshot(request)
         .await
         .unwrap();
@@ -205,6 +209,7 @@ async fn expire(valkey: &Valkey, key: &str) {
 fn the_contract_check_refuses_what_the_contract_does_not_allow() {
     let breaks = |template: &str, body: &Value| {
         !violations(
+            "get",
             template,
             200,
             "application/json",

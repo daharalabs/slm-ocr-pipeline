@@ -87,6 +87,7 @@ actionlint also checks the shell in workflow `run:` steps with shellcheck, but o
 | `just fetch-models` | Downloads the layout model's weights and checks their SHA-256. Does nothing if they are already there and right. |
 | `just sim` | Runs the [engine simulator](docs/simulator.md) in the foreground, on `127.0.0.1:18000`, with a second, strict one on `127.0.0.1:18001`. Needs Docker. |
 | `just valkey` | Runs the job store's server, Valkey, in the foreground, on `127.0.0.1:16379`, for the [API](docs/api.md). Needs Docker. |
+| `just serve-api` | Builds and runs the [API](docs/api.md) in the foreground, on `127.0.0.1:8080`, with the checker on `PATH`. It needs the job store, as `just valkey` runs it. |
 | `just serve-memory` | Runs the in-memory implementation of the [contract](contracts/README.md) in the foreground, on `127.0.0.1:18010`. |
 | `just contract <base-url>` | Runs the contract suite against the target served at `<base-url>`. Not part of `check`: it needs a running target, such as `just serve-memory` in another terminal. |
 | `just schemathesis <base-url>` | Sends requests generated from the OpenAPI document to the target served at `<base-url>`, and checks the answers against it. Needs a running target, like `contract`. |

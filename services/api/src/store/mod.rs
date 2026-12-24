@@ -198,6 +198,20 @@ impl JobStore {
         self.keys.templates()
     }
 
+    /// Take `document` as the new job `job_id` (C34): the document first,
+    /// through the storage of documents, then the record and the stream entry
+    /// together, each key of the job with its expiry.
+    ///
+    /// # Errors
+    ///
+    /// The document or the job could not be written, as [`DocumentStore::put`]
+    /// and [`JobStore::enqueue`] say. A document that was written is then left
+    /// to expire.
+    pub async fn submit(&self, job_id: &JobId, document: &[u8]) -> Result<(), StoreError> {
+        self.documents().put(job_id, document, self.job_ttl).await?;
+        self.enqueue(job_id, RecordTime::now()).await
+    }
+
     /// Queue a job: write its record, with its expiry, and add it to the job
     /// stream, in one transaction. The document is written first, through
     /// [`DocumentStore::put`], so that a job in the stream has one. Memory is

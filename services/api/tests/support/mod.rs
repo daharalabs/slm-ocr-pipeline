@@ -8,14 +8,17 @@
 #![allow(dead_code)]
 
 pub mod contract;
+pub mod documents;
+pub mod http;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::env::VarError;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 
 use redis::aio::MultiplexedConnection;
@@ -251,15 +254,53 @@ impl Monitor {
     }
 }
 
+thread_local! {
+    /// Where what this thread logs is kept, when it is.
+    static SINK: RefCell<Option<Captured>> = const { RefCell::new(None) };
+}
+
+/// Ends the capture when dropped.
+pub struct Capture;
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        SINK.set(None);
+    }
+}
+
+/// Writes to the sink of the thread that logs, if it has one.
+struct ThisThreads;
+
+impl Write for ThisThreads {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        SINK.with_borrow_mut(|sink| match sink {
+            Some(sink) => sink.write(bytes),
+            None => Ok(bytes.len()),
+        })
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// The log, as the API's subscriber writes it.
 #[derive(Clone, Default)]
 pub struct Captured(Arc<Mutex<Vec<u8>>>);
 
 impl Captured {
     /// Write here what this thread logs, until the guard is dropped.
-    pub fn capture(&self) -> tracing::subscriber::DefaultGuard {
-        let writer = self.clone();
-        tracing::subscriber::set_default(slm_ocr_api::logging::subscriber(move || writer.clone()))
+    pub fn capture(&self) -> Capture {
+        // One subscriber for the process, set once. A subscriber of a thread's
+        // own would miss a line whose place in the code another test's thread,
+        // which has none, reached first.
+        static SUBSCRIBER: Once = Once::new();
+        SUBSCRIBER.call_once(|| {
+            let subscriber = slm_ocr_api::logging::subscriber(|| ThisThreads);
+            tracing::subscriber::set_global_default(subscriber).unwrap();
+        });
+        SINK.set(Some(self.clone()));
+        Capture
     }
 
     /// Everything written.
