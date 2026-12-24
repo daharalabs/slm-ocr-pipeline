@@ -10,6 +10,7 @@ from typing import Literal, cast
 
 import pytest
 import redis
+from redis.exceptions import NoPermissionError
 
 from loop_support import (
     RESULT,
@@ -20,8 +21,10 @@ from loop_support import (
     until,
     working,
 )
+from metrics_support import ended, read
 from slm_ocr.pipeline.report import ParseReport, StageSeconds
 from slm_ocr_worker.loop import WorkerError
+from slm_ocr_worker.metrics import Metrics
 from slm_ocr_worker.parsing import (
     Attempt,
     DocumentFault,
@@ -789,6 +792,8 @@ def test_a_count_set_back_twice_is_set_back_once(
     taken_by(valkey, "dead")
     idle_for(valkey, only_entry(valkey), "dead", 400)
 
+    metrics = Metrics()
+
     async def scenario() -> None:
         config = settings(
             valkey_url,
@@ -799,7 +804,9 @@ def test_a_count_set_back_twice_is_set_back_once(
         )
         parser = ScriptedParser()
         gate = parser.hold("job-1")
-        async with working(config, parser, store_class=Rigged) as running:
+        async with working(
+            config, parser, store_class=Rigged, metrics=metrics
+        ) as running:
             store = rigged(running)
             await until(lambda: parser.parsed)
             store.lost_replies.add("touch")
@@ -812,6 +819,11 @@ def test_a_count_set_back_twice_is_set_back_once(
 
     play(scenario())
 
+    # The dead worker's entry was taken back; the worker's own is not counted as
+    # another such.
+    assert read(metrics, "entries_taken_back_total") == 1
+    assert ended(metrics) == {"succeeded": 1}
+
 
 # The reclaim finds the entry while its hand-back is still being retried, as when
 # one fault of the network takes the job store and the engine at once.
@@ -819,6 +831,7 @@ def test_a_hand_back_being_retried_is_given_up_once_the_entry_is_taken_on_again(
     valkey: Server, valkey_url: str, engine: Engine
 ) -> None:
     submit(valkey)
+    metrics = Metrics()
 
     async def scenario() -> None:
         parser = ScriptedParser()
@@ -831,9 +844,12 @@ def test_a_hand_back_being_retried_is_given_up_once_the_entry_is_taken_on_again(
             WORKER_HEARTBEAT="100",
             WORKER_CLAIM_IDLE="300",
         )
-        async with working(config, parser, store_class=Rigged) as running:
+        async with working(
+            config, parser, store_class=Rigged, metrics=metrics
+        ) as running:
             store = rigged(running)
             await until(lambda: parser.parsed)
+            await asyncio.sleep(1)
             engine.status = 503
             store.failing["release"] = redis.ConnectionError("gone")
             gate.set()
@@ -857,13 +873,27 @@ def test_a_hand_back_being_retried_is_given_up_once_the_entry_is_taken_on_again(
     play(scenario())
 
     assert drained(valkey)
+    # The hand-back that was given up counts as nothing, and the entry is timed
+    # from when it was first taken: 1 s before the hand-back and 2 s after.
+    assert ended(metrics) == {"partial": 1}
+    assert read(metrics, "attempt_seconds_sum", ending="partial") >= 3
+    assert read(metrics, "entries_taken_back_total") == 0
 
 
-@pytest.mark.parametrize("happens", ["stop", "stop, store away", "taken"])
+@pytest.mark.parametrize(
+    ("happens", "counted"),
+    [
+        ("stop", "handed_back"),
+        ("stop, store away", "handed_back"),
+        ("taken", "lost"),
+        ("refused", "left_pending"),
+    ],
+)
 def test_an_order_to_stop_or_a_lost_entry_leaves_a_job_taken_on_again_unrun(
-    valkey: Server, valkey_url: str, engine: Engine, happens: str
+    valkey: Server, valkey_url: str, engine: Engine, happens: str, counted: str
 ) -> None:
     submit(valkey)
+    metrics = Metrics()
 
     async def scenario() -> None:
         parser = ScriptedParser()
@@ -876,7 +906,9 @@ def test_an_order_to_stop_or_a_lost_entry_leaves_a_job_taken_on_again_unrun(
             WORKER_HEARTBEAT="100",
             WORKER_CLAIM_IDLE="300",
         )
-        async with working(config, parser, store_class=Rigged) as running:
+        async with working(
+            config, parser, store_class=Rigged, metrics=metrics
+        ) as running:
             store = rigged(running)
             await until(lambda: parser.parsed)
             engine.status = 503
@@ -890,22 +922,73 @@ def test_an_order_to_stop_or_a_lost_entry_leaves_a_job_taken_on_again_unrun(
             del store.failing["release"]
             if happens == "taken":
                 valkey.xclaim(STREAM, "workers", "other", 0, [only_entry(valkey).id])
+            elif happens == "refused":
+                store.failing["touch"] = NoPermissionError("this user may not")
             else:
                 if happens == "stop, store away":
                     store.failing["touch"] = redis.ConnectionError("gone")
                 running.stop.request()
             touch.set()
+            if happens == "refused":
+                await running.fault()
             await asyncio.sleep(0.5)
         assert parser.parsed == ["job-1"]
 
     play(scenario())
 
+    # Once for the one entry, as the job store has it.
+    assert ended(metrics) == {counted: 1}
     if happens == "taken":
         assert holders(valkey) == ["other"]
-    else:
+    elif happens != "refused":
         # Handed back by the stop, and not counted.
         assert deliveries(valkey) == [0]
         assert pending(valkey)[0][2] >= 300_000
+
+
+# The reclaim that was under way when the order came answers the entry whose
+# hand-back is still being retried.
+def test_an_entry_taken_on_again_as_a_stop_is_under_way_is_counted_once(
+    valkey: Server, valkey_url: str, engine: Engine
+) -> None:
+    submit(valkey)
+    metrics = Metrics()
+
+    async def scenario() -> None:
+        parser = ScriptedParser()
+        parser.answers["job-1"] = Parsed("partial", RESULT)
+        gate = parser.hold("job-1")
+        config = settings(
+            valkey_url,
+            engine,
+            WORKER_MAX_JOBS="2",
+            WORKER_HEARTBEAT="100",
+            WORKER_CLAIM_IDLE="300",
+        )
+        async with working(
+            config, parser, store_class=Rigged, metrics=metrics
+        ) as running:
+            store = rigged(running)
+            await until(lambda: parser.parsed)
+            engine.status = 503
+            store.failing["release"] = redis.ConnectionError("gone")
+            gate.set()
+            await until(lambda: "release" in store.calls)
+            reclaim = store.shut("reclaim")
+            engine.status = 200
+            store.calls.clear()
+            await until(lambda: "reclaim" in store.calls)
+            idle_for(valkey, only_entry(valkey), running.worker.consumer, 400)
+            running.stop.request()
+            del store.failing["release"]
+            reclaim.set()
+            async with asyncio.timeout(10):
+                await running.task
+
+    play(scenario())
+
+    assert ended(metrics) == {"handed_back": 1}
+    assert deliveries(valkey) == [0]
 
 
 # Finishing twice.

@@ -513,3 +513,56 @@ def test_a_user_who_may_not_ping_is_told_why_the_worker_is_unready(
     play(scenario())
 
     assert "ping" in lines()[0].removeprefix(said)
+
+
+def test_a_ping_that_fails_for_want_of_a_connection_is_not_called_refused(
+    valkey: Server,
+    valkey_url: str,
+    engine: Engine,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def scenario() -> None:
+        config = settings(valkey_url, engine)
+        async with working(config, ScriptedParser(), store_class=Rigged) as running:
+            not_ready = running.worker.not_ready
+            async with asyncio.timeout(5):
+                while await not_ready() is not None:
+                    await asyncio.sleep(0.05)
+            rigged(running).failing["ping"] = redis.ConnectionError("gone")
+            assert await not_ready() == "the job store does not answer"
+
+    play(scenario())
+
+    assert "PING" not in caplog.text
+
+
+# A heartbeat could not be told of an entry, so the reader touches the entries
+# itself before it takes another, and then reads on.
+def test_once_the_reader_has_made_a_missed_heartbeat_good_it_reads_on(
+    valkey: Server, valkey_url: str, engine: Engine
+) -> None:
+    submit(valkey, "held")
+
+    async def scenario() -> None:
+        config = settings(
+            valkey_url,
+            engine,
+            WORKER_MAX_JOBS="2",
+            WORKER_HEARTBEAT="1",
+            WORKER_CLAIM_IDLE="60",
+        )
+        parser = ScriptedParser()
+        gate = parser.hold("held")
+        async with working(config, parser, store_class=Rigged) as running:
+            store = rigged(running)
+            await until(lambda: parser.parsed)
+            store.failing["touch"] = redis.ConnectionError("gone")
+            # The heartbeat's, and then the reader's.
+            await until(lambda: store.calls.count("touch") >= 2)
+            del store.failing["touch"]
+            submit(valkey, "next")
+            await until(lambda: status(valkey, "next") == "succeeded")
+            gate.set()
+            await until(lambda: drained(valkey))
+
+    play(scenario())

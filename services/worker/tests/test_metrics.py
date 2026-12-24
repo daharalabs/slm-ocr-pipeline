@@ -19,6 +19,7 @@ from loop_support import (
     until,
     working,
 )
+from metrics_support import ENDINGS, STAGES, ended, read
 from slm_ocr.pipeline.report import ParseReport, StageSeconds
 from slm_ocr_worker.metrics import Ending, Metrics
 from slm_ocr_worker.parsing import (
@@ -40,18 +41,6 @@ from worker_support import (
     submit,
     taken_by,
 )
-
-ENDINGS = [
-    "succeeded",
-    "partial",
-    "failed",
-    "dead_lettered",
-    "handed_back",
-    "left_pending",
-    "lost",
-    "gone",
-]
-STAGES = ["open", "triage", "rasterise", "layout", "crop", "recognise", "assemble"]
 
 
 def report(*, pages: int, requests: int, retries: int) -> ParseReport:
@@ -79,21 +68,6 @@ def report(*, pages: int, requests: int, retries: int) -> ParseReport:
     )
 
 
-def read(metrics: Metrics, name: str, **labels: str) -> float:
-    """The value of the sample ``slm_ocr_worker_<name>`` with ``labels``."""
-    found = samples(metrics.exposition().decode())
-    return found[(f"slm_ocr_worker_{name}", tuple(sorted(labels.items())))]
-
-
-def ended(metrics: Metrics) -> dict[str, float]:
-    """How many attempts ended each way, the ways none ended left out."""
-    counts = {
-        ending: read(metrics, "attempts_ended_total", ending=ending)
-        for ending in ENDINGS
-    }
-    return {ending: count for ending, count in counts.items() if count}
-
-
 def test_every_series_is_there_before_anything_happened() -> None:
     metrics = Metrics()
 
@@ -114,6 +88,10 @@ def test_every_series_is_there_before_anything_happened() -> None:
         "engine_ready",
     ):
         assert read(metrics, name) == 0
+    # No other series: ``total``, the whole parse, is no stage.
+    labelled = {pair for _, pairs in samples(text) for pair in pairs}
+    assert {value for name, value in labelled if name == "stage"} == set(STAGES)
+    assert {value for name, value in labelled if name == "ending"} == set(ENDINGS)
     families = list(text_string_to_metric_families(text))
     assert all(family.name.startswith("slm_ocr_worker_") for family in families)
     assert all(family.documentation for family in families)

@@ -118,7 +118,7 @@ class _Held:
     work: asyncio.Task[None]
     """Set for an entry whose job is in hand."""
 
-    def __init__(self, entry: Entry, attempts: int) -> None:
+    def __init__(self, entry: Entry, attempts: int, since: float | None = None) -> None:
         self.entry = entry
         self.attempts = attempts
         """The entry's delivery count when it was taken. A count set on the job
@@ -131,7 +131,8 @@ class _Held:
         self.concluding = False
         """Whether a step that drops the entry is under way or done, so that a
         heartbeat may find it gone by the worker's own doing."""
-        self.since = time.monotonic()
+        self.since = time.monotonic() if since is None else since
+        """When the worker took the entry in hand, from which it is timed."""
         self.ending: Ending | None = None
         """How the worker is letting go of the entry, once that is known."""
         self.counted = False
@@ -383,6 +384,7 @@ class Worker:
     async def _accept(self, entry: Entry, attempts: int) -> None:
         """What follows from being handed ``entry``, delivered ``attempts``
         times."""
+        since = None
         if (held := self._held.get(entry.id)) is not None:
             if not held.handing_back:
                 # The heartbeats were held up, and the reclaim answered the
@@ -394,8 +396,8 @@ class Worker:
                 return
             if not await self._take_over(held):
                 return
-            attempts = held.attempts
-        taken = _Held(entry, attempts)
+            attempts, since = held.attempts, held.since
+        taken = _Held(entry, attempts, since)
         if self._stop.requested.is_set() or not self._ready:
             try:
                 await self._hand_back(taken)
@@ -409,18 +411,24 @@ class Worker:
         """End the hand-back of ``held``, whose entry the reclaim has answered
         meanwhile, as when the job store is slow to take it: a try that came
         after would release the entry under the attempt to come. ``False`` when
-        another consumer has the entry."""
-        held.work.cancel()
-        await asyncio.wait([held.work])
-        kept = True
+        another consumer has the entry.
+
+        An entry that is kept stays in hand, so nothing is counted here: it is
+        counted when the worker lets go of it."""
+        # So that ending its work counts nothing.
+        held.counted = True
+        ending: Ending | None = "left_pending"  # If anything below raises.
         try:
-            kept = await self._set_back(held)
+            held.work.cancel()
+            await asyncio.wait([held.work])
+            ending = None if await self._set_back(held) else "lost"
         except _AbandonedError:  # Told to stop: the caller hands it back.
-            pass
+            ending = None
         finally:
-            held.ending = "handed_back" if kept else "lost"
-            self._let_go(held)
-        return kept
+            if ending is not None:
+                held.ending, held.counted = ending, False
+                self._let_go(held)
+        return ending is None
 
     async def _set_back(self, held: _Held) -> bool:
         """After a reclaim of an entry this worker holds, set its delivery count
@@ -554,12 +562,12 @@ class Worker:
         """What follows from how the attempt ended (C74)."""
         match attempt:
             case Parsed(outcome, result, report):
-                self._log_report(held, outcome, report)
+                self._log_and_count_report(held, outcome, report)
                 if outcome == "partial" and not await self._engine_is_there(held):
                     return
                 await self._finish(held, outcome, result)
             case ParseFailed(code, message, report):
-                self._log_report(held, "failed", report, code=code)
+                self._log_and_count_report(held, "failed", report, code=code)
                 if await self._engine_is_there(held):
                     await self._finish(held, "failed", message)
             case ResultTooLarge(message):
@@ -720,7 +728,7 @@ class Worker:
             if give_up():
                 raise _AbandonedError
 
-    def _log_report(
+    def _log_and_count_report(
         self,
         held: _Held,
         outcome: str,
@@ -729,7 +737,8 @@ class Worker:
         code: str | None = None,
     ) -> None:
         """Log what the parse answered, its report with it, which holds counts
-        and times but no text of the document (C85)."""
+        and times but no text of the document (C85), and count and time it in the
+        metrics."""
         if report is not None:
             self._metrics.parsed(report)
         extra: dict[str, object] = dict(held.about)

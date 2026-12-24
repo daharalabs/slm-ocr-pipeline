@@ -17,6 +17,7 @@ import pytest
 import redis
 
 from loop_support import (
+    RESULT,
     Engine,
     ScriptedParser,
     play,
@@ -24,7 +25,9 @@ from loop_support import (
     until,
     working,
 )
+from metrics_support import ended, read
 from slm_ocr_worker import cli
+from slm_ocr_worker.metrics import Metrics
 from slm_ocr_worker.parsing import Attempt, Parsed
 from store_support import Rigged, rigged
 from worker_support import (
@@ -609,3 +612,38 @@ def test_a_hand_back_that_never_ends_does_not_hold_the_worker(
     play(scenario())
 
     assert deliveries(valkey) == [1]
+
+
+class _AnswersAnyway(ScriptedParser):
+    """A ``Parser`` whose attempt has its answer as it is cancelled."""
+
+    async def parse(self, job_id: str, document: bytes) -> Attempt:
+        try:
+            return await super().parse(job_id, document)
+        except asyncio.CancelledError:
+            return Parsed("succeeded", RESULT)
+
+
+# The deadline of a stop comes as the attempt ends: the job is finished, and the
+# stop, which was ending it, looks at the entry too.
+def test_an_attempt_that_ends_as_the_stop_ends_it_is_counted_once(
+    valkey: Server, valkey_url: str, engine: Engine
+) -> None:
+    submit(valkey)
+    metrics = Metrics()
+
+    async def scenario() -> None:
+        parser = _AnswersAnyway()
+        parser.hold("job-1")
+        config = settings(valkey_url, engine)
+        async with working(config, parser, metrics=metrics) as running:
+            await until(lambda: parser.parsed)
+            running.stop.now()
+            async with asyncio.timeout(10):
+                await running.task
+
+    play(scenario())
+
+    assert status(valkey) == "succeeded"
+    assert ended(metrics) == {"succeeded": 1}
+    assert read(metrics, "attempt_seconds_count", ending="succeeded") == 1
