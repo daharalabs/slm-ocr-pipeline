@@ -37,9 +37,11 @@ from slm_ocr.result import Result
 from worker_support import (
     STREAM,
     Server,
+    children,
     dead_letters,
     document,
     drained,
+    ended,
     hash_of,
     pending,
     record,
@@ -220,30 +222,6 @@ def mid_job(valkey: Server, simulator: Simulator, job_id: str) -> str:
     return consumer
 
 
-def children(pid: int) -> list[int]:
-    """The processes whose parent is ``pid``."""
-    listed = subprocess.run(
-        ["ps", "-A", "-o", "pid=,ppid="],  # noqa: S607 - ps of the system
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    return [
-        int(child)
-        for child, parent in map(str.split, listed.splitlines())
-        if int(parent) == pid
-    ]
-
-
-def ended(pid: int) -> bool:
-    """Whether the process ``pid`` is gone or has ended, on Linux."""
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-    except (FileNotFoundError, ProcessLookupError):
-        return True
-    return stat.rpartition(")")[2].split()[0] in ("Z", "X")
-
-
 def test_a_killed_worker_s_job_finishes_on_another_worker(
     # Before Valkey, so that without Docker the test is skipped as the other
     # simulator tests are.
@@ -272,6 +250,14 @@ def test_a_killed_worker_s_job_finishes_on_another_worker(
             "the first job did not succeed",
         )
         took_alone = own_time(valkey, "job-first")
+        # It outlasted the claim idle time, so only its worker's heartbeats kept
+        # the other worker from taking it: a job is taken from a worker that has
+        # died, not from one that is slow.
+        assert took_alone > claim_idle
+        assert not any(
+            "an entry was taken back" in workers.log_of(each)
+            for each in workers.running
+        ), "a live worker's job was taken from it"
 
         submit(valkey, "job-killed", TWO_PAGES)
         victim = workers.holding(mid_job(valkey, simulator, "job-killed"))
@@ -408,6 +394,12 @@ def test_a_poisoned_job_is_dead_lettered_and_holds_up_no_other(
             ("job-kills-its-worker", "attempts_exhausted", "4"),
             ("job-never-ends", "attempts_exhausted", "3"),
         ]
+        [last_of_never_ends] = [
+            each["message"] for each in letters if each["job_id"] == "job-never-ends"
+        ]
+        assert last_of_never_ends == (
+            f"the parse process did not answer within {time_limit} s"
+        )
         assert Counter(runs.read_text().split()) == {
             "job-crashes": 1,
             "job-kills-its-worker": 3,
@@ -480,7 +472,10 @@ def test_a_stopped_worker_s_job_is_handed_back_uncounted(
 
         wait_until(finished, "the job did not finish")
 
-        assert taken_after[0] < claim_idle
+        # At once. "Before the claim idle time" would not show that: the time
+        # runs from the entry's last delivery or touch, before the SIGTERM, so an
+        # entry merely left pending is also taken back sooner than that after it.
+        assert taken_after[0] < claim_idle / 3
         assert counted == {1}
         assert status(valkey, "job-stopped") == "succeeded"
         assert valkey.hget(record("job-stopped"), "started_at") == started_at

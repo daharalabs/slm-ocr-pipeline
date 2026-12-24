@@ -32,7 +32,7 @@ from slm_ocr_worker.parsing import (
     ProcessParser,
     Unanswered,
 )
-from worker_support import config_for
+from worker_support import children, config_for, ended
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="the worker runs its parse processes on POSIX"
@@ -290,27 +290,6 @@ def silent_engine() -> Iterator[socket.socket]:
         yield server
 
 
-def children_of(parent: int) -> list[int]:
-    """The processes whose parent is ``parent``, on Linux."""
-    found: list[int] = []
-    for path in Path("/proc").glob("[0-9]*/stat"):
-        try:
-            fields = path.read_text().rpartition(")")[2].split()
-        except OSError:
-            continue
-        if int(fields[1]) == parent:
-            found.append(int(path.parent.name))
-    return found
-
-
-def ended(pid: int) -> bool:
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-    except OSError:
-        return True
-    return stat.rpartition(")")[2].split()[0] == "Z"
-
-
 # A worker in all that matters here: it runs one attempt with the real parse
 # process, which then waits for an engine that does not answer.
 _WORKER = """
@@ -339,7 +318,7 @@ def test_a_parse_process_ends_with_a_worker_that_is_killed(
         # Its request says that the parse process is at recognition.
         connection, _ = silent_engine.accept()
         with connection:
-            [parse_process] = children_of(worker.pid)
+            [parse_process] = children(worker.pid)
             worker.kill()
             worker.wait()
             deadline = time.monotonic() + 2
