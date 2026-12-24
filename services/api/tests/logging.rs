@@ -2,28 +2,11 @@
 
 mod support;
 
-use std::io::Write;
-use std::sync::{Arc, Mutex};
-
 use redis::AsyncCommands;
 use serde_json::Value;
 use slm_ocr_api::problem::Problem;
 use slm_ocr_api::store::{JobId, JobStore, RecordTime, StoreError};
-use support::{Valkey, config};
-
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Captured {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
+use support::{Captured, Valkey, config};
 
 #[tokio::test]
 async fn a_line_about_a_job_is_one_json_object_holding_its_id() {
@@ -39,19 +22,14 @@ async fn a_line_about_a_job_is_one_json_object_holding_its_id() {
         .await
         .unwrap();
     let captured = Captured::default();
-    let writer = captured.clone();
-    let logs =
-        tracing::subscriber::set_default(slm_ocr_api::logging::subscriber(move || writer.clone()));
+    let logs = captured.capture();
 
     store.enqueue(&queued, RecordTime::now()).await.unwrap();
     let _ = Problem::for_job(&broken, &store.record(&broken).await.unwrap_err());
     drop(logs);
 
-    let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
-    let lines: Vec<Value> = text
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
+    let text = captured.text();
+    let lines = captured.lines();
     assert_eq!(lines.len(), 2, "{text}");
     assert_eq!(lines[0]["job_id"], queued.as_str());
     assert_eq!(lines[0]["level"], "INFO");
@@ -72,16 +50,13 @@ fn every_store_failure_is_logged_with_the_job_it_was_for() {
         let job_id = JobId::random();
         let shown = failure.to_string();
         let captured = Captured::default();
-        let writer = captured.clone();
-        let logs = tracing::subscriber::set_default(slm_ocr_api::logging::subscriber(move || {
-            writer.clone()
-        }));
+        let logs = captured.capture();
 
         let problem = Problem::for_job(&job_id, &failure);
         drop(logs);
 
         assert_eq!(problem.code(), Some("service_unavailable"), "{shown}");
-        let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        let text = captured.text();
         let line: Value = serde_json::from_str(text.trim_end()).unwrap();
         assert_eq!(line["job_id"], job_id.as_str(), "{text}");
         assert_eq!(line["error"], shown, "{text}");

@@ -7,12 +7,15 @@
 // Each test binary uses its own part of this module.
 #![allow(dead_code)]
 
+pub mod contract;
+
 use std::collections::HashMap;
 use std::env::VarError;
-use std::io::Write;
-use std::net::TcpListener;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use redis::aio::MultiplexedConnection;
@@ -201,6 +204,87 @@ pub fn free_port() -> u16 {
         .local_addr()
         .unwrap()
         .port()
+}
+
+/// The commands the server runs, as `MONITOR` reports them.
+pub struct Monitor(BufReader<TcpStream>);
+
+impl Monitor {
+    pub fn start(valkey: &Valkey) -> Self {
+        let address = valkey.url().replace("redis://", "");
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        stream.write_all(b"MONITOR\r\n").unwrap();
+        let mut monitor = Self(BufReader::new(stream));
+        assert_eq!(monitor.line(), "+OK");
+        monitor
+    }
+
+    fn line(&mut self) -> String {
+        let mut line = String::new();
+        self.0.read_line(&mut line).unwrap();
+        line.trim_end().to_owned()
+    }
+
+    /// Each line before the one that holds `marker`, as in
+    /// `+1.5 [0 127.0.0.1:5000] "HSET" "key"`.
+    pub fn lines_until(&mut self, marker: &str) -> Vec<String> {
+        std::iter::from_fn(|| Some(self.line()))
+            .take_while(|line| !line.contains(marker))
+            .collect()
+    }
+
+    /// Each command seen before the one that holds `marker`, as the client that
+    /// sent it and the command's name.
+    pub fn commands_until(&mut self, marker: &str) -> Vec<(String, String)> {
+        self.lines_until(marker)
+            .iter()
+            .map(|line| {
+                let (before, after) = line.split_once("] \"").unwrap();
+                let client = before.rsplit(' ').next().unwrap().to_owned();
+                let name = after.split('"').next().unwrap().to_uppercase();
+                (client, name)
+            })
+            .collect()
+    }
+}
+
+/// The log, as the API's subscriber writes it.
+#[derive(Clone, Default)]
+pub struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl Captured {
+    /// Write here what this thread logs, until the guard is dropped.
+    pub fn capture(&self) -> tracing::subscriber::DefaultGuard {
+        let writer = self.clone();
+        tracing::subscriber::set_default(slm_ocr_api::logging::subscriber(move || writer.clone()))
+    }
+
+    /// Everything written.
+    pub fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+
+    /// Each line, which is one JSON object.
+    pub fn lines(&self) -> Vec<serde_json::Value> {
+        self.text()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+}
+
+impl Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// The API's configuration for a server at `url`, with `overrides`.
