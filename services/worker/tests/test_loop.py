@@ -617,6 +617,30 @@ def test_an_exception_of_the_parser_counts_as_an_attempt_and_is_logged_by_type(
     assert "the text of the document" not in caplog.text
 
 
+def test_an_exception_of_the_parser_on_the_last_attempt_gives_the_job_up_at_once(
+    valkey: Server,
+    valkey_url: str,
+    engine: Engine,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    submit(valkey)
+
+    async def scenario() -> None:
+        parser = ScriptedParser()
+        parser.answers["job-1"] = RuntimeError("the text of the document")
+        config = settings(valkey_url, engine, WORKER_MAX_ATTEMPTS="1")
+        async with working(config, parser):
+            await until(lambda: status(valkey) == "failed")
+
+    play(scenario())
+
+    [letter] = dead_letters(valkey)
+    assert letter["reason"] == "attempts_exhausted"
+    assert letter["message"] == "the parser raised RuntimeError"
+    assert drained(valkey)
+    assert "the text of the document" not in caplog.text
+
+
 # An engine that went away (C74 e).
 
 

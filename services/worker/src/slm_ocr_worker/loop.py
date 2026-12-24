@@ -382,15 +382,19 @@ class Worker:
                 extra=held.about,
             )
         except Exception as error:
-            # A fault of the worker's own, which may quote the document: only
-            # its type is logged. The entry stays pending, so it is counted, and
+            # The entry stays pending, so the attempt is counted, and the job
             # given up on in the end.
-            logger.error(
-                "the attempt failed within the worker",
-                extra=held.about | {"error": type(error).__name__},
-            )
+            self._log_failure(held, error)
         finally:
             del self._held[held.entry.id]
+
+    def _log_failure(self, held: _Held, error: Exception) -> None:
+        """Log a fault of the worker's own in an attempt, which may quote the
+        document: only its type is logged."""
+        logger.error(
+            "the attempt failed within the worker",
+            extra=held.about | {"error": type(error).__name__},
+        )
 
     async def _refused(self, held: _Held, error: redis.RedisError) -> None:
         """What follows from a step of a job that the job store refused and would
@@ -436,7 +440,16 @@ class Worker:
         if document is None:
             await self._finish(held, "failed", _DOCUMENT_EXPIRED)
             return
-        attempt = await self._parse(held, job_id, document)
+        try:
+            attempt = await self._parse(held, job_id, document)
+        except _AbandonedError:
+            raise
+        except Exception as error:
+            self._log_failure(held, error)
+            await self._count(
+                held, attempts, f"the parser raised {type(error).__name__}"
+            )
+            return
         await self._conclude(held, attempt, attempts)
 
     async def _parse(self, held: _Held, job_id: str, document: bytes) -> Attempt:
