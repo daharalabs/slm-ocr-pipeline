@@ -5,27 +5,38 @@ import asyncio
 import logging
 import os
 import signal
+from collections.abc import Awaitable, Callable
 
 from slm_ocr.engine import EngineClient
 from slm_ocr_worker import logs
 from slm_ocr_worker.config import Config, ConfigError, load_config
 from slm_ocr_worker.loop import Stop, Worker, WorkerError
-from slm_ocr_worker.parsing import Attempt, NotStarted, Parser
+from slm_ocr_worker.parsing import Parser, ParserCheckError, ProcessParser
 from slm_ocr_worker.store import JobStore
 
 logger = logging.getLogger("slm_ocr_worker")
 
 
-class _NoParseProcess:
-    """Stands where the ``Parser`` that runs the parse process goes, which is
-    task 8.3. No job is parsed by it: the first is handed back and the worker
-    stops, as with any parse process that cannot be started."""
+def _parse_processes(
+    config: Config,
+) -> tuple[Parser, Callable[[], Awaitable[None]]]:
+    """The ``Parser`` that runs each attempt in a parse process, and the check of
+    it that the worker makes before it takes a job (C81)."""
+    processes = ProcessParser(config)
 
-    async def parse(self, job_id: str, document: bytes) -> Attempt:
-        return NotStarted("it is not built yet (task 8.3)")
+    async def check() -> None:
+        try:
+            await processes.check()
+        except ParserCheckError as error:
+            raise WorkerError(str(error)) from None
+
+    return processes, check
 
 
-async def _serve(config: Config, parser: Parser) -> int:
+async def _serve(config: Config, parser: Parser | None) -> int:
+    check = None
+    if parser is None:
+        parser, check = _parse_processes(config)
     stop = Stop()
     loop = asyncio.get_running_loop()
     for signum in (signal.SIGTERM, signal.SIGINT):
@@ -36,7 +47,7 @@ async def _serve(config: Config, parser: Parser) -> int:
         JobStore(config) as store,
         EngineClient(engine.base_url, engine.model, headers=headers) as client,
     ):
-        worker = Worker(config, store, parser, client, stop)
+        worker = Worker(config, store, parser, client, stop, check=check)
         logger.info("the worker starts", extra={"consumer": worker.consumer})
         try:
             await worker.run()
@@ -48,10 +59,12 @@ async def _serve(config: Config, parser: Parser) -> int:
 
 
 def main(parser: Parser | None = None) -> int:
+    """Run the worker with ``parser``, or, as the command does, with a parse
+    process for each attempt."""
     logs.configure()
     try:
         config = load_config(os.environ)
     except ConfigError as error:
         logger.error("%s", error)
         return 2
-    return asyncio.run(_serve(config, parser or _NoParseProcess()))
+    return asyncio.run(_serve(config, parser))

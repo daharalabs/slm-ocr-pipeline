@@ -31,7 +31,7 @@ def test_the_defaults_are_those_of_the_breakdown() -> None:
     assert config.job_ttl == 86400
     assert config.max_jobs == 1
     assert config.job_timeout == 1800
-    assert config.job_memory == 4 * 1024**3
+    assert config.job_memory == 6 * 1024**3
     assert config.max_result_bytes == 16 * 1024**2
     assert config.max_attempts == 3
     assert config.heartbeat == 10
@@ -134,6 +134,8 @@ REFUSED = [
     ("WORKER_MAX_JOBS", "10001", "10000"),
     ("WORKER_JOB_TIMEOUT", "-1", "whole number"),
     ("WORKER_JOB_MEMORY", "4GiB", "whole number"),
+    # The check at startup would be left with no address space.
+    ("WORKER_JOB_MEMORY", "805306368", "768 MiB"),
     ("WORKER_MAX_RESULT_BYTES", " 5", "whole number"),
     ("WORKER_MAX_ATTEMPTS", "0", "whole number"),
     ("WORKER_HEARTBEAT", "+1", "whole number"),
@@ -161,6 +163,10 @@ VARIABLES = (
     "WORKER_LISTEN_ADDR",
     "WORKER_PARSER",
 )
+
+
+def test_a_job_memory_that_leaves_the_check_an_address_space_is_taken() -> None:
+    assert load(WORKER_JOB_MEMORY="805306369").job_memory == 805306369
 
 
 @pytest.mark.parametrize(("variable", "value", "why"), REFUSED)

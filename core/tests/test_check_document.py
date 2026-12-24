@@ -356,7 +356,8 @@ def test_the_checker_imports_what_documents_imports_and_no_more() -> None:
     checker = "slm_ocr.pipeline.check_document"
     documents = "slm_ocr.pipeline.documents"
     assert third_party(checker) == third_party(documents)
-    assert ours(checker) == ours(documents) | {checker}
+    caps = "slm_ocr.pipeline.process_caps"
+    assert ours(checker) == ours(documents) | {checker, caps}
 
 
 # Run by the test below in a process of its own, so that the peak it reads is the

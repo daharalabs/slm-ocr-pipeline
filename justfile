@@ -62,6 +62,11 @@ hooks:
     uv run --locked pre-commit run --all-files --show-diff-on-failure
     uv run --locked pre-commit run --hook-stage manual gitleaks-history --all-files
 
+# Parse the worst documents under the worker's default bounds, against the
+# simulator, and print what each takes (needs Docker and the weights; minutes)
+parse-limits $SLM_OCR_MEASURE_PARSE="1":
+    uv run --locked pytest services/worker/tests/test_parse_job_limits.py --no-cov
+
 # Download the layout model's weights and check them (needed by some tests)
 fetch-models:
     uv run --locked slm-ocr models fetch
