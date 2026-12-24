@@ -389,6 +389,9 @@ jobs:
   # Valkey and the worker, with the simulator as the worker's engine.
   contract-api:
     runs-on: ubuntu-24.04
+    # Three times what the job took on this runner when it was set, 10 minutes,
+    # most of it the workers working through Schemathesis's jobs (pull request
+    # #121).
     timeout-minutes: 30
     env:
       # List every test, so the log shows what ran, and show what the passing
@@ -482,6 +485,8 @@ jobs:
           API_MAX_UNFINISHED: "100"
           API_MAX_SUBMISSIONS: "8"
           SLM_OCR_MAX_PAGES: "10"
+          # Far above the longest attempt on this runner, under 8 s (pull
+          # request #121).
           WORKER_JOB_TIMEOUT: "120"
         run: |
           for pair in 1:succeeded 2:partial 3:failed 4:succeeded 5:partial 6:failed; do
