@@ -25,7 +25,7 @@ from loop_support import (
     working,
 )
 from slm_ocr_worker import cli
-from slm_ocr_worker.parsing import Parsed
+from slm_ocr_worker.parsing import Attempt, Parsed
 from store_support import Rigged, rigged
 from worker_support import (
     PIPELINE,
@@ -38,6 +38,10 @@ from worker_support import (
     status,
     submit,
 )
+
+# Seconds. A stop with WORKER_SHUTDOWN_TIMEOUT=1: that, the 3 s for what is left
+# to do, and room for a process to end on a busy machine.
+BOUND = 6
 
 
 def test_an_attempt_that_ends_in_time_is_finished(
@@ -205,6 +209,163 @@ def test_a_job_store_gone_at_shutdown_does_not_hold_the_worker(
     assert deliveries(valkey) == [1]
 
 
+# A job store that stalls, as one paused or cut off from the worker does, holds a
+# call for up to the socket's 30 s. The stop is bounded all the same.
+
+
+def test_a_heartbeat_that_waits_on_the_job_store_holds_up_no_hand_back(
+    valkey: Server, valkey_url: str, engine: Engine
+) -> None:
+    submit(valkey)
+
+    async def scenario() -> None:
+        parser = ScriptedParser()
+        parser.hold("job-1")
+        config = settings(
+            valkey_url,
+            engine,
+            WORKER_SHUTDOWN_TIMEOUT="1",
+            WORKER_HEARTBEAT="1",
+            WORKER_CLAIM_IDLE="60",
+        )
+        async with working(config, parser, store_class=Rigged) as running:
+            store = rigged(running)
+            await until(lambda: parser.parsed)
+            store.shut("touch")
+            await until(lambda: "touch" in store.calls)
+            running.stop.request()
+            async with asyncio.timeout(BOUND):
+                await running.task
+
+    play(scenario())
+
+    assert deliveries(valkey) == [0]
+
+
+def test_a_reader_that_waits_on_a_touch_holds_up_no_hand_back(
+    valkey: Server, valkey_url: str, engine: Engine
+) -> None:
+    submit(valkey)
+
+    async def scenario() -> None:
+        parser = ScriptedParser()
+        parser.hold("job-1")
+        config = settings(
+            valkey_url,
+            engine,
+            WORKER_SHUTDOWN_TIMEOUT="1",
+            WORKER_MAX_JOBS="2",
+            WORKER_HEARTBEAT="1",
+            WORKER_CLAIM_IDLE="60",
+        )
+        async with working(config, parser, store_class=Rigged) as running:
+            store = rigged(running)
+            await until(lambda: parser.parsed)
+            # After a failed heartbeat the reader touches too, before it takes
+            # anything back.
+            store.failing["touch"] = redis.ConnectionError("gone")
+            await until(lambda: "touch" in store.calls)
+            del store.failing["touch"]
+            store.calls.clear()
+            store.shut("touch")
+            await until(lambda: "touch" in store.calls)
+            running.stop.request()
+            async with asyncio.timeout(BOUND):
+                await running.task
+
+    play(scenario())
+
+    assert deliveries(valkey) == [0]
+
+
+def test_every_wait_of_a_stop_comes_out_of_one_bound(
+    valkey: Server, valkey_url: str, engine: Engine
+) -> None:
+    submit(valkey, "back")
+    submit(valkey, "kept")
+
+    async def scenario() -> None:
+        parser = ScriptedParser()
+        parser.answers["back"] = Parsed("partial", b"{}")
+        gate = parser.hold("back")
+        parser.hold("kept")
+        config = settings(
+            valkey_url,
+            engine,
+            WORKER_SHUTDOWN_TIMEOUT="1",
+            WORKER_MAX_JOBS="3",
+            WORKER_HEARTBEAT="100",
+            WORKER_CLAIM_IDLE="300",
+        )
+        async with working(config, parser, store_class=Rigged) as running:
+            store = rigged(running)
+            await until(lambda: len(parser.parsed) == 2)
+            # A read that does not return, a hand-back under way that fails,
+            # and an attempt that runs on.
+            store.shut("reclaim")
+            await until(lambda: "reclaim" in store.calls)
+            engine.status = 503
+            store.failing["release"] = redis.ConnectionError("gone")
+            gate.set()
+            await until(lambda: "release" in store.calls)
+            running.stop.request()
+            async with asyncio.timeout(BOUND):
+                await running.task
+
+    play(scenario())
+
+
+def test_a_start_that_the_job_store_holds_up_does_not_hold_a_stop(
+    valkey: Server, valkey_url: str, engine: Engine
+) -> None:
+    async def scenario() -> None:
+        config = settings(valkey_url, engine)
+        async with working(config, ScriptedParser(), store_class=Rigged) as running:
+            store = rigged(running)
+            store.shut("delete_idle_consumers")
+            await until(lambda: "delete_idle_consumers" in store.calls)
+            running.stop.request()
+            async with asyncio.timeout(BOUND):
+                await running.task
+
+    play(scenario())
+
+
+# As when the parse process takes a while to be killed.
+def test_a_stop_hands_back_no_entry_that_another_worker_has(
+    valkey: Server, valkey_url: str, engine: Engine
+) -> None:
+    class SlowToEnd(ScriptedParser):
+        async def parse(self, job_id: str, document: bytes) -> Attempt:
+            try:
+                return await super().parse(job_id, document)
+            except asyncio.CancelledError:
+                await asyncio.sleep(1)
+                raise
+
+    submit(valkey)
+
+    async def scenario() -> None:
+        parser = SlowToEnd()
+        parser.hold("job-1")
+        config = settings(
+            valkey_url, engine, WORKER_HEARTBEAT="1", WORKER_CLAIM_IDLE="60"
+        )
+        async with working(config, parser, store_class=Rigged) as running:
+            await until(lambda: parser.parsed)
+            [(entry_id, _, _, _)] = pending(valkey)
+            valkey.xclaim(STREAM, "workers", "other", 0, [entry_id])
+            await until(lambda: parser.ended == ["job-1"])
+            running.stop.now()
+            async with asyncio.timeout(BOUND):
+                await running.task
+            assert "release" not in rigged(running).calls
+
+    play(scenario())
+
+    assert holders(valkey) == ["other"]
+
+
 def test_an_order_to_stop_while_the_job_store_is_away_at_startup_is_obeyed(
     valkey: Server, valkey_url: str, engine: Engine
 ) -> None:
@@ -342,6 +503,41 @@ def test_a_second_signal_ends_the_wait(
 
     assert process.returncode == 0, output
     assert len(pending(valkey)) == 1
+
+
+@pytest.mark.parametrize("paused", ["while a job runs", "before it starts"])
+def test_sigterm_with_the_job_store_stalled_exits_0_within_the_bound(
+    valkey: Server, valkey_url: str, engine: Engine, paused: str
+) -> None:
+    submit(valkey)
+    # Writes only, which scripts and reads of the stream are, so that this test
+    # can still look and end the pause.
+    if paused == "before it starts":
+        valkey.client_pause(60_000, all=False)
+
+    with worker_process(
+        valkey_url,
+        engine,
+        60,
+        WORKER_SHUTDOWN_TIMEOUT="1",
+        WORKER_HEARTBEAT="1",
+        WORKER_MAX_JOBS="2",
+    ) as process:
+        assert process.stdout is not None
+        assert "the worker starts" in process.stdout.readline()
+        if paused == "while a job runs":
+            wait_for(valkey, "running")
+            valkey.client_pause(60_000, all=False)
+        # Long enough for a heartbeat, and a read, to be waiting on the server.
+        time.sleep(1.5)
+        since = time.monotonic()
+        process.send_signal(signal.SIGTERM)
+        output, _ = process.communicate(timeout=50)
+        took = time.monotonic() - since
+        valkey.client_unpause()
+
+    assert process.returncode == 0, output
+    assert took < BOUND, output
 
 
 def test_a_fault_of_the_deployment_exits_1_with_a_line_naming_it(

@@ -61,7 +61,9 @@ The worker **stops with exit status 1** and a log line naming what to look at wh
 
 On `SIGTERM` or `SIGINT` the worker starts no more reads. The read under way, at most 1 s long, is let return, and an entry it brings is handed back at once. The attempts running have `WORKER_SHUTDOWN_TIMEOUT`, 25 s by default, to finish; then they are ended and their entries [handed back](job-store.md#handing-a-job-back), so that another worker takes them at once and no attempt is counted. It exits with status 0. A second signal ends the wait at once.
 
-If the job store cannot be reached then, the entry stays pending, and is taken back after `WORKER_CLAIM_IDLE` and counted.
+Everything after that wait has one deadline, 3 s: the read under way, the hand-backs under way and those of the attempts it ends. The heartbeats stop first, so that a touch waiting on the job store holds up no hand-back. With the defaults the worker is gone within 28 s of the signal, inside Kubernetes' grace period of 30 s, however slow the job store is.
+
+If the job store cannot be reached, or does not answer by the deadline, the entry stays pending, and is taken back after `WORKER_CLAIM_IDLE` and counted.
 
 ## Configuration
 

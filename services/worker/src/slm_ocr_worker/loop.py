@@ -53,10 +53,12 @@ _LONGEST_BACKOFF = 5.0
 # may take (C80).
 _ASK_EVERY = 1.0
 _ASK_WITHIN = 1.0
-# How long, at most, a stopping worker spends on what is left to do once the
-# attempts have had their time: the last read, and each hand-back. With the
-# default WORKER_SHUTDOWN_TIMEOUT it stays within Kubernetes' grace period.
-_LAST_WORDS = 2.0
+# How long, at most, a stopping worker spends on everything that is left to do
+# once the attempts have had their time: the read under way, the hand-backs under
+# way and those of the attempts it ends, all against this one deadline. With the
+# default WORKER_SHUTDOWN_TIMEOUT of 25 s that makes 28 s, within Kubernetes'
+# grace period of 30 s. A start under way when the order comes has as long.
+_LAST_WORDS = 3.0
 
 _DOCUMENT_EXPIRED = "the document expired before it was processed"
 
@@ -193,6 +195,8 @@ class Worker:
         self._held: dict[str, _Held] = {}
         self._fault: str | None = None
         self._missed_heartbeat = False
+        # Whether the reader is touching the entries, as the heartbeats do.
+        self._reader_touches = False
         self._ready = False
         self._asking = asyncio.Lock()
         # When an engine that is not ready was last logged; ``None`` while ready.
@@ -201,26 +205,43 @@ class Worker:
     async def run(self) -> None:
         """Take jobs until told to stop. ``WorkerError`` if the worker stopped of
         its own accord."""
-        try:
-            await self._start()
-        except _AbandonedError:  # Told to stop while the job store was away.
+        if not await self._started():
             return
         reader = asyncio.create_task(self._watched(self._read()))
+        heart = asyncio.create_task(self._watched(self._beat()))
         others = [
-            asyncio.create_task(self._watched(self._beat())),
+            heart,
             asyncio.create_task(self._watched(self._watch_engine())),
             asyncio.create_task(self._watched(self._tidy_hourly())),
         ]
         try:
             await self._stop.requested.wait()
             logger.info("stopping: no more jobs are taken")
-            await self._drain(reader)
+            await self._drain(reader, heart)
         finally:
             for task in [reader, *others]:
                 task.cancel()
             await asyncio.gather(reader, *others, return_exceptions=True)
         if self._fault is not None:
             raise WorkerError(self._fault)
+
+    async def _started(self) -> bool:
+        """Do what has to hold before a job is taken. ``False`` if the worker was
+        told to stop while the job store was away or slow to answer."""
+        starting = asyncio.create_task(self._start())
+        stopping = asyncio.create_task(self._stop.requested.wait())
+        await asyncio.wait([starting, stopping], return_when=asyncio.FIRST_COMPLETED)
+        stopping.cancel()
+        await asyncio.wait([starting], timeout=_LAST_WORDS)
+        if not starting.done():
+            starting.cancel()
+            await asyncio.wait([starting])
+            return False
+        try:
+            starting.result()
+        except _AbandonedError:
+            return False
+        return True
 
     async def _start(self) -> None:
         """What has to hold before a job is taken (C81)."""
@@ -261,9 +282,13 @@ class Worker:
                 if regroup:
                     await self._store.ensure_group()
                     regroup = False
-                if self._missed_heartbeat and not await self._touch_all():
-                    await self._pause(_FIRST_BACKOFF)
-                    continue
+                if self._missed_heartbeat:
+                    self._reader_touches = True
+                    answered = await self._touch_all()
+                    self._reader_touches = False
+                    if not answered:
+                        await self._pause(_FIRST_BACKOFF)
+                        continue
                 taken = await self._next_entry()
                 if taken is not None:
                     await self._accept(*taken)
@@ -520,34 +545,40 @@ class Worker:
     async def _hand_back(self, held: _Held) -> None:
         """Hand the entry back, not counted (C77). If the job store cannot be
         told, the entry stays pending, is taken back later and counted: a worker
-        that is stopping does not wait long for that."""
+        that is stopping gives up at its deadline (``_drain``)."""
         # Before the lock, so that no heartbeat waits for it while the hand-back
         # is being made, which would hold up the other entries' heartbeats.
         held.handing_back = True
-        bound = _LAST_WORDS if self._stop.requested.is_set() else None
-        async with held.lock:
-            try:
-                async with asyncio.timeout(bound):
-                    handed = await self._retrying(
-                        lambda: self._store.release(
-                            self.consumer, held.entry.id, held.attempts - 1
-                        ),
-                        give_up=lambda: False,
-                        about=held.about,
-                    )
-            except (redis.RedisError, TimeoutError) as error:
-                logger.warning(
-                    "the entry could not be handed back",
-                    extra=held.about | {"error": type(error).__name__},
+        try:
+            async with held.lock:
+                handed = await self._retrying(
+                    lambda: self._store.release(
+                        self.consumer, held.entry.id, held.attempts - 1
+                    ),
+                    give_up=lambda: False,
+                    about=held.about,
                 )
-                if isinstance(error, redis.RedisError) and is_not_permitted(error):
-                    self._fail(
-                        "WORKER_REDIS_URL: the job store refused a hand-back: "
-                        f"{_described(error)}"
-                    )
-                return
+        except asyncio.CancelledError:
+            # By the deadline of a stop, or to take the entry on again.
+            if self._stop.requested.is_set():
+                self._not_handed_back(held, TimeoutError())
+            raise
+        except redis.RedisError as error:
+            self._not_handed_back(held, error)
+            if is_not_permitted(error):
+                self._fail(
+                    "WORKER_REDIS_URL: the job store refused a hand-back: "
+                    f"{_described(error)}"
+                )
+            return
         if handed:
             logger.info("the job was handed back", extra=held.about)
+
+    def _not_handed_back(self, held: _Held, error: Exception) -> None:
+        logger.warning(
+            "the entry could not be handed back",
+            extra=held.about | {"error": type(error).__name__},
+        )
 
     async def _on_entry[T](self, held: _Held, call: Callable[[], Awaitable[T]]) -> T:
         """What ``call`` answers, asked again after a transient error for as long
@@ -717,9 +748,12 @@ class Worker:
             async with asyncio.timeout(seconds):
                 await self._stop.requested.wait()
 
-    async def _drain(self, reader: asyncio.Task[None]) -> None:
+    async def _drain(
+        self, reader: asyncio.Task[None], heart: asyncio.Task[None]
+    ) -> None:
         """Give the attempts running ``WORKER_SHUTDOWN_TIMEOUT`` to end, then end
-        them and hand their entries back (C82)."""
+        them and hand their entries back, all that within ``_LAST_WORDS``
+        (C82)."""
         forced = asyncio.create_task(self._stop.forced.wait())
         with suppress(TimeoutError):
             async with asyncio.timeout(self._config.shutdown_timeout):
@@ -736,26 +770,32 @@ class Worker:
                         [forced, *running], return_when=asyncio.FIRST_COMPLETED
                     )
         forced.cancel()
-        await asyncio.wait([reader], timeout=_LAST_WORDS)
+        # From here no entry is touched: a touch that waits on the job store
+        # holds its entry's lock, which the hand-back needs.
+        heart.cancel()
+        if self._reader_touches:
+            reader.cancel()
         unfinished = self._jobs()
-        # A job being handed back already is given time to end that, and is not
-        # handed back again, which would set its delivery count back twice.
-        handing = [held.task for held in unfinished if held.handing_back]
-        ended = [held for held in unfinished if not held.handing_back]
-        if handing:
-            await asyncio.wait(handing, timeout=_LAST_WORDS)
-        for held in unfinished:
-            held.task.cancel()
-        await asyncio.gather(
-            *(held.task for held in unfinished), return_exceptions=True
-        )
-        await asyncio.gather(
-            *(
-                self._hand_back(held)
-                for held in ended
-                if held.task.cancelled() and not held.lost
-            )
-        )
+        # A job being handed back already is given time to end that. The others
+        # are ended and handed back, side by side with what else is waited for.
+        last = [reader, *(held.task for held in unfinished if held.handing_back)]
+        last += [
+            asyncio.create_task(self._end(held))
+            for held in unfinished
+            if not held.handing_back
+        ]
+        _, late = await asyncio.wait(last, timeout=_LAST_WORDS)
+        for task in late:
+            task.cancel()
+        await asyncio.gather(*last, return_exceptions=True)
+
+    async def _end(self, held: _Held) -> None:
+        """End the attempt of ``held``, and hand its entry back."""
+        held.task.cancel()
+        await asyncio.wait([held.task])
+        # One that ended by itself has seen to its entry.
+        if held.task.cancelled() and not held.lost:
+            await self._hand_back(held)
 
     def _jobs(self) -> list["_Held"]:
         """The entries whose jobs' tasks have not ended."""
