@@ -250,12 +250,12 @@ def test_under_a_cap_too_low_an_allocation_is_refused_and_said_so() -> None:
     )
 
 
-# Caps under which one run of the layout model fits and a parse of two pages does
-# not always: on arm64 with 12 CPUs, the check passed under both and the parse was
-# then answered memory_limit, some of the time at least.
+# Caps under which, on arm64, one run of the layout model fits and a parse of two
+# pages does not always: with 4 CPUs at the first, with 12 at the second. x86_64
+# takes less; `test_parse_job_limits.py` compares the two peaks on any machine.
 @linux
 @pytest.mark.usefixtures("layout_weights")
-@pytest.mark.parametrize("mib", [1760, 1920])
+@pytest.mark.parametrize("mib", [1536, 1760])
 def test_the_check_refuses_a_cap_that_only_one_page_would_fit_under(mib: int) -> None:
     with pytest.raises(ParserCheckError, match=r"^WORKER_JOB_MEMORY: "):
         checked(environment("http://127.0.0.1:9"), WORKER_JOB_MEMORY=str(mib * 1024**2))
