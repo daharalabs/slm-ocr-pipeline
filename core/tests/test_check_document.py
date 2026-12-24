@@ -1,10 +1,12 @@
 """The **checker**, ``slm-ocr-check-document``: one document on standard input,
 one JSON verdict on standard output (task 7.3, C36 and C37)."""
 
+import ctypes
 import io
 import json
 import os
 import resource
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -71,7 +73,31 @@ def test_the_page_limit_is_an_option() -> None:
 
 
 @pytest.fixture
-def limits(monkeypatch: pytest.MonkeyPatch) -> dict[int, tuple[int, int]]:
+def prctl(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, ...]]:
+    """What the checker asks ``prctl`` for when it runs in this process, which
+    must stay as it is."""
+    asked: list[tuple[int, ...]] = []
+
+    class Libc:
+        def __init__(self, name: str | None, use_errno: bool = False) -> None:
+            pass
+
+        def prctl(self, *arguments: int) -> int:
+            asked.append(arguments)
+            return 0
+
+    monkeypatch.setattr(ctypes, "CDLL", Libc)
+    return asked
+
+
+# PR_SET_DUMPABLE, set to 0.
+_NOT_DUMPABLE = (4, 0, 0, 0, 0)
+
+
+@pytest.fixture
+def limits(
+    monkeypatch: pytest.MonkeyPatch, prctl: list[tuple[int, ...]]
+) -> dict[int, tuple[int, int]]:
     """What the checker asks the kernel for when it runs in this process, which
     must not get the limits."""
     asked: dict[int, tuple[int, int]] = {}
@@ -143,25 +169,28 @@ def test_the_checker_caps_itself_before_it_reads(
     platform: str,
     address_space: bool,
     limits: dict[int, tuple[int, int]],
+    prctl: list[tuple[int, ...]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(sys, "platform", platform)
-    capped: list[int] = []
+    capped: list[tuple[int, int]] = []
 
     class Watched(io.BytesIO):
         def read(self, size: int | None = -1) -> bytes:
-            capped.append(len(limits))
+            capped.append((len(limits), len(prctl)))
             return super().read(size)
 
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(Watched(b"text")))
 
     check_document.main(["--cpu-seconds", "7", "--address-space", "1000000"])
 
-    expected = {resource.RLIMIT_CPU: (7, 7), resource.RLIMIT_CORE: (0, 0)}
+    expected = {resource.RLIMIT_CPU: (7, 8), resource.RLIMIT_CORE: (0, 0)}
     if address_space:
         expected[resource.RLIMIT_AS] = (1_000_000, 1_000_000)
     assert limits == expected
-    assert capped == [len(expected)]
+    # Both are Linux's.
+    assert prctl == ([_NOT_DUMPABLE] if address_space else [])
+    assert capped == [(len(expected), len(prctl))]
 
 
 def test_the_default_caps_are_those_of_the_plan(
@@ -172,17 +201,25 @@ def test_the_default_caps_are_those_of_the_plan(
 
     check_document.main([])
 
-    assert limits[resource.RLIMIT_CPU] == (10, 10)
+    assert limits[resource.RLIMIT_CPU] == (10, 11)
     assert limits[resource.RLIMIT_AS] == (2 * 1024**3, 2 * 1024**3)
 
 
+# The CPU cap's soft limit stays below its hard one, at a second less when the
+# process already has a hard limit too low to leave room above.
+@pytest.mark.parametrize(
+    ("existing", "cpu"),
+    [((5, 5), (4, 5)), ((5, resource.RLIM_INFINITY), (5, 6))],
+    ids=["soft-and-hard", "soft-only"],
+)
+@pytest.mark.usefixtures("prctl")
 def test_a_cap_is_never_raised_over_one_the_process_already_has(
-    monkeypatch: pytest.MonkeyPatch,
+    existing: tuple[int, int], cpu: tuple[int, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     asked: dict[int, tuple[int, int]] = {}
 
     def get(kind: int) -> tuple[int, int]:
-        return 5, 5
+        return existing
 
     def record(kind: int, limit: tuple[int, int]) -> None:
         asked[kind] = limit
@@ -194,8 +231,92 @@ def test_a_cap_is_never_raised_over_one_the_process_already_has(
 
     check_document.main([])
 
-    assert asked[resource.RLIMIT_CPU] == (5, 5)
+    assert asked[resource.RLIMIT_CPU] == cpu
     assert asked[resource.RLIMIT_AS] == (5, 5)
+
+
+# The checker with a parser that never stops, started by a process that had
+# SIGXCPU ignored, as a child inherits it.
+_SPIN = """
+import signal
+from slm_ocr.pipeline import check_document
+
+def spin(*args):
+    while True:
+        pass
+
+check_document.open_document = spin
+signal.signal(signal.SIGXCPU, signal.SIG_IGN)
+check_document.main(["--cpu-seconds", "1"])
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such caps")
+def test_the_cap_on_cpu_time_ends_the_checker_with_sigxcpu() -> None:
+    ran = subprocess.run(  # noqa: S603 - this interpreter, on the code above
+        [sys.executable, "-c", _SPIN],
+        input=b"a document",
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+
+    # Not SIGKILL, which is also how an out-of-memory killer ends a process, and
+    # which the API therefore does not put down to the document.
+    assert ran.returncode == -signal.SIGXCPU, ran.stderr.decode()
+
+
+def test_a_process_that_cannot_be_made_undumpable_reads_no_document(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Libc:
+        def __init__(self, name: str | None, use_errno: bool = False) -> None:
+            pass
+
+        def prctl(self, *arguments: int) -> int:
+            return -1
+
+    def ignore(kind: int, limit: tuple[int, int]) -> None:
+        pass
+
+    monkeypatch.setattr(ctypes, "CDLL", Libc)
+    monkeypatch.setattr(resource, "setrlimit", ignore)
+    monkeypatch.setattr(sys, "platform", "linux")
+    give(monkeypatch, b"text")
+
+    with pytest.raises(OSError, match="PR_SET_DUMPABLE"):
+        check_document.main([])
+
+    assert capsys.readouterr().out == ""
+
+
+# The checker, and then whether the kernel would dump its process: a core file
+# limit of 0 does not keep a dump from the program that core_pattern pipes it to.
+_DUMPABLE = """
+import ctypes
+from slm_ocr.pipeline import check_document
+
+def dumpable():
+    return ctypes.CDLL(None).prctl(3, 0, 0, 0, 0)  # PR_GET_DUMPABLE
+
+before = dumpable()
+check_document.main([])
+print()
+print(before, dumpable())
+"""
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="prctl is Linux's")
+def test_on_linux_the_checker_s_process_cannot_be_dumped() -> None:
+    ran = subprocess.run(  # noqa: S603 - this interpreter, on the code above
+        [sys.executable, "-c", _DUMPABLE],
+        input=b"a document",
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+
+    assert ran.stdout.splitlines()[-1] == b"1 0"
 
 
 def test_windows_which_has_no_such_limits_runs_without_them(
