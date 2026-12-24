@@ -762,6 +762,96 @@ def test_a_transparent_colour_is_white(document: bytes, second: int) -> None:
     assert colour(rendered, 1, 0) == (second, second, second)
 
 
+def grey_by_the_loop(image: Image.Image) -> Image.Image:
+    """The reference for a 16-bit grey image in 8 bits, pixel by pixel: the high
+    byte of each sample, and white where the sample is the transparent grey."""
+    samples = image.tobytes()
+    greys = bytearray(samples[1::2])
+    key = image.info.get("transparency")
+    if key is not None:
+        for position, (sample,) in enumerate(struct.iter_unpack("<H", samples)):
+            if sample == key:
+                greys[position] = 255
+    return Image.frombytes("L", image.size, bytes(greys))
+
+
+def grey_16_bit_png(
+    width: int, samples: Sequence[int], key: int | None, chunks: bytes = b""
+) -> bytes:
+    """A 16-bit greyscale PNG of these samples, row by row. ``key`` is its
+    transparent grey, and ``chunks`` go before the pixels."""
+    height = len(samples) // width
+    header = struct.pack(">IIBBBBB", width, height, 16, 0, 0, 0, 0)
+    rows = b"".join(
+        b"\0" + struct.pack(f">{width}H", *samples[start : start + width])
+        for start in range(0, len(samples), width)
+    )
+    transparency = b"" if key is None else png_chunk(b"tRNS", struct.pack(">H", key))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", header)
+        + transparency
+        + chunks
+        + png_chunk(b"IDAT", zlib.compress(rows))
+        + png_chunk(b"IEND", b"")
+    )
+
+
+def assert_converted_as_by_the_loop(document: bytes) -> None:
+    with Image.open(BytesIO(document)) as decoded:
+        assert decoded.mode == "I;16"
+        expected = grey_by_the_loop(decoded).convert("RGB")
+
+    found = open_document(document).render(1).image
+
+    assert (found.mode, found.size) == (expected.mode, expected.size)
+    assert found.info == expected.info
+    assert found.has_transparency_data == expected.has_transparency_data
+    assert found.tobytes() == expected.tobytes()
+
+
+def greys_around(grey: int) -> list[int]:
+    """``grey``, its neighbours, the two ends, and greys that share only one of
+    its two bytes."""
+    near = [grey, grey - 1, grey + 1, 0, 65_535, grey ^ 0x0001, grey ^ 0x0100]
+    return [sample % 65_536 for sample in near]
+
+
+TRANSPARENT_GREYS = [None, 0, 1, 255, 256, 0x1234, 30_000, 65_534, 65_535]
+
+
+@pytest.mark.parametrize("key", TRANSPARENT_GREYS)
+@pytest.mark.parametrize(
+    ("width", "height"), [(1, 1), (2, 1), (1, 9), (9, 1), (7, 3), (64, 33)]
+)
+def test_16_bit_greys_of_any_size_are_converted_as_by_the_loop(
+    width: int, height: int, key: int | None
+) -> None:
+    near = greys_around(30_000 if key is None else key)
+    # Each of them first in turn, so that the smallest image holds every one.
+    for first in range(len(near)):
+        samples = [near[(first + at) % len(near)] for at in range(width * height)]
+
+        assert_converted_as_by_the_loop(grey_16_bit_png(width, samples, key))
+
+
+@pytest.mark.parametrize("key", TRANSPARENT_GREYS)
+def test_every_16_bit_grey_is_converted_as_by_the_loop(key: int | None) -> None:
+    assert_converted_as_by_the_loop(grey_16_bit_png(256, range(65_536), key))
+
+
+# Pillow keeps a text chunk in the same place as the transparent grey, under the
+# chunk's keyword, so this one takes its place with a string that no sample is.
+@pytest.mark.parametrize("key", [None, 30_000])
+def test_a_text_chunk_called_transparency_makes_no_grey_white(
+    key: int | None,
+) -> None:
+    text = png_chunk(b"tEXt", b"transparency\x0030000")
+    document = grey_16_bit_png(3, [29_999, 30_000, 30_001], key, text)
+
+    assert_converted_as_by_the_loop(document)
+
+
 @pytest.mark.parametrize("number", [0, 3])
 def test_a_page_the_document_does_not_have_is_an_error(number: int) -> None:
     document = open_document(blank_pdf(2))

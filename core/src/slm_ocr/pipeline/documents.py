@@ -9,7 +9,6 @@ Nothing is written to disk, and no PDFium object outlives the call that made it.
 """
 
 import math
-import struct
 import threading
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -385,16 +384,18 @@ def _to_rgb(image: Image.Image) -> Image.Image:
 
 def _grey_in_8_bits(image: Image.Image) -> Image.Image:
     """A 16-bit greyscale image in 8 bits, its transparent grey white."""
-    # Pillow's own conversion clips at 255 instead of scaling. The high byte of
-    # each little-endian sample scales it, as Pillow does for 16-bit colour.
-    samples = image.tobytes()
-    greys = bytearray(samples[1::2])
+    # Pillow's own conversion clips at 255 instead of scaling. So each sample is
+    # looked up in a table of its high byte, as Pillow scales 16-bit colour.
+    greys = [sample >> 8 for sample in range(65_536)]
     key = image.info.get("transparency")
-    if key is not None:
-        for position, (sample,) in enumerate(struct.iter_unpack("<H", samples)):
-            if sample == key:
-                greys[position] = 255
-    return Image.frombytes("L", image.size, bytes(greys))
+    # A text chunk of this name leaves a string here, which is no sample.
+    if isinstance(key, int):
+        greys[key] = 255
+    # Pillow takes a table of this size only from mode "I".
+    converted = image.convert("I").point(greys, "L")
+    # Or the transparent grey would follow the pixels into RGB.
+    converted.info.clear()
+    return converted
 
 
 def _fit(image: Image.Image, max_long_side: int) -> Image.Image:
