@@ -4,10 +4,10 @@
 
 Run at the repository root with the tagged commit checked out. The tag must be
 annotated, the first line of its message (the title) must start with the tag's
-name, and, as committed, `core/pyproject.toml` and every `Cargo.toml` with a
-version of its own must hold the tag's version. The title goes to standard
-output; everything
-else goes to standard error, failures as GitHub Actions annotations.
+name, and, as committed, `core/pyproject.toml`, `services/worker/pyproject.toml`
+and every `Cargo.toml` with a version of its own must hold the tag's version. The
+title goes to standard output; everything else goes to standard error, failures
+as GitHub Actions annotations.
 
 Only the standard library is used, so the release workflow needs no
 environment to run it.
@@ -73,8 +73,10 @@ def committed_toml(path: str) -> dict[str, Any]:
 def declared_versions() -> list[tuple[str, str]]:
     """Each versioned file, with the version it holds at HEAD. The working tree
     is not read: an uncommitted change is not part of the tag."""
-    core = "core/pyproject.toml"
-    found = [(core, committed_toml(core)["project"]["version"])]
+    found = [
+        (path, committed_toml(path)["project"]["version"])
+        for path in ("core/pyproject.toml", "services/worker/pyproject.toml")
+    ]
     files = git("ls-tree", "-r", "-z", "--name-only", "HEAD").split("\0")
     for path in (f for f in files if PurePosixPath(f).name == "Cargo.toml"):
         manifest = committed_toml(path)

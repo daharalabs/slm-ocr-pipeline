@@ -1,5 +1,6 @@
-//! The worker's two scripts, `services/api/lua/`, which milestone 8 runs, as
-//! `docs/job-store.md` has a worker use them, on a server that is full.
+//! The worker's scripts that start and finish a job, in
+//! `services/worker/src/slm_ocr_worker/lua/`, as `docs/job-store.md` has a
+//! worker use them, on a server that is full.
 
 mod support;
 
@@ -11,8 +12,8 @@ use redis::{AsyncCommands, RedisResult};
 use slm_ocr_api::store::{DocumentStore, JobId, JobRecord, JobState, JobStore, RecordTime};
 use support::{Valkey, config};
 
-const START: &str = include_str!("../lua/start_job.lua");
-const FINISH: &str = include_str!("../lua/finish_job.lua");
+const START: &str = include_str!("../../worker/src/slm_ocr_worker/lua/start_job.lua");
+const FINISH: &str = include_str!("../../worker/src/slm_ocr_worker/lua/finish_job.lua");
 const CREATED: &str = "2026-12-24T10:00:00.000Z";
 const STARTED: &str = "2026-12-24T10:00:01.000Z";
 const ENDED: &str = "2026-12-24T10:00:09.000Z";

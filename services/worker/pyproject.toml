@@ -1,0 +1,30 @@
+# The worker of the Kubernetes target (C71). It takes the jobs of the job store
+# and runs the pipeline on each; docs/worker.md says what it is.
+
+[project]
+name = "slm-ocr-worker"
+version = "0.4.0"
+description = "The worker of the Kubernetes target: it parses the jobs of the job store."
+license = "Apache-2.0"
+requires-python = "==3.12.*"
+dependencies = [
+    # The worker's metrics (C84).
+    "prometheus-client>=0.27.0",
+    # The job store, through the asyncio client.
+    "redis>=8.2.1",
+    "slm-ocr",
+]
+classifiers = [
+  "Private :: Do Not Upload",
+]
+
+[project.scripts]
+slm-ocr-worker = "slm_ocr_worker.cli:main"
+slm-ocr-parse-job = "slm_ocr_worker.parse_job:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+slm-ocr = { workspace = true }

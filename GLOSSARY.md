@@ -86,6 +86,22 @@ _Avoid_: mock, stub, fake engine
 Where the Kubernetes target keeps documents and jobs and hands jobs to workers: a Redis-compatible server and the layout on it (`docs/job-store.md`).
 _Avoid_: Redis, database, queue, cache
 
+**Worker**:
+The Kubernetes target's service that takes jobs from the job store, runs the pipeline on each and finishes it (`docs/worker.md`).
+_Avoid_: processor, consumer (the job stream's name for it)
+
+**Parse process**:
+The process of its own, started by a worker, in which one attempt at a job runs.
+_Avoid_: child process, subprocess
+
+**Attempt**:
+One delivery of a job to a worker that counts against it, whether it ran the pipeline to an end or was lost. A job has a limited number.
+_Avoid_: try, retry (only the attempts after the first are retries)
+
+**Dead-letter stream**:
+The stream of the job store that keeps one entry for each job a worker gave up on, for operators.
+_Avoid_: dead-letter queue, DLQ
+
 **Checker**:
 The program that judges one document and exits, run by the Kubernetes target's API in a process of its own.
 _Avoid_: validator, parser, scanner

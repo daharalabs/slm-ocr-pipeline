@@ -60,7 +60,7 @@ The result goes to standard output unless `--output` names a file. It is UTF-8 J
 
 ## Configuration
 
-Flags and `SLM_OCR_*` variables, and nothing else. A flag wins over its variable, and a variable that is empty counts as not set. A wrong value of either is a usage error that names it.
+Flags and `SLM_OCR_*` variables, and nothing else. A flag wins over its variable, and a variable that is empty counts as not set. A wrong value of either is a usage error that names it. The [worker](worker.md#configuration) reads the same variables, with the same messages.
 
 | Flag | Variable | Default | |
 |---|---|---|---|
