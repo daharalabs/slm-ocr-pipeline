@@ -30,6 +30,8 @@ src = [
   "contract-suite/tests",
   "targets/modal/src",
   "targets/modal/tests",
+  "scripts",
+  "scripts/tests",
 ]
 # Ruff also formats Python code blocks in Markdown by default. The documents
 # quote code verbatim, so keep them out of the Python checks.
@@ -72,7 +74,7 @@ include = ["core", "contract-suite", "scripts", "targets/modal", "docs/assets"]
 venvPath = "."
 venv = ".venv"
 # As pytest's `pythonpath`: the shared test support modules.
-extraPaths = ["core/tests", "docs/assets"]
+extraPaths = ["core/tests", "docs/assets", "scripts"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 
@@ -85,9 +87,9 @@ testpaths = [
   "targets/modal/tests",
   "docs/assets/tests",
 ]
-# Lets tests import the shared support modules that sit beside them, and the
-# README figure generator.
-pythonpath = ["core/tests", "docs/assets"]
+# Lets tests import the shared support modules that sit beside them, the README
+# figure generator and the scripts.
+pythonpath = ["core/tests", "docs/assets", "scripts"]
 markers = [
   "simulator: needs the engine simulator, which runs in Docker; added to every test that uses the fixture",
   "layout_model: needs the layout model's weights (just fetch-models); added to every test that uses the fixture",

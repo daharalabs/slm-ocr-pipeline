@@ -62,6 +62,10 @@ hooks:
 fetch-models:
     uv run --locked slm-ocr models fetch
 
+# Run a pinned local engine for a recogniser profile on a Mac; not a benchmark
+mac-engine profile:
+    @uv run --locked python scripts/mac_engine.py {{profile}}
+
 # Print this month's spend on Modal and what the budget guard allows (spends nothing)
 modal-spend *options:
     @uv run --locked python -m slm_ocr_modal.spend {{options}}

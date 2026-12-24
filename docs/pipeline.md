@@ -111,6 +111,56 @@ uv run slm-ocr parse document.pdf \
 
 Modal [ends a web request after 150 s](https://modal.com/docs/guide/webhook-timeouts) with a 303 redirect to the same URL, with a query that names the call still running (Modal's figures, not measured here). The client follows it with a `GET`, which waits for that call's answer and is redirected again every 150 s. It does not send the document again, which would start a second generation, and a retry after a redirect repeats the `GET`. It follows only to the scheme, host and port of `--engine-url`, so that no header and no document goes elsewhere, and at most 20 redirects for one request, about 50 minutes. So the default overall timeout of 300 s ends a call at about its second redirect. No other redirect is followed. With a read timeout under 150 s, a call that Modal would have redirected fails instead.
 
+## Try it on a Mac
+
+### Not a benchmark
+
+On an Apple-silicon Mac, `parse` can run against a real recogniser on the same machine, to see the pipeline work from end to end with no GPU account and no spend. It is a smoke test. Nothing it shows says how accurate, fast or costly the pipeline is, and its output may differ from that of the engines the project measures (vLLM and SGLang on an L4) and is not compared with it.
+
+The local engine is llama.cpp's `llama-server`: the official build of release b13681 for macOS on arm64, with the GGUF conversions of the two recognisers that `ggml-org` publishes. Licences and revisions are in [`NOTICE`](../NOTICE); the choices are C63 to C66 of the [milestone 4 breakdown](../plans/milestone-04-inference-on-modal.md).
+
+### The commands
+
+```sh
+just fetch-models             # the layout model, once
+just mac-engine glm-ocr       # or: just mac-engine qwen3.5-4b
+```
+
+`just mac-engine` stays in the foreground until Ctrl-C, listening on `127.0.0.1:18080` only. On its first run it downloads the engine and the profile's weights into `~/.cache/slm-ocr/mac-engine/`. On each run it checks the size and SHA-256 of every file before using it and unpacks the engine afresh, and anything but macOS on arm64 is refused before a download. Deleting that directory removes all of it.
+
+The downloads need this much disk, and the unpacked engine a little more:
+
+| | Download |
+|---|---|
+| The engine's archive | 18 MB |
+| `glm-ocr` weights | 2.3 GB |
+| `qwen3.5-4b` weights | 9.1 GB |
+
+The `qwen3.5-4b` run needs a larger machine than some Apple-silicon Macs are.
+
+Then, in another terminal, from the repository root:
+
+```sh
+uv run slm-ocr parse core/tests/documents/text-page.pdf \
+  --engine-url http://127.0.0.1:18080 --model zai-org/GLM-OCR --profile glm-ocr \
+  --concurrency 2 --wait-ready 900 --read-timeout 1800 --overall-timeout 1800 \
+  --output result.json --markdown result.md
+```
+
+For the other recogniser give `--model Qwen/Qwen3.5-4B --profile qwen3.5-4b`, and for a single-stage pipeline add `--shape single-stage`.
+
+Keep `--concurrency 2`: the engine takes two requests at once, and a third would wait in its queue while its timeouts run. An answer is not streamed, so the client hears nothing until the whole of it is ready; the timeouts above are generous for that reason, and can be raised further.
+
+### What differs from the measured engines
+
+The shipped [recogniser profiles](#recogniser-profiles) run unchanged, and the engine is set to match them: served under the recogniser's repository name, with a context that holds the largest page and the longest answer (never lowered to fit the memory there is), image sizes bounded as the profile bounds them, prompt caching off, no speculative decoding and, for Qwen 3.5, thinking off. What stays different:
+
+- **The weights.** GLM-OCR's text model is cast from bfloat16 to float16 and its vision projector is quantised to 8 bits, the only projector that repository offers. Qwen 3.5 4B is converted at bfloat16. The measured engines run the original weights.
+- **Where GLM-OCR's conversion comes from.** Its repository records no source revision. That it was converted from the weights of the pinned revision is inferred, because they have not changed since the first upload.
+- **The image path.** llama.cpp decodes and preprocesses images its own way, and runs on Apple's Metal through its own kernels.
+- **GLM-OCR's chat template.** The one embedded in the GGUF file is not the one at the recogniser's pinned revision: it has no tool calling and no thinking switch. For the request the pipeline sends, this engine's rendering of the two differs by one line break, at the end of the prompt: the pinned template ends it after `<|assistant|>`, the embedded one does not. The embedded one is used.
+- **The engine's own settings.** It runs two slots, has its built-in chat app and its slots endpoint off, answers browser requests from this machine's own origin only, and is run offline.
+
 ## Recogniser profiles
 
 A **recogniser profile** holds what depends on the recogniser: one prompt for each **recognition kind**, the sampling fields, the sizes it takes an image at, the image encoding, the table format asked for and the token limit. Nothing tuned for one recogniser is applied to another. The profiles ship as TOML in [`recogniser_profiles/`](../core/src/slm_ocr/pipeline/recogniser_profiles/), each saying which model card it was written from.

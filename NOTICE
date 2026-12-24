@@ -89,3 +89,55 @@ Valkey is under the BSD 3-Clause License. The image is built on Debian 13 and
 carries, among its 79 packages, GNU Bash, coreutils, grep, gzip, sed, tar and
 findutils, each under the GNU General Public License, version 3 or later. It is
 allowed by the amendment of 2026-12-24 to docs/adr/0005.
+
+---
+
+The local engine of `just mac-engine` (scripts/mac_engine.py), for trying the
+pipeline on a Mac. The recipe downloads it and the weights below; none of them
+is included in this repository.
+
+llama.cpp, by The ggml authors, MIT License: the official build for macOS on
+arm64 of release b13681, llama-b13681-bin-macos-arm64.tar.gz:
+
+    https://github.com/ggml-org/llama.cpp/releases/tag/b13681
+    sha256:7394369cf68fb72757fe7308c6a0546b1f764e6f152010f68e0888e8ee02f1fd
+
+Third-party code is compiled into the build, and its `llama licenses` command
+prints the notices:
+
+  - BoringSSL, Apache License, Version 2.0
+  - Wuffs, MIT License or Apache License, Version 2.0
+  - cpp-httplib, MIT License
+  - JSON for Modern C++ (nlohmann/json), MIT License
+  - shaderc with SPIRV-Tools, Apache License, Version 2.0, with glslang's BSD,
+    MIT and NVIDIA notices
+
+GLM-OCR in GGUF form: the model is GLM-OCR by zai-org, MIT License, and the
+conversion is by ggml-org, llama.cpp's own organisation on Hugging Face.
+GLM-OCR-f16.gguf and mmproj-GLM-OCR-Q8_0.gguf:
+
+    https://huggingface.co/ggml-org/GLM-OCR-GGUF
+    at revision 65a42de1148dbed2297e922b5dbc7d9b70c36578
+
+    original: https://huggingface.co/zai-org/GLM-OCR
+    at revision 2e85a62840ccac27daa451df36c736c4636b8628 (inferred, see below)
+
+Licence statement: the conversion's repository declares no licence and has no
+licence file. The project relies on the MIT License the original declares. The
+conversion records no source revision: that it was made from the weights of the
+revision above is inferred from the original's model.safetensors not having
+changed since its first upload.
+
+Qwen3.5-4B in GGUF form: the model is Qwen3.5-4B by the Qwen team, and the
+conversion is by ggml-org. Qwen3.5-4B-BF16.gguf and
+mmproj-Qwen3.5-4B-BF16.gguf:
+
+    https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF
+    at revision 8d43d974efc48399cb58957ad49c8b26bf5a109c
+
+    original: https://huggingface.co/Qwen/Qwen3.5-4B
+    at revision 851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a, as the conversion
+    records
+
+Licence statement: the conversion's repository declares Apache License,
+Version 2.0, as the original does.
