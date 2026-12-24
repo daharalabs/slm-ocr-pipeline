@@ -47,7 +47,7 @@ A hash is not a job record if its `status` is unknown, if `created_at` or anothe
 
 The API writes a job in two steps:
 
-1. `SET` the document, with its expiry, unless the server is [short of memory](#memory), which refuses the submission before anything is written.
+1. `SET` the document, with its expiry, unless [too many jobs are unfinished](#unfinished-jobs-are-limited) or the server is [short of memory](#memory), either of which refuses the submission before anything is written.
 2. In one `MULTI`/`EXEC` transaction: `HSET` the record with `status` `queued` and `created_at`, `EXPIRE` the record, and `XADD` the job stream with `job_id`.
 
 So an entry in the stream never exists without its record and its document. A failure between the two steps, or a transaction refused while its commands are queued, as a full server refuses it, leaves only a document, which expires.
@@ -67,7 +67,7 @@ In both cases the client never receives the `job_id`, and the job's keys expire.
 
 The API and the worker each create the group at startup, so neither has to start first. A server that comes back empty has no group: the API's `/readyz` creates it again when it finds it missing. It looks first, with `XINFO GROUPS`, because a full server refuses `XGROUP CREATE` even when the group exists.
 
-The job stream has no `MAXLEN`: trimming removes entries that no worker has read, and those jobs would be lost. Instead an entry is deleted when it is acknowledged, with `XACK` and `XDEL` in one of the worker's [scripts](#what-a-worker-does). The stream therefore holds only unfinished jobs: `XLEN` is the number of jobs unfinished, and `XLEN` less the group's pending count is the number waiting.
+The job stream has no `MAXLEN`: trimming removes entries that no worker has read, and those jobs would be lost. Instead an entry is deleted when it is acknowledged, with `XACK` and `XDEL` in one of the worker's [scripts](#what-a-worker-does). The stream therefore holds only unfinished jobs: `XLEN` is the number of jobs unfinished, which the API [limits](#unfinished-jobs-are-limited), and `XLEN` less the group's pending count is the number waiting.
 
 The group's `lag` is **not** that number. When an entry is deleted while an older one is still pending, as when a second worker finishes before the first, the server can report `lag` as null, and it stays null until a consumer reads past the deleted entry. So the autoscaler of milestone 9 reads the number waiting, `XLEN` less the pending count, not `lag` ([ADR 0003](adr/0003-redis-streams-for-job-delivery.md#amendment-2026-12-24-autoscaling-reads-the-jobs-waiting-not-the-lag)).
 
@@ -132,6 +132,38 @@ A server that is filling up must still be able to drain, which needs two things:
 The mark is a margin, not a guarantee. Between two readings the API does not see what other processes write, nor, at a reading, a document still on its way. Workers' results and connections' buffers take memory too.
 
 With a `maxmemory` of 0 the server has no limit, and the check is off. Compose always sets a limit, and so must the cluster's server (milestone 9).
+
+### Unfinished jobs are limited
+
+The mark does not bound what results take. It stops only new documents: a job already queued still has its result to write, the script that writes it is `allow-oom`, and the result stays for the job TTL. So jobs queued before the mark was reached can write many times `maxmemory` after it. In the review of the [milestone 8 breakdown](../plans/milestone-08-worker.md), 40 queued jobs with tiny documents, finished one at a time with results of 1 MiB, took a server whose `maxmemory` was 8 MB to a `used_memory` of 51.67 MB. With `noeviction` nothing is evicted, but the server outgrows its container and is killed, and jobs are lost.
+
+So the API also limits the jobs unfinished. Before it writes a document it reads the job stream's length, `XLEN`, and refuses the submission with 503 `service_unavailable` when that is `API_MAX_UNFINISHED` or more, 100 by default.
+
+- The length is read for each submission, not kept from an earlier one as the memory reading is, so a job that a worker finishes makes room at once.
+- The check and the write are not one step, so submissions in progress at once can all pass it: at most `API_MAX_SUBMISSIONS` for each API.
+- `XLEN` is a read, which a server over its `maxmemory` still answers.
+- An entry counts until a worker drops it, that of a job whose keys have expired too. With no worker running, the limit fills and stays full.
+
+The margin that the mark leaves has to hold a result for every job that can be unfinished at once:
+
+```text
+(API_MAX_UNFINISHED + API_MAX_SUBMISSIONS × the API's replicas) × WORKER_MAX_RESULT_BYTES × 1.25
+    ≤ (1 − API_REDIS_HIGH_WATER) × maxmemory
+```
+
+`WORKER_MAX_RESULT_BYTES` is the largest result a worker writes, 16 MiB by default (milestone 8, [C79](../plans/milestone-08-worker.md#choices-this-breakdown-assumes)), and the 1.25 is the allocator's quarter, as for a document. APIs that share a server add up. The three values and `maxmemory` are therefore chosen together:
+
+| | The defaults | `just serve-api` with [`compose.yaml`](../compose.yaml)'s server |
+|---|---|---|
+| `API_MAX_UNFINISHED` | 100 | 32 |
+| `API_MAX_SUBMISSIONS` | 32 | 8 |
+| APIs | 1 | 1 |
+| `WORKER_MAX_RESULT_BYTES` | 16 MiB | 2 MiB (2097152) |
+| The margin needed | 2,640 MiB | 100 MiB |
+| `API_REDIS_HIGH_WATER` | 0.8 | 0.8 |
+| `maxmemory` | at least 13,200 MiB, about 13 GiB | 512 MiB, a margin of 102.4 MiB |
+
+The defaults do not fit Compose's 512 MiB, so what runs against it sets smaller values: `just serve-api` sets the two of the API, and a worker run against the same server needs that `WORKER_MAX_RESULT_BYTES`. The stand-in worker has no such setting: it writes the [example results](../contracts/examples/valid/), each a few kilobytes. Milestone 9 sizes the cluster's `maxmemory`, limit and result cap by the same arithmetic.
 
 ## Reading a job
 

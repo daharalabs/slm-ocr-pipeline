@@ -42,7 +42,9 @@ services:
     # pools.
     network_mode: bridge
     # Bounded, and refusing writes rather than evicting: an evicted key would be
-    # a lost job, document or result.
+    # a lost job, document or result. Results are written past the limit, so
+    # what runs against this server limits the unfinished jobs and the size of a
+    # result to fit it (docs/job-store.md, Memory).
     command:
       - valkey-server
       - --maxmemory
