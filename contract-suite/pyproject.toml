@@ -24,6 +24,8 @@ dependencies = [
     "python-multipart>=0.0.37",
     "starlette>=1.11.2",
     "uvicorn>=0.58.0",
+    # The stand-in worker.
+    "redis>=8.2.1",
 ]
 classifiers = [
   "Private :: Do Not Upload",

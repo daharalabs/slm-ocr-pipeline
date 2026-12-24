@@ -71,6 +71,8 @@ include = ["core", "contract-suite", "scripts", "targets/modal", "docs/assets"]
 # outside `uv run`, for example by an editor.
 venvPath = "."
 venv = ".venv"
+# As pytest's `pythonpath`: the shared test support modules.
+extraPaths = ["core/tests", "docs/assets"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 
