@@ -21,7 +21,7 @@ pub fn fixture(name: &str) -> Vec<u8> {
 /// One part of a multipart body. It is a file part if it has a filename.
 #[derive(Clone)]
 pub struct Part {
-    name: &'static str,
+    name: Option<&'static str>,
     data: Vec<u8>,
     filename: Option<String>,
     media_type: Option<String>,
@@ -32,12 +32,22 @@ pub struct Part {
 /// A part that is a field, not a file.
 pub fn field(name: &'static str, data: impl Into<Vec<u8>>) -> Part {
     Part {
-        name,
+        name: Some(name),
         data: data.into(),
         filename: None,
         media_type: None,
         parameters: Vec::new(),
     }
+}
+
+/// A part whose `Content-Disposition` has `parameters` alone, written as they
+/// are, each with its `;`: its `name` and `filename` too, if it has any.
+pub fn disposed(parameters: &[u8], data: impl Into<Vec<u8>>) -> Part {
+    Part {
+        name: None,
+        ..field("", data)
+    }
+    .with_parameters(parameters)
 }
 
 /// A file part.
@@ -73,10 +83,10 @@ impl Part {
 pub fn multipart(parts: &[Part]) -> Vec<u8> {
     let mut body = Vec::new();
     for part in parts {
-        let mut head = format!(
-            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{}\"",
-            part.name
-        );
+        let mut head = format!("--{BOUNDARY}\r\nContent-Disposition: form-data");
+        if let Some(name) = part.name {
+            write!(head, "; name=\"{name}\"").unwrap();
+        }
         if let Some(filename) = &part.filename {
             write!(head, "; filename=\"{filename}\"").unwrap();
         }

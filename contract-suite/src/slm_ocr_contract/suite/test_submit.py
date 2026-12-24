@@ -20,6 +20,14 @@ from slm_ocr_contract.suite.jobs import assert_accepted, assert_refused, post, s
 ACCEPTED = ["one-page.pdf", "image.png", "image.jpg", "png-named.pdf"]
 
 
+def _with_parameters(part: Part, parameters: str) -> bytes:
+    """A body of ``part`` alone, its ``Content-Disposition`` having ``parameters``."""
+    written = f'name="{part.name}"; filename="{part.filename}"'.encode()
+    body = multipart(part)
+    assert written in body
+    return body.replace(written, parameters.encode(), 1)
+
+
 @pytest.mark.parametrize("name", ACCEPTED)
 def test_a_document_of_an_accepted_type_gets_a_queued_job(
     client: httpx.Client, name: str
@@ -50,6 +58,24 @@ def test_a_file_name_need_not_be_utf_8(client: httpx.Client) -> None:
     # so a name in Latin-1, its `é` the one byte 0xE9, is a file name.
     part = document_part(fixture("one-page.pdf"), filename="scan-X.pdf")
     body = multipart(part).replace(b"scan-X.pdf", b"scan\xe9.pdf")
+
+    assert_accepted(post(client, body, MULTIPART))
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        # What another parameter's value says is not a parameter.
+        'filename="x name=y"; name="document"',
+        # A parameter's name is in any case (RFC 9110, section 5.6.6).
+        'Name="document"; filename="scan.pdf"',
+    ],
+    ids=["after-a-file-name-that-says-name", "name-in-another-case"],
+)
+def test_the_document_part_is_known_by_its_name_parameter(
+    client: httpx.Client, parameters: str
+) -> None:
+    body = _with_parameters(document_part(fixture("one-page.pdf")), parameters)
 
     assert_accepted(post(client, body, MULTIPART))
 
@@ -196,6 +222,14 @@ PDF = fixture("one-page.pdf")
         ),
         pytest.param(
             multipart(Part("document", PDF)), MULTIPART, id="a-field-not-a-file"
+        ),
+        pytest.param(
+            _with_parameters(
+                document_part(PDF),
+                'note="x name=document y"; name="other"; filename="a.pdf"',
+            ),
+            MULTIPART,
+            id="name-document-inside-another-value",
         ),
         pytest.param(PDF, "application/pdf", id="not-multipart"),
         pytest.param(b"", "application/json", id="empty-body"),
