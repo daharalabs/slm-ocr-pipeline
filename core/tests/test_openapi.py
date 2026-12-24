@@ -138,8 +138,17 @@ def test_the_document_is_a_valid_openapi_3_1_document() -> None:
     validate(DOCUMENT, base_uri=DOCUMENT_URI)
 
 
-def test_the_version_of_the_interface_is_1_1_0() -> None:
-    assert DOCUMENT["info"]["version"] == "1.1.0"
+def test_the_version_of_the_interface_is_1_2_0() -> None:
+    assert DOCUMENT["info"]["version"] == "1.2.0"
+
+
+def test_a_submission_links_to_the_reads_of_its_job() -> None:
+    links = DOCUMENT["paths"]["/v1/jobs"]["post"]["responses"]["202"]["links"]
+
+    assert {link["operationId"]: link["parameters"] for link in links.values()} == {
+        "getJob": {"job_id": "$response.body#/job_id"},
+        "getJobResult": {"job_id": "$response.body#/job_id"},
+    }
 
 
 def references(node: object) -> Iterator[str]:

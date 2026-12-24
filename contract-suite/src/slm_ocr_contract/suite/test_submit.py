@@ -45,6 +45,15 @@ def test_the_type_is_judged_by_content_not_by_name_or_media_type(
     assert_accepted(submit(client, part))
 
 
+def test_a_file_name_need_not_be_utf_8(client: httpx.Client) -> None:
+    # A quoted string may hold any byte from 0x80 up (RFC 9110, section 5.6.4),
+    # so a name in Latin-1, its `é` the one byte 0xE9, is a file name.
+    part = document_part(fixture("one-page.pdf"), filename="scan-X.pdf")
+    body = multipart(part).replace(b"scan-X.pdf", b"scan\xe9.pdf")
+
+    assert_accepted(post(client, body, MULTIPART))
+
+
 def test_a_pdf_that_opens_without_a_password_is_accepted(client: httpx.Client) -> None:
     # Encrypted with an owner password only, which restricts printing or copying.
     part = document_part(fixture("encrypted-owner-only.pdf"))

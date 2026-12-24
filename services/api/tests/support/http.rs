@@ -12,7 +12,7 @@ use tokio::net::TcpStream;
 /// What the API answered.
 pub struct Answer {
     pub status: u16,
-    headers: Vec<(String, String)>,
+    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 

@@ -25,6 +25,8 @@ pub struct Part {
     data: Vec<u8>,
     filename: Option<String>,
     media_type: Option<String>,
+    /// Further parameters of its `Content-Disposition`, as bytes.
+    parameters: Vec<u8>,
 }
 
 /// A part that is a field, not a file.
@@ -34,6 +36,7 @@ pub fn field(name: &'static str, data: impl Into<Vec<u8>>) -> Part {
         data: data.into(),
         filename: None,
         media_type: None,
+        parameters: Vec::new(),
     }
 }
 
@@ -57,6 +60,13 @@ impl Part {
         self.media_type = Some(media_type.to_owned());
         self
     }
+
+    /// With `parameters` written into its `Content-Disposition` as they are,
+    /// each with its `;`, whether or not they are UTF-8.
+    pub fn with_parameters(mut self, parameters: &[u8]) -> Self {
+        self.parameters.extend_from_slice(parameters);
+        self
+    }
 }
 
 /// A `multipart/form-data` body, to be sent as [`MULTIPART`].
@@ -70,12 +80,13 @@ pub fn multipart(parts: &[Part]) -> Vec<u8> {
         if let Some(filename) = &part.filename {
             write!(head, "; filename=\"{filename}\"").unwrap();
         }
-        head.push_str("\r\n");
-        if let Some(media_type) = &part.media_type {
-            write!(head, "Content-Type: {media_type}\r\n").unwrap();
-        }
-        head.push_str("\r\n");
         body.extend_from_slice(head.as_bytes());
+        body.extend_from_slice(&part.parameters);
+        body.extend_from_slice(b"\r\n");
+        if let Some(media_type) = &part.media_type {
+            body.extend_from_slice(format!("Content-Type: {media_type}\r\n").as_bytes());
+        }
+        body.extend_from_slice(b"\r\n");
         body.extend_from_slice(&part.data);
         body.extend_from_slice(b"\r\n");
     }
