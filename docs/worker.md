@@ -24,7 +24,7 @@ For the `WORKER_*` variables, an empty value is an error, not the default, and t
 | `WORKER_JOB_TTL` | 86400 | How long, in seconds, a finished job's keys last. Set it as `API_JOB_TTL`. |
 | `WORKER_MAX_JOBS` | 1 | The most attempts at once, from 1 to 10,000. The pool holds 3 connections more, one of them for blocking reads. |
 | `WORKER_JOB_TIMEOUT` | 1800 | The longest, in seconds, an [attempt](#its-bounds) may take |
-| `WORKER_JOB_MEMORY` | 6442450944 (6 GiB) | The parse process's [address-space cap](#its-bounds), on Linux, set from [measurements](#what-a-parse-takes) |
+| `WORKER_JOB_MEMORY` | 6442450944 (6 GiB) | The parse process's [address-space cap](#its-bounds), on Linux, set from [measurements](#what-a-parse-takes). It must be more than 805306368 (768 MiB), which the [check at startup](#the-check-at-startup) runs without. |
 | `WORKER_MAX_RESULT_BYTES` | 16777216 (16 MiB) | The largest result a job may have. A bound chosen, not measured, and chosen [together with the API's limit on unfinished jobs and the server's `maxmemory`](job-store.md#unfinished-jobs-are-limited). |
 | `WORKER_MAX_ATTEMPTS` | 3 | The [attempts](job-store.md#attempts) a job has |
 | `WORKER_HEARTBEAT` | 10 | How often, in seconds, the worker [touches](job-store.md#heartbeats-and-taking-back) an entry it holds |
@@ -59,16 +59,16 @@ Its command line is the worker's: `--job-id`, `--worker-pid`, `--cpu-seconds`, `
 
 | Bound | How |
 |---|---|
-| Time | The worker kills the process's group `WORKER_JOB_TIMEOUT` seconds after it started. |
+| Time | The worker kills the process's group `WORKER_JOB_TIMEOUT` seconds after it started. The [check at startup](#the-check-at-startup) has a shorter limit. |
 | CPU time | The process caps itself at the time limit times the CPUs it may use, a backstop that only binds once its worker is gone. The soft limit is a second below the hard one, so that the cap ends it with SIGXCPU and not with SIGKILL. |
 | Memory | On Linux the process caps its address space at `WORKER_JOB_MEMORY`, after it has imported the pipeline and before it loads the model or reads the document. Elsewhere it is not capped. |
 | Core dumps | None: it caps the size of a core file at 0 and, on Linux, makes itself undumpable, so that a crash leaves no copy of the document. |
 | Its worker's end | On Linux it asks the kernel to kill it when its worker ends (`PR_SET_PDEATHSIG`), and exits if the worker has gone already. A program given as `WORKER_PARSER` that wraps the parse process has to `exec` it for this to hold. |
 | Signals to the worker | It runs in a process group of its own, so that a signal to the worker's group does not end an attempt before the worker has decided what to do with it. |
 | Its environment | The worker's, less every `WORKER_*` variable, so it never sees `WORKER_REDIS_URL`. The worker sets `MALLOC_ARENA_MAX=2` in it unless it is set, which keeps glibc from reserving an allocation arena of 64 MiB of address space for each of many threads. |
-| What it writes | The worker reads at most `WORKER_MAX_RESULT_BYTES` and 64 KiB of its standard output. |
+| What it writes | Its standard output carries the answer alone: the process keeps a copy of it for that and points descriptor 1 at standard error, so that what a library prints, natively or not, is logged and does not spoil the answer. The worker reads at most `WORKER_MAX_RESULT_BYTES` and 64 KiB of it. |
 
-One refusal cannot be told apart: an allocation refused inside libjpeg reaches Python as a broken image, so a JPEG that needs more than the cap is answered `failed` with `unreadable_document`. The job fails after that attempt all the same, but leaves no dead-letter entry. A progressive CMYK JPEG of 9,459 × 9,459 did so under caps of 1.75 to 2 GiB.
+One refusal cannot be told apart: an allocation refused inside libjpeg reaches Python as a broken image, so a JPEG that needs more than the cap is answered `failed` with `unreadable_document`. The job fails after that attempt all the same, but leaves no dead-letter entry. A progressive CMYK JPEG of 9,459 × 9,459 did so in the container of [What a parse takes](#what-a-parse-takes), on 2026-12-24 with the versions there: with 12 CPUs, three times out of three under each `WORKER_JOB_MEMORY` tried from 1,600 to 2,112 MiB, and it parsed every time from 2,240 MiB; with 4 CPUs (`taskset -c 0-3`) it did so at 1,600 MiB and parsed from 1,920 MiB ([how that was measured](https://github.com/daharalabs/slm-ocr-pipeline/pull/120)).
 
 Inside, the pipeline's own bounds apply: the [limits on an image](pipeline.md#the-limits-on-an-image), the page images it holds and the requests it has in flight.
 
@@ -95,7 +95,13 @@ Cancelling an attempt kills the process's group and waits for the process before
 
 ### The check at startup
 
-Before it takes a job, the worker runs `WORKER_PARSER --check-config` under the same caps. The process builds the pipeline, its layout model and recogniser profile included, and runs the layout model once on a blank page made in memory; no document is read and no engine asked. A check that fails stops the worker with a message that names `WORKER_PARSER`, and `WORKER_JOB_MEMORY` when an allocation was refused, so that a cap too low for ONNX Runtime stops the deployment instead of failing every document.
+Before it takes a job, the worker runs `WORKER_PARSER --check-config` under the caps of an attempt, with two differences: its address space is `WORKER_JOB_MEMORY` less 768 MiB, and it has 120 s at most, less if `WORKER_JOB_TIMEOUT` is shorter. The process builds the pipeline, its layout model and recogniser profile included, and runs the layout model once on a blank page made in memory; no document is read and no engine asked. A check that fails stops the worker with a message that names `WORKER_PARSER`, and `WORKER_JOB_MEMORY` when an allocation was refused or the check did not answer in time, so that a cap too low stops the deployment before any job is taken.
+
+**The margin.** A parse of two or more pages runs the layout model again, which takes more address space than the check's one run. With the cap out of the way, the check's peak was 1,692 MiB and that of a parse of `two-page-text.pdf` 2,255 to 2,263 MiB. Under the cap of an attempt the check would pass where that parse was then given up on as `memory_limit`. With the margin, the check passed every time from a `WORKER_JOB_MEMORY` of 2,464 MiB with 12 CPUs and 2,176 MiB with 4, and the parse succeeded every time there. The check does not stand for the largest documents: a cap it accepts can still be too low for one of them, which is then given up on as `memory_limit`.
+
+**The time limit.** Under some caps too low for it, ONNX Runtime is refused a thread while it loads the model and never returns. With 12 CPUs, a `WORKER_JOB_MEMORY` of 1,584 to 1,656 MiB did this.
+
+These were measured on 2026-12-24 in the container of [What a parse takes](#what-a-parse-takes) ([how](https://github.com/daharalabs/slm-ocr-pipeline/pull/120)).
 
 ### What a parse takes
 

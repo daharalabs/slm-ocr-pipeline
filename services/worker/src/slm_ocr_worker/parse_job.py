@@ -3,7 +3,8 @@ one job, in a process started for it (C72).
 
 The worker writes the **document** to its standard input and reads one JSON
 object from its standard output, the outcome with the result or the error and
-the parse report (``parsing.py`` sets the forms out). No file is written, and it
+the parse report (``parsing.py`` sets the forms out). Anything else printed in
+the process goes to standard error. No file is written, and it
 is not given the job store: it imports the pipeline and the standard library
 only. The pipeline's settings are the ``SLM_OCR_*`` variables, as
 ``slm-ocr parse`` reads them (C83).
@@ -31,7 +32,7 @@ import threading
 from collections.abc import Generator, Sequence
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, BinaryIO, cast
 
 from slm_ocr.pipeline.process_caps import cap, prctl
 
@@ -293,8 +294,9 @@ def _check(options: argparse.Namespace) -> bytes:
     return b'{"outcome": "ready"}'
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Run the parse process on the command line ``argv``, or the process's own."""
+def main(argv: Sequence[str] | None = None, answers: BinaryIO | None = None) -> int:
+    """Run the parse process on the command line ``argv``, or the process's own,
+    and write its answer to ``answers``, or to standard output."""
     options = _parser().parse_args(argv)
     with _saying_types_only():
         try:
@@ -306,6 +308,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                 _say(type(error), error.__traceback__)
                 return 1
             answer = _REFUSED
-        sys.stdout.buffer.write(answer)
-        sys.stdout.buffer.flush()
+        stream = sys.stdout.buffer if answers is None else answers
+        stream.write(answer)
+        stream.flush()
     return 0
+
+
+def command() -> int:
+    """The ``slm-ocr-parse-job`` command: ``main``, with standard output kept
+    for the answer alone."""
+    # The answer goes to a copy of standard output, and descriptor 1 to standard
+    # error, so that what a library prints, natively or not, reaches the
+    # worker's log and does not spoil the answer. It is never put back: C may
+    # flush what it buffered only as the process exits.
+    answers = os.dup(1)
+    os.dup2(2, 1)
+    with os.fdopen(answers, "wb") as stream:
+        return main(answers=stream)

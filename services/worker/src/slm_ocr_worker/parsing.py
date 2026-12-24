@@ -32,7 +32,11 @@ from dataclasses import dataclass
 from typing import Literal, Protocol, cast
 
 from slm_ocr.pipeline.report import ParseReport
-from slm_ocr_worker.config import Config
+from slm_ocr_worker.config import CHECK_HEADROOM, Config
+
+# The longest the check at startup may take, or WORKER_JOB_TIMEOUT if that is
+# less. It takes seconds; under some caps too low for it, ONNX Runtime hangs.
+CHECK_TIME_LIMIT = 120
 
 # What the worker reads of the answer beyond the largest result (C73): the
 # parse process keeps what it says beside the result well within it.
@@ -181,17 +185,35 @@ class ProcessParser:
 
     async def parse(self, job_id: str, document: bytes) -> Attempt:
         """One attempt at the job ``job_id`` on ``document``."""
-        ran = await self._run([f"--job-id={job_id}"], document, job_id)
+        ran = await self._run(
+            [f"--job-id={job_id}"],
+            document,
+            job_id,
+            address_space=self._address_space,
+            time_limit=self._time_limit,
+        )
         if not isinstance(ran, _Ran):
             return ran
         # In a thread: a result can be many megabytes of JSON.
         return await asyncio.to_thread(self._judge, ran)
 
     async def check(self) -> None:
-        """Run ``WORKER_PARSER --check-config`` under the caps of an attempt, or
-        raise ``ParserCheckError``, whose message names the variable at fault."""
-        ran = await self._run(["--check-config"], b"", None)
-        if not isinstance(ran, _Ran):
+        """Run ``WORKER_PARSER --check-config``, or raise ``ParserCheckError``,
+        whose message names the variable at fault.
+
+        It runs under the caps of an attempt, but with ``CHECK_HEADROOM`` less
+        address space and for no longer than ``CHECK_TIME_LIMIT``.
+        """
+        ran = await self._run(
+            ["--check-config"],
+            b"",
+            None,
+            address_space=self._address_space - CHECK_HEADROOM,
+            time_limit=min(self._time_limit, CHECK_TIME_LIMIT),
+        )
+        if isinstance(ran, TimedOut):
+            problem = f"{ran.message}; too low a WORKER_JOB_MEMORY can hang it"
+        elif not isinstance(ran, _Ran):
             problem = ran.message
         else:
             answer = _outcome_of(ran.output) if ran.returncode == 0 else None
@@ -202,7 +224,9 @@ class ProcessParser:
                     raise ParserCheckError(
                         f"WORKER_JOB_MEMORY: {self._address_space} bytes are too "
                         "few for the parse process, WORKER_PARSER "
-                        f"{self._program!r}, which was refused an allocation"
+                        f"{self._program!r}: its check, which runs with "
+                        f"{CHECK_HEADROOM // 1024**2} MiB less, was refused an "
+                        "allocation"
                     )
                 case "unready":
                     problem = str(json.loads(ran.output).get("message"))
@@ -212,37 +236,45 @@ class ProcessParser:
             f"WORKER_PARSER: the check of {self._program!r} failed: {problem}"
         )
 
-    def _command(self, arguments: Sequence[str]) -> list[str]:
+    def _command(self, arguments: Sequence[str], address_space: int) -> list[str]:
         return [
             self._program,
             *arguments,
             f"--worker-pid={os.getpid()}",
             # A backstop for a parse process whose worker is gone (C73).
             f"--cpu-seconds={self._time_limit * _cpus()}",
-            f"--address-space={self._address_space}",
+            f"--address-space={address_space}",
             f"--max-result-bytes={self._max_result}",
         ]
 
     async def _run(
-        self, arguments: Sequence[str], document: bytes, job_id: str | None
+        self,
+        arguments: Sequence[str],
+        document: bytes,
+        job_id: str | None,
+        *,
+        address_space: int,
+        time_limit: int,
     ) -> "_Ran | TimedOut | ResultTooLarge | NotStarted":
         """Run the parse process on ``document``: how it ended and what it
         answered, unless it was not heard out."""
         try:
-            child = await _Child.start(self._command(arguments), self._environment)
+            started = await _Started.start(
+                self._command(arguments, address_space), self._environment
+            )
         except (OSError, ValueError) as error:
             return NotStarted(
                 f"the parse process {self._program!r} could not be started: {error}"
             )
         answer = bytearray()
         most = self._max_result + ANSWER_ALLOWANCE
-        sending = asyncio.create_task(_send(child.stdin, document))
-        receiving = asyncio.create_task(_receive(child.stdout, answer, most))
-        relaying = asyncio.create_task(_relay(child.stderr, job_id))
+        sending = asyncio.create_task(_send(started.stdin, document))
+        receiving = asyncio.create_task(_receive(started.stdout, answer, most))
+        relaying = asyncio.create_task(_relay(started.stderr, job_id))
         try:
             # From the moment the process started (C73).
-            async with asyncio.timeout(self._time_limit):
-                exiting = asyncio.create_task(child.process.wait())
+            async with asyncio.timeout(time_limit):
+                exiting = asyncio.create_task(started.process.wait())
                 await asyncio.wait(
                     (receiving, exiting), return_when=asyncio.FIRST_COMPLETED
                 )
@@ -251,21 +283,19 @@ class ProcessParser:
                 if len(answer) < most:
                     await exiting
                     # What it started may still hold its pipes.
-                    child.kill()
+                    started.kill()
                     await asyncio.wait((receiving,), timeout=_GRACE)
         except TimeoutError:
-            return TimedOut(
-                f"the parse process did not answer within {self._time_limit} s"
-            )
+            return TimedOut(f"the parse process did not answer within {time_limit} s")
         finally:
             # Also when the attempt is cancelled: nothing of it is left running.
-            child.kill()
-            returncode = await child.process.wait()
+            started.kill()
+            returncode = await started.process.wait()
             await asyncio.wait((relaying,), timeout=_GRACE)
             for task in (sending, receiving, relaying):
                 task.cancel()
             await asyncio.gather(sending, receiving, relaying, return_exceptions=True)
-            child.close()
+            started.close()
         if len(answer) >= most:
             return self._too_large()
         return _Ran(returncode, bytes(answer))
@@ -340,7 +370,7 @@ class _Ran:
 
 
 @dataclass(eq=False)
-class _Child:
+class _Started:
     """A process and the worker's ends of the pipes to it. The pipes are the
     worker's own, not ``asyncio``'s, so that no more is read from them than asked
     for, and waiting for the process does not wait for whatever else holds
@@ -354,7 +384,7 @@ class _Child:
     @classmethod
     async def start(
         cls, command: Sequence[str], environment: Mapping[str, str]
-    ) -> "_Child":
+    ) -> "_Started":
         stdin_end, stdin = os.pipe()
         stdout, stdout_end = os.pipe()
         stderr, stderr_end = os.pipe()

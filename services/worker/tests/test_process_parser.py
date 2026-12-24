@@ -20,6 +20,7 @@ from typing import Literal
 import pytest
 
 from slm_ocr.pipeline.report import ParseReport, StageSeconds
+from slm_ocr_worker import parsing
 from slm_ocr_worker.config import Config
 from slm_ocr_worker.parsing import (
     ANSWER_ALLOWANCE,
@@ -128,12 +129,14 @@ def test_an_answer_that_an_allocation_was_refused_is_the_document_s_fault(
     tmp_path: Path,
 ) -> None:
     attempt = parsed_by(
-        answering(tmp_path, '{"outcome": "memory_limit"}'), WORKER_JOB_MEMORY="123"
+        answering(tmp_path, '{"outcome": "memory_limit"}'),
+        WORKER_JOB_MEMORY="1000000000",
     )
 
     assert attempt == DocumentFault(
         "memory_limit",
-        "the parse process was refused an allocation under its memory cap of 123 bytes",
+        "the parse process was refused an allocation under its memory cap of "
+        "1000000000 bytes",
     )
 
 
@@ -467,7 +470,8 @@ def test_standard_error_is_logged_from_a_process_that_runs_out_of_time(
     )
     caplog.set_level(logging.INFO)
 
-    parsed_by(program(tmp_path, body), WORKER_JOB_TIMEOUT="1")
+    # Long enough for the program to have started and written on a busy machine.
+    parsed_by(program(tmp_path, body), WORKER_JOB_TIMEOUT="5")
 
     assert "before" in [r.getMessage() for r in caplog.records]
 
@@ -527,6 +531,36 @@ def checked(parser: str, **variables: str) -> None:
     asyncio.run(ProcessParser(config_with(parser, **variables)).check(), debug=True)
 
 
+def test_the_check_has_768_mib_less_address_space_than_an_attempt(
+    tmp_path: Path,
+) -> None:
+    body = (
+        "import json, sys\n"
+        "print(json.dumps({'outcome': 'unready', "
+        "'message': json.dumps(sys.argv[1:])}))\n"
+    )
+    cpus = (
+        len(os.sched_getaffinity(0)) if sys.platform == "linux" else os.cpu_count() or 1
+    )
+
+    with pytest.raises(ParserCheckError) as failed:
+        checked(
+            program(tmp_path, body),
+            WORKER_JOB_TIMEOUT="7",
+            WORKER_JOB_MEMORY="1000000000",
+            WORKER_MAX_RESULT_BYTES="2000",
+        )
+
+    assert json.loads(str(failed.value).partition("failed: ")[2]) == [
+        "--check-config",
+        f"--worker-pid={os.getpid()}",
+        f"--cpu-seconds={7 * cpus}",
+        # 1,000,000,000 bytes less 768 MiB.
+        "--address-space=194693632",
+        "--max-result-bytes=2000",
+    ]
+
+
 def test_a_parse_process_that_answers_ready_passes_the_check(tmp_path: Path) -> None:
     body = (
         "import sys\n"
@@ -542,8 +576,9 @@ def test_a_parse_process_that_answers_ready_passes_the_check(tmp_path: Path) -> 
     [
         (
             'print(\'{"outcome": "memory_limit"}\')\n',
-            "^WORKER_JOB_MEMORY: 123 bytes are too few for the parse process, "
-            "WORKER_PARSER '.*', which was refused an allocation$",
+            "^WORKER_JOB_MEMORY: 1000000000 bytes are too few for the parse "
+            "process, WORKER_PARSER '.*': its check, which runs with 768 MiB "
+            "less, was refused an allocation$",
         ),
         (
             'print(\'{"outcome": "unready", "message": "no weights"}\')\n',
@@ -558,7 +593,25 @@ def test_a_check_that_fails_names_the_variable_at_fault(
     body: str, expected: str, tmp_path: Path
 ) -> None:
     with pytest.raises(ParserCheckError, match=expected):
-        checked(program(tmp_path, body), WORKER_JOB_MEMORY="123")
+        checked(program(tmp_path, body), WORKER_JOB_MEMORY="1000000000")
+
+
+def test_a_check_that_hangs_is_ended_long_before_a_job_would_be(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(parsing, "CHECK_TIME_LIMIT", 1)
+    body = "import time\ntime.sleep(60)\n"
+    started = time.monotonic()
+
+    # The default time limit of a job is 1,800 s.
+    with pytest.raises(
+        ParserCheckError,
+        match=r"^WORKER_PARSER: the check of '.*' failed: the parse process did not "
+        r"answer within 1 s; too low a WORKER_JOB_MEMORY can hang it$",
+    ):
+        checked(program(tmp_path, body))
+
+    assert time.monotonic() - started < 30
 
 
 def test_a_check_of_a_path_that_cannot_be_run_names_worker_parser() -> None:

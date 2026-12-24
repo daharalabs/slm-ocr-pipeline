@@ -20,7 +20,7 @@ classifiers = [
 
 [project.scripts]
 slm-ocr-worker = "slm_ocr_worker.cli:main"
-slm-ocr-parse-job = "slm_ocr_worker.parse_job:main"
+slm-ocr-parse-job = "slm_ocr_worker.parse_job:command"
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]

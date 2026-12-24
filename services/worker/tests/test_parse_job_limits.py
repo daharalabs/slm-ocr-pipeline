@@ -55,7 +55,7 @@ _MEASURED = """#!{python}
 import json, os, resource, sys
 from slm_ocr_worker import parse_job
 
-status = parse_job.main()
+status = parse_job.command()
 if sys.platform == "linux":
     with open("/proc/self/status") as lines:
         said = dict(line.split(":", 1) for line in lines)
@@ -139,7 +139,8 @@ def test_a_worst_case_parses_within_the_default_bounds(
     assert attempt.report.pages == (500 if name == BLANK_PAGES else 1)
     taken = json.loads(measures.read_text())
     if sys.platform == "linux":
-        assert taken["VmPeak"] <= config.job_memory
+        # With room to spare: at least a quarter of the default cap is left.
+        assert taken["VmPeak"] <= config.job_memory * 3 // 4
     mib = ", ".join(f"{n} {value / 1024**2:.0f} MiB" for n, value in taken.items())
     said(capsys, f"\nparse of {name}: {seconds:.1f} s, {mib}; {on()}")
 

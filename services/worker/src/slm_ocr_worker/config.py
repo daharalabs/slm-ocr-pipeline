@@ -19,6 +19,11 @@ from slm_ocr.pipeline.settings import SettingsError, read_options
 # and the worker always waits for the engine.
 NOT_APPLICABLE = ("SLM_OCR_REPORT", "SLM_OCR_WAIT_READY")
 
+# How much less address space than an attempt the check at startup runs with
+# (C73, C81): a parse of two or more pages takes about 0.5 GiB more than the
+# check's one run of the layout model.
+CHECK_HEADROOM = 768 * 1024**2
+
 _MAX_AT_ONCE = 10_000
 _MAX_SECONDS = 2**32 - 1
 _MAX_COUNT = 2**32 - 1
@@ -142,6 +147,17 @@ _count = _whole(_MAX_COUNT)
 _size = _whole(_MAX_SIZE)
 
 
+def _job_memory(value: str) -> int:
+    """A size that leaves the check at startup an address space."""
+    size = _size(value)
+    if size > CHECK_HEADROOM:
+        return size
+    raise ValueError(
+        f"{size} bytes are too few: the check at startup runs with "
+        f"{CHECK_HEADROOM // 1024**2} MiB less, which would leave it nothing"
+    )
+
+
 def _key_prefix(value: str) -> str:
     if _KEY_PREFIX.fullmatch(value):
         return value
@@ -197,7 +213,7 @@ def load_config(environ: Mapping[str, str]) -> Config:
         job_ttl=read("WORKER_JOB_TTL", _seconds, 86400),
         max_jobs=read("WORKER_MAX_JOBS", _at_once, 1),
         job_timeout=read("WORKER_JOB_TIMEOUT", _seconds, 1800),
-        job_memory=read("WORKER_JOB_MEMORY", _size, 6 * 1024**3),
+        job_memory=read("WORKER_JOB_MEMORY", _job_memory, 6 * 1024**3),
         max_result_bytes=read("WORKER_MAX_RESULT_BYTES", _size, 16 * 1024**2),
         max_attempts=read("WORKER_MAX_ATTEMPTS", _count, 3),
         heartbeat=heartbeat,

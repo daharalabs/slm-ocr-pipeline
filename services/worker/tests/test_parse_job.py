@@ -441,3 +441,29 @@ def test_a_check_says_what_the_pipeline_cannot_work_without(
     answer = json.loads(capsys.readouterr().out)
     assert answer["outcome"] == "unready"
     assert "weights" in answer["message"]
+
+
+@pytest.mark.usefixtures("kernel")
+def test_the_command_keeps_standard_output_for_the_answer(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    async def noisy(*args: object) -> None:
+        os.write(1, b"printed by a library\n")
+        raise MemoryError
+
+    monkeypatch.setattr("slm_ocr.pipeline.parsing.Pipeline.parse", noisy)
+    monkeypatch.setattr(sys, "argv", ["slm-ocr-parse-job"])
+    give(monkeypatch, b"%PDF-")
+
+    # The command never puts descriptor 1 back, so the test does.
+    kept = os.dup(1)
+    try:
+        status = parse_job.command()
+    finally:
+        os.dup2(kept, 1)
+        os.close(kept)
+
+    assert status == 0
+    written = capfd.readouterr()
+    assert written.out == '{"outcome": "memory_limit"}'
+    assert written.err == "printed by a library\n"

@@ -19,6 +19,7 @@ import pytest
 from jsonschema import Draft202012Validator
 from jsonschema.protocols import Validator
 
+from engine_server_support import engine_server, reads
 from simulator_support import MODEL, Simulator
 from slm_ocr.result import Result
 from slm_ocr_worker.config import Config
@@ -125,6 +126,47 @@ def test_the_real_parse_process_passes_the_check() -> None:
     checked(environment("http://127.0.0.1:9"))
 
 
+# The parse process with a parser that writes to its standard output by every
+# way there is: the descriptor itself, Python's print and C's buffered one.
+_NOISY = """#!{python}
+import ctypes, os
+from slm_ocr.pipeline import parsing
+from slm_ocr_worker import parse_job
+
+parse = parsing.Pipeline.parse
+
+async def noisy(pipeline, document):
+    os.write(1, b"written to descriptor 1\\n")
+    print("printed by Python")
+    ctypes.CDLL(None).puts(b"printed by C")  # Buffered until the process exits.
+    return await parse(pipeline, document)
+
+parsing.Pipeline.parse = noisy
+raise SystemExit(parse_job.command())
+"""
+
+
+def test_what_is_printed_in_the_parse_process_is_logged_and_does_not_spoil_its_answer(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    program = tmp_path / "noisy-parse-job"
+    program.write_text(_NOISY.format(python=sys.executable))
+    program.chmod(0o755)
+    caplog.set_level(logging.INFO)
+
+    with engine_server(lambda number, asked: reads("read")) as engine:
+        config = config_for("redis://127.0.0.1:16379", WORKER_PARSER=str(program))
+        environ = environment(engine.base_url, SLM_OCR_SHAPE="single-stage")
+        parser = ProcessParser(config, environ)
+        attempt = asyncio.run(parser.parse("job-1", TWO_PAGES.read_bytes()))
+
+    assert isinstance(attempt, Parsed), attempt
+    logged = [r.getMessage() for r in caplog.records if r.name == "parse_job.stderr"]
+    assert {"written to descriptor 1", "printed by Python", "printed by C"} <= set(
+        logged
+    )
+
+
 def test_an_error_inside_the_parse_process_is_logged_by_type_and_module_only(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -206,6 +248,17 @@ def test_under_a_cap_too_low_an_allocation_is_refused_and_said_so() -> None:
         "the parse process was refused an allocation under its memory cap of "
         f"{1024**3} bytes",
     )
+
+
+# Caps under which one run of the layout model fits and a parse of two pages does
+# not always: on arm64 with 12 CPUs, the check passed under both and the parse was
+# then answered memory_limit, some of the time at least.
+@linux
+@pytest.mark.usefixtures("layout_weights")
+@pytest.mark.parametrize("mib", [1760, 1920])
+def test_the_check_refuses_a_cap_that_only_one_page_would_fit_under(mib: int) -> None:
+    with pytest.raises(ParserCheckError, match=r"^WORKER_JOB_MEMORY: "):
+        checked(environment("http://127.0.0.1:9"), WORKER_JOB_MEMORY=str(mib * 1024**2))
 
 
 @linux
