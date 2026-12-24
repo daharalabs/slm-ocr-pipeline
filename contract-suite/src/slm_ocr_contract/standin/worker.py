@@ -9,6 +9,7 @@ left by a worker that died, retries nothing and dead-letters nothing: that is th
 worker's work (milestone 8).
 """
 
+import hashlib
 import logging
 import time
 import uuid
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any, Self, cast
 
 import redis
+from redis.exceptions import NoScriptError
 
 from slm_ocr_contract.outcomes import Outcome, example_results
 
@@ -81,8 +83,19 @@ class StandinWorker:
         self._sleep = sleep
 
     def _script(self, name: str) -> Callable[..., Any]:
-        text = (_SCRIPTS / name).read_text(encoding="utf-8")
-        return self._client.register_script(text)
+        """The worker's script ``name``, run by its hash, or from its source with
+        ``EVAL`` when the server does not hold it: ``register_script`` would send
+        ``SCRIPT LOAD``, which a server over its ``maxmemory`` refuses."""
+        source = (_SCRIPTS / name).read_text(encoding="utf-8")
+        sha = hashlib.sha1(source.encode(), usedforsecurity=False).hexdigest()
+
+        def script(keys: list[str], args: list[Any]) -> Any:
+            try:
+                return self._client.evalsha(sha, len(keys), *keys, *args)
+            except NoScriptError:  # As after a restart of the server.
+                return self._client.eval(source, len(keys), *keys, *args)
+
+        return script
 
     def ensure_group(self) -> None:
         """Create the consumer group, from the start of the stream, so that jobs

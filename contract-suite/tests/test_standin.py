@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 import redis
@@ -128,6 +128,27 @@ def test_a_failed_job_says_why_and_has_no_result(
     assert not valkey.exists(DOCUMENT)
     assert_entry_gone(valkey)
     assert 50 < valkey.ttl(RECORD) <= 600
+
+
+def test_a_job_ends_on_a_full_server_that_holds_no_script(
+    valkey: redis.Redis, valkey_url: str
+) -> None:
+    submit(valkey)
+    with StandinWorker(valkey_url, job_ttl=600) as worker:
+        worker.ensure_group()
+        # redis-py leaves the types of these commands unannotated.
+        server = cast("Any", valkey)
+        limit = server.config_get("maxmemory")["maxmemory"]
+        # As after a restart: the server holds no script.
+        server.script_flush()
+        server.config_set("maxmemory", "1mb")
+        try:
+            assert worker.work_one()
+        finally:
+            server.config_set("maxmemory", limit)
+
+    assert valkey.hget(RECORD, "status") == "succeeded"
+    assert_entry_gone(valkey)
 
 
 def test_an_entry_whose_record_has_expired_is_acknowledged_and_dropped(

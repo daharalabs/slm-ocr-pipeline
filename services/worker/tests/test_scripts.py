@@ -404,6 +404,23 @@ def test_a_dead_letter_by_a_consumer_without_the_entry_changes_nothing(
     assert not valkey.exists(DEAD)
 
 
+def test_a_dead_letter_that_cannot_be_added_leaves_the_job_as_it_was(
+    valkey: Server, config: Config
+) -> None:
+    submit(valkey)
+    valkey.set(DEAD, "not a stream")
+
+    async def give_up(store: JobStore) -> None:
+        entry = await taken(store)
+        await store.start("job-1", entry.id)
+        before = snapshot(valkey)
+        with pytest.raises(redis.ResponseError, match="WRONGTYPE"):
+            await store.dead_letter("w1", entry, DeadLetterReason.CRASHED, "why")
+        assert snapshot(valkey) == before
+
+    run(config, give_up)
+
+
 def test_after_a_server_came_back_empty_no_entry_is_held(
     valkey: Server, config: Config
 ) -> None:
@@ -471,6 +488,34 @@ def test_an_idle_consumer_holding_nothing_is_deleted_and_no_other(
     ]
 
 
+@pytest.mark.parametrize("left", ["nothing", "a stream with no group"])
+def test_tidying_a_group_that_is_not_there_deletes_no_consumer(
+    valkey: Server, config: Config, left: str
+) -> None:
+    submit(valkey)
+
+    async def clean(store: JobStore) -> int:
+        await taken(store)
+        valkey.flushall()
+        if left != "nothing":
+            submit(valkey)
+        return await store.delete_idle_consumers()
+
+    assert run(config, clean) == 0
+
+
+def test_tidying_a_key_that_is_not_a_stream_is_an_error(
+    valkey: Server, config: Config
+) -> None:
+    valkey.set(STREAM, "not a stream")
+
+    async def clean(store: JobStore) -> int:
+        return await store.delete_idle_consumers()
+
+    with pytest.raises(redis.ResponseError, match="WRONGTYPE"):
+        run(config, clean)
+
+
 def test_every_script_runs_on_a_server_over_its_memory_limit(
     valkey: Server, config: Config
 ) -> None:
@@ -479,6 +524,8 @@ def test_every_script_runs_on_a_server_over_its_memory_limit(
 
     async def work(store: JobStore) -> list[object]:
         first, second = await taken(store), await taken(store)
+        # As after a restart: no script is cached, so none can have been run.
+        valkey.script_flush()
         fill(valkey)
         with pytest.raises(OutOfMemoryError):
             valkey.set("probe", "x")

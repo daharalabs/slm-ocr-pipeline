@@ -90,7 +90,7 @@ A worker writes a job's record, and changes an entry it holds, only through Lua 
 
 A script runs as one step, so it reads and writes by what it read, with no `WATCH`. It writes only an allowed transition, and it never creates a record, because a record written after the old one expired would have no `created_at` and no expiry. `HSET` on a record leaves its expiry as it is.
 
-Every script is flagged `allow-oom`, so that it runs on a full server. Without the flag a job could not finish there: the server refuses `SET` and `HSET`, inside `MULTI` too, and `EXEC` then discards the whole transaction, the `DEL` of the document with it. Nothing would free memory until the keys expired. Anything else a worker comes to write that takes memory needs the flag too.
+Every script is flagged `allow-oom`, so that it runs on a full server. Without the flag a job could not finish there: the server refuses `SET` and `HSET`, inside `MULTI` too, and `EXEC` then discards the whole transaction, the `DEL` of the document with it. Nothing would free memory until the keys expired. Anything else a worker comes to write that takes memory needs the flag too. A script is run by its hash, `EVALSHA`, and sent with `EVAL` when the server does not hold it, as after a restart. It is not sent with `SCRIPT LOAD`, which a full server refuses.
 
 `start_job.lua` answers `running` when the job is to be processed. Any other answer, `gone` or a finished status, means there is nothing to do: the script has acknowledged and deleted the entry.
 
@@ -125,7 +125,7 @@ It answers with the status the job now has, or `gone`. A transition it does not 
 
 ### When a job's keys have expired
 
-- **No record:** the job is gone. Both scripts acknowledge and delete the entry, write nothing and answer `gone`.
+- **No record:** the job is gone. `start_job.lua` and `finish_job.lua` acknowledge and delete the entry, write nothing and answer `gone`.
 - **A record, `queued` or `running`, but no document:** the worker ends the job as `failed` with `finish_job.lua`, whose `error_code` is `processing_failed`, and a message saying that the document expired before it was processed.
 
 The worker reads a document through a storage interface, whose first backend is a `GET` of the document's key, so that an S3-compatible one fits later. Deleting the document stays part of `finish_job.lua` for this backend.
@@ -187,13 +187,14 @@ The record's `error_message`, which the job's client reads, is a fixed sentence 
 
 ### Idle consumers
 
-The group keeps a consumer for every worker ever started. `delete_idle_consumers.lua` deletes those that hold no entry and have been idle for an hour. Looking and deleting are one step, because deleting a consumer that holds an entry would lose it.
+The group keeps a consumer for every worker ever started. `delete_idle_consumers.lua` deletes those that hold no entry and have been idle for an hour. Looking and deleting are one step, because deleting a consumer that holds an entry would lose it. With no stream or no group, as on a server that came back empty, there is no consumer to delete.
 
 ### Errors from the job store
 
 | The worker meets | It |
 |---|---|
-| No connection, a time-out, or an error reply that is a server state: `LOADING`, `BUSY`, `READONLY`, `MASTERDOWN` or `TRYAGAIN` | Retries with a bounded backoff while it holds the entry. If the entry is taken back meanwhile, that delivery counts as an attempt. |
+| No connection, a time-out, or an error reply that is a server state: `LOADING`, `BUSY`, `READONLY`, `MASTERDOWN`, `TRYAGAIN` or `OOM` (a server over its `maxmemory`) | Retries with a bounded backoff while it holds the entry. If the entry is taken back meanwhile, that delivery counts as an attempt. |
+| A missing or wrong password | Does not retry: the same URL would be refused again |
 | Any other error reply about one job: an unknown status, `WRONGTYPE` from a record or document key, a refused transition | Gives the job up at once as `store_refused`, with the reply as its dead-letter message, so that it neither holds a slot nor comes back |
 | `NOGROUP`, as after a server that came back empty | Makes the group again. A touch, a hand-back or a dead-letter answers that the entry is not held. |
 

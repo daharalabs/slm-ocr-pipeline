@@ -32,6 +32,7 @@ local function drop()
   redis.call('XDEL', stream, entry)
 end
 
+local fails_record = false
 if record then
   local kind = redis.call('TYPE', record).ok
   if kind == 'none' then
@@ -44,12 +45,7 @@ if record then
       drop()
       return status
     end
-    if status == 'queued' or status == 'running' then
-      redis.call('HSET', record, 'status', 'failed', 'finished_at', at,
-        'error_code', 'processing_failed', 'error_message', error_message)
-      redis.call('EXPIRE', record, ttl)
-      redis.call('DEL', document)
-    end
+    fails_record = status == 'queued' or status == 'running'
   end
 end
 
@@ -67,6 +63,15 @@ for _, field in ipairs({
 }) do
   fields[#fields + 1] = field
 end
+-- The XADD is the first write: a script that errors keeps what it has written,
+-- and this one may be refused, as when the key holds another type. Refused, it
+-- has written nothing, so the job is still to be given up on.
 redis.call('XADD', dead_letters, 'MAXLEN', '~', maxlen, '*', unpack(fields))
+if fails_record then
+  redis.call('HSET', record, 'status', 'failed', 'finished_at', at,
+    'error_code', 'processing_failed', 'error_message', error_message)
+  redis.call('EXPIRE', record, ttl)
+  redis.call('DEL', document)
+end
 drop()
 return 'dead_lettered'

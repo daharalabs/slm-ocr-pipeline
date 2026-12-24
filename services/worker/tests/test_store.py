@@ -108,8 +108,11 @@ def test_a_group_that_is_missing_cannot_be_created_on_a_full_server(
     submit(valkey)
     fill(valkey)
 
-    with pytest.raises(OutOfMemoryError):
+    with pytest.raises(OutOfMemoryError) as refused:
         run(config_for(valkey_url), ensure)
+
+    # The server's state, not a fault of any job: it is tried again.
+    assert is_transient(refused.value)
 
 
 def test_reclaiming_an_entry_that_was_deleted_drops_it(
@@ -336,6 +339,22 @@ def error_from(command: list[str], valkey_url: str) -> redis.RedisError:
 def test_a_connection_refused_is_transient() -> None:
     # Port 9 is the discard port, which nothing here listens on.
     assert is_transient(error_from(["PING"], "redis://127.0.0.1:9"))
+
+
+@pytest.mark.parametrize("given", ["", ":wrong@"], ids=["missing", "wrong"])
+def test_a_missing_or_wrong_password_is_not_transient(
+    valkey: Server, valkey_url: str, given: str
+) -> None:
+    url = valkey_url.replace("redis://", f"redis://{given}")
+    # This test's own connection is in already, and stays so.
+    valkey.config_set("requirepass", "right")
+    try:
+        with pytest.raises(redis.AuthenticationError) as refused:
+            run(config_for(url), ensure)
+    finally:
+        valkey.config_set("requirepass", "")
+
+    assert not is_transient(refused.value)
 
 
 def test_a_replica_that_takes_no_writes_is_transient(

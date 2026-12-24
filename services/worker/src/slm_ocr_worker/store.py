@@ -4,10 +4,14 @@ Replies are read as bytes (C76), so that an entry holding bytes that are not
 UTF-8 cannot break the reading of a reply.
 
 A job is written only through the Lua scripts of ``lua/``, each of which reads
-and writes in one step (C78). The client retries nothing of its own accord:
-whether an error is retried is the caller's to decide, by ``is_transient``.
+and writes in one step (C78). A script is asked for by its hash, and sent as
+source with ``EVAL`` when the server does not hold it, never with ``SCRIPT
+LOAD``, which a server over its ``maxmemory`` refuses. The client retries no
+error of its own accord: whether one is retried is the caller's to decide, by
+``is_transient``.
 """
 
+import hashlib
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -21,6 +25,7 @@ from redis.asyncio import BlockingConnectionPool, Redis
 from redis.asyncio.connection import Connection, UnixDomainSocketConnection
 from redis.asyncio.retry import Retry
 from redis.backoff import NoBackoff
+from redis.exceptions import NoScriptError
 
 from slm_ocr_worker.config import Config, RedisServer
 
@@ -33,7 +38,11 @@ _CONNECT_TIMEOUT = 5
 _REPLY_TIMEOUT = 30
 _POOL_TIMEOUT = 5
 # Error replies that say the server cannot answer now, not that it never will.
-_SERVER_STATES = frozenset({"LOADING", "BUSY", "READONLY", "MASTERDOWN", "TRYAGAIN"})
+# `OOM` is a server over its ``maxmemory``, which keys that expire and jobs that
+# finish bring back under it.
+_SERVER_STATES = frozenset(
+    {"LOADING", "BUSY", "READONLY", "MASTERDOWN", "TRYAGAIN", "OOM"}
+)
 
 
 class DeadLetterReason(StrEnum):
@@ -62,7 +71,11 @@ _GIVEN_UP = {
 def is_transient(error: redis.RedisError) -> bool:
     """Whether ``error`` is one that trying again may mend: no connection, no
     answer in time, or a server that says it cannot answer now (C74 g). Any other
-    error reply is about what was asked, and would be given again."""
+    error reply is about what was asked, and would be given again, as would the
+    refusal of a missing or wrong password."""
+    # redis-py makes it a kind of ``ConnectionError``.
+    if isinstance(error, redis.AuthenticationError):
+        return False
     if isinstance(error, redis.ConnectionError | redis.TimeoutError):
         return True
     return getattr(error, "status_code", None) in _SERVER_STATES
@@ -255,9 +268,24 @@ class JobStore:
                 return None
 
     def _script(self, name: str) -> "Callable[..., Awaitable[object]]":
-        source = resources.files("slm_ocr_worker") / "lua" / name
-        script = self._client.register_script(source.read_text(encoding="utf-8"))
-        return cast("Callable[..., Awaitable[object]]", script)
+        """The script of ``lua/`` named ``name``, to be called with its ``keys``
+        and ``args``. ``register_script`` is not used: it answers a script the
+        server does not hold with ``SCRIPT LOAD``, which a full server refuses,
+        while ``EVAL`` of an ``allow-oom`` script runs there."""
+        file = resources.files("slm_ocr_worker") / "lua" / name
+        source = file.read_text(encoding="utf-8")
+        sha = hashlib.sha1(source.encode(), usedforsecurity=False).hexdigest()
+
+        async def script(keys: list[str], args: list[object]) -> object:
+            values = cast("list[str]", [*keys, *args])
+            try:
+                reply = self._client.evalsha(sha, len(keys), *values)
+                return await cast("Awaitable[object]", reply)
+            except NoScriptError:  # As after a restart of the server.
+                reply = self._client.eval(source, len(keys), *values)
+                return await cast("Awaitable[object]", reply)
+
+        return script
 
     async def start(self, job_id: str, entry_id: str) -> str:
         """Mark the job ``running``. It answers ``running`` when it is to be
@@ -370,11 +398,18 @@ class JobStore:
 
     async def delete_idle_consumers(self, idle: timedelta = timedelta(hours=1)) -> int:
         """Delete the consumers that hold no entry and have been idle for
-        ``idle``, and answer how many (``delete_idle_consumers.lua``)."""
-        reply = await self._delete_idle(
-            keys=[self.keys.jobs],
-            args=[GROUP, idle // timedelta(milliseconds=1)],
-        )
+        ``idle``, and answer how many (``delete_idle_consumers.lua``); 0 when
+        there is no stream or no group, as on a server that came back empty."""
+        try:
+            reply = await self._delete_idle(
+                keys=[self.keys.jobs],
+                args=[GROUP, idle // timedelta(milliseconds=1)],
+            )
+        except redis.ResponseError as error:
+            # With no stream, the server says "no such key", not "NOGROUP".
+            if not str(error).startswith(("NOGROUP", "no such key")):
+                raise
+            return 0
         return cast("int", reply)
 
     async def aclose(self) -> None:
