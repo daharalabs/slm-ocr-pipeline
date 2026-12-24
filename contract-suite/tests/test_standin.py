@@ -233,8 +233,9 @@ def test_the_command_works_the_jobs_until_it_is_stopped(
     if sys.platform != "win32":
         assert process.returncode == 0, log
     assert "Traceback" not in log
+    # Job 1's end was logged before job 2 was taken. Job 2's is logged after the
+    # status waited for above, so the signal may come first: it is not asserted.
     assert "job job-1: partial" in log
-    assert "job job-2: partial" in log
     assert 50 < valkey.ttl(RECORD) <= 600
 
 

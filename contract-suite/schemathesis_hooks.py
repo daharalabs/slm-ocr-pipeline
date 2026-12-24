@@ -42,8 +42,8 @@ _READS_OF_A_JOB = {
 }
 
 # A field's name goes into its part's header, where HTTP allows no control
-# character but the tab (RFC 9110, section 5.5). A body with one is not
-# well-formed, and a target may answer it 400, as one it cannot read.
+# character but the tab (RFC 9110, section 5.5). The API answers a body with one
+# 400, which the contract does not settle (issue #101), so none is sent.
 _NOT_IN_A_HEADER = str.maketrans(
     dict.fromkeys(map(chr, [*range(0, 9), *range(10, 32), 127]), "_")
 )

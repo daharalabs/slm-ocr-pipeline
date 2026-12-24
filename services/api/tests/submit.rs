@@ -395,12 +395,6 @@ async fn a_request_without_a_document_file_part_is_missing_a_document() {
         (whole.clone(), "multipart/form-data"),
         // Cut before its closing boundary.
         (whole[..whole.len() - 10].to_vec(), MULTIPART),
-        // A part's header with a control character, which HTTP does not allow,
-        // cannot be read, whichever part it is.
-        (
-            multipart(&[field("a\u{13}b", "null"), document(pdf.clone())]),
-            MULTIPART,
-        ),
         // Over the multipart extractor's own default of 2 MB.
         (vec![b'x'; 3 * 1024 * 1024], "application/octet-stream"),
     ] {
@@ -408,6 +402,23 @@ async fn a_request_without_a_document_file_part_is_missing_a_document() {
 
         api.assert_refused(&answer, 400, "missing_document").await;
     }
+}
+
+/// A known difference from the contract (issue #101), recorded so that a change
+/// to it is noticed, and not a requirement. The contract accepts this request:
+/// other fields are ignored. The API cannot read a part's header that holds a
+/// control character, and refuses the whole request. Whatever settles the issue
+/// replaces this test.
+#[tokio::test]
+async fn known_difference_a_control_character_in_a_part_header_is_refused() {
+    let Some(api) = api().await else {
+        return;
+    };
+    let parts = [field("a\u{13}b", "null"), document(fixture("one-page.pdf"))];
+
+    let answer = api.submit(&parts).await;
+
+    api.assert_refused(&answer, 400, "missing_document").await;
 }
 
 #[tokio::test]

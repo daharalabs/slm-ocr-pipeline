@@ -36,7 +36,7 @@ On SIGTERM or SIGINT (Ctrl-C) the API takes no more connections, finishes the re
 | It is a PDF of more than `API_PAGE_LIMIT` pages | 422 `too_many_pages` |
 | The check gives no verdict, or the job store cannot take the job | 503 `service_unavailable` |
 
-A file part is one whose `Content-Disposition` has a `filename`, even an empty one. Its name and declared media type are not used, and other parts are ignored. A part whose header holds a control character other than the tab, which HTTP does not allow there, makes the request one that cannot be read, whichever part it is. The signature and everything after it are judged by the [checker](#document-checks); the API itself looks only at the request and at the document's size.
+A file part is one whose `Content-Disposition` has a `filename`, even an empty one. Its name and declared media type are not used, and other parts are ignored. The signature and everything after it are judged by the [checker](#document-checks); the API itself looks only at the request and at the document's size.
 
 An accepted document is written to the [job store](job-store.md#submitting-a-job) first, then its job record and stream entry in one transaction. A refused request leaves nothing there. A write that fails part of the way can leave a document, which expires.
 
