@@ -173,7 +173,7 @@ Handing back, like touching with the count set back, takes one off each time it 
 | Not a job record: a key of another type, or an unknown status | The record is left as it is; a dead-letter entry is added; the entry is acknowledged and deleted | `dead_lettered` |
 | None: the entry names no job | A dead-letter entry is added; the entry is acknowledged and deleted | `dead_lettered` |
 
-A dead-letter entry holds the entry's own fields, `job_id` among them (or, for `malformed_entry`, whatever it held), and:
+A dead-letter entry holds the entry's own fields, `job_id` among them (or, for `malformed_entry`, whatever it held, up to its first 500 fields), and:
 
 | Field | Value |
 |---|---|

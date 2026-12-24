@@ -53,8 +53,14 @@ if record then
   end
 end
 
+-- The entry's own fields, the first 500 of them: Lua cannot pass XADD some
+-- thousands of values, and no entry may be one that cannot be given up on.
 local letter = redis.call('XRANGE', stream, entry, entry)
-local fields = letter[1] and letter[1][2] or {}
+local held_fields = letter[1] and letter[1][2] or {}
+local fields = {}
+for i = 1, math.min(#held_fields, 1000) do
+  fields[i] = held_fields[i]
+end
 for _, field in ipairs({
   'attempts', attempts, 'reason', reason, 'message', message,
   'consumer', consumer, 'at', at,

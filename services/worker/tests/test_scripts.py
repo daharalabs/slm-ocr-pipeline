@@ -362,6 +362,26 @@ def test_a_malformed_entry_is_dead_lettered_with_its_fields_as_they_were(
     assert_entry_gone(valkey)
 
 
+def test_an_entry_of_very_many_fields_can_still_be_given_up_on(
+    valkey: Server, config: Config
+) -> None:
+    valkey.xadd(STREAM, {f"field-{number}": "v" for number in range(5000)})
+
+    async def give_up(store: JobStore) -> str:
+        return await store.dead_letter(
+            "w1", await taken(store), DeadLetterReason.MALFORMED_ENTRY, "no job_id"
+        )
+
+    assert run(config, give_up) == "dead_lettered"
+
+    [letter] = dead_letters(valkey)
+    assert letter["field-0"] == "v"
+    assert "field-499" in letter
+    assert "field-500" not in letter
+    assert letter["reason"] == "malformed_entry"
+    assert_entry_gone(valkey)
+
+
 def test_a_dead_letter_by_a_consumer_without_the_entry_changes_nothing(
     valkey: Server, config: Config
 ) -> None:
