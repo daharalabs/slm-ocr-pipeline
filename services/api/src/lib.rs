@@ -9,10 +9,12 @@ mod read;
 pub mod store;
 mod submit;
 
+use std::sync::Arc;
+
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
-use tower::limit::GlobalConcurrencyLimitLayer;
+use tokio::sync::Semaphore;
 
 use checks::Checker;
 use config::Config;
@@ -24,13 +26,15 @@ pub fn router(config: &Config, store: JobStore, checker: Checker) -> Router {
     let submissions = submit::Submissions {
         store: store.clone(),
         checker,
+        turns: Arc::new(Semaphore::new(config.max_submissions)),
+        turn_wait: config.submission_wait,
         body_timeout: config.body_timeout,
+        idle_timeout: config.body_idle_timeout,
     };
-    // At most `API_MAX_SUBMISSIONS` at once, so that the memory that request
-    // bodies take is bounded: a body is not read until its turn comes.
+    // The body limit is what bounds the memory one submission takes: no more of
+    // a body than this is kept, however much is sent.
     let submit = post(submit::submit)
         .route_layer(DefaultBodyLimit::max(submit::BODY_ALLOWANCE))
-        .route_layer(GlobalConcurrencyLimitLayer::new(config.max_submissions))
         .with_state(submissions);
     Router::new()
         .route("/healthz", get(health::healthz))

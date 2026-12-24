@@ -23,7 +23,7 @@ use support::documents::{
 };
 use support::http::{Answer, get, post, post_chunked, post_head};
 use support::{Captured, Valkey, config, free_port, make_large_documents, real_checker, scratch};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tower::ServiceExt;
@@ -575,6 +575,130 @@ async fn a_queued_job_is_logged_with_its_id_and_nothing_of_the_document() {
     assert!(!captured.text().contains("%PDF"), "{}", captured.text());
 }
 
+#[tokio::test]
+async fn a_refused_document_is_logged_without_any_of_its_content() {
+    let Some(api) = api().await else {
+        return;
+    };
+    // Refused by its signature, and by the check of what follows one.
+    for (bytes, status, code) in [
+        (fixture("text-named.pdf"), 415, "unsupported_document_type"),
+        (
+            b"%PDF-1.7\nWords that only this document has.\n".to_vec(),
+            422,
+            "unreadable_document",
+        ),
+    ] {
+        let captured = Captured::default();
+        let logs = captured.capture();
+
+        let answer = api.submit(&[document(bytes.clone())]).await;
+
+        drop(logs);
+        api.assert_refused(&answer, status, code).await;
+        let lines = captured.lines();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line["message"] == "a document was refused" && line["code"] == code),
+            "{}",
+            captured.text()
+        );
+        // Each value as it was logged, before JSON escaped it.
+        let logged: Vec<&str> = lines
+            .iter()
+            .flat_map(|line| line.as_object().unwrap().values())
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        let content = String::from_utf8(bytes).unwrap();
+        // Any sixteen bytes of the document in a row.
+        for part in content.as_bytes().windows(16) {
+            let part = std::str::from_utf8(part).unwrap();
+            assert!(
+                !logged.iter().any(|value| value.contains(part)),
+                "{part:?} is logged: {}",
+                captured.text()
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_read_is_answered_while_a_submission_holds_the_only_turn() {
+    let Some(api) = api_with(&[("API_MAX_SUBMISSIONS", "1")]).await else {
+        return;
+    };
+    let pdf = fixture("one-page.pdf");
+    let body = multipart(&[document(pdf.clone())]);
+    let answer = api.submit(&[document(pdf.clone())]).await;
+    let job_id = api.assert_accepted(&answer, &pdf).await;
+    // Held for the idle limit, 10 s.
+    let mut stalled = stall(api.address, &body, 20).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let path = format!("{JOBS}/{job_id}");
+    let read = tokio::time::timeout(Duration::from_secs(5), get(api.address, &path))
+        .await
+        .expect("the read waited for the stalled submission");
+
+    assert_eq!(read.status, 200);
+    // Nothing for the stalled one yet: it still holds its turn.
+    let mut byte = [0];
+    let early = tokio::time::timeout(Duration::from_millis(100), stalled.read(&mut byte)).await;
+    assert!(early.is_err(), "the stall had ended: {early:?}");
+}
+
+/// Wait until the server holds a client's command back.
+async fn a_command_is_held(valkey: &Valkey) {
+    let mut server = valkey.connection().await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let info: redis::InfoDict = redis::cmd("INFO")
+            .arg("clients")
+            .query_async(&mut server)
+            .await
+            .unwrap();
+        if info.get::<u32>("blocked_clients") == Some(1) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "no command was held");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_client_that_leaves_while_its_job_is_written_leaves_the_job_s_id_in_the_log() {
+    let Some(api) = api().await else {
+        return;
+    };
+    // The server holds writes back, so the submission waits in its first one.
+    let () = redis::cmd("CLIENT")
+        .arg(&["PAUSE", "60000", "WRITE"])
+        .query_async(&mut api.valkey.connection().await)
+        .await
+        .unwrap();
+    let body = multipart(&[document(fixture("one-page.pdf"))]);
+    let captured = Captured::default();
+    let logs = captured.capture();
+    let client = stall(api.address, &body, body.len()).await;
+    a_command_is_held(&api.valkey).await;
+
+    drop(client);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while captured.text().is_empty() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    drop(logs);
+    let line = line_about_a_job(&captured);
+    let job_id = line["job_id"].as_str().unwrap();
+    uuid::Uuid::parse_str(job_id).unwrap();
+    assert_eq!(
+        line["message"],
+        "the request ended while its job was being written"
+    );
+}
+
 /// A submission of `body`, for a router that is not served.
 fn request(body: Body) -> Request<Body> {
     Request::post(JOBS)
@@ -690,6 +814,106 @@ async fn a_body_that_stops_over_the_allowance_is_too_large() {
     let answer = Answer::read(&mut stalled).await;
 
     api.assert_refused(&answer, 413, "document_too_large").await;
+}
+
+/// Send the head of a submission of `body` and its first `sent` bytes, and no
+/// more.
+async fn stall(address: SocketAddr, body: &[u8], sent: usize) -> TcpStream {
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    let head = post_head(JOBS, MULTIPART, body.len());
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(&body[..sent]).await.unwrap();
+    stream
+}
+
+#[tokio::test]
+async fn a_body_that_trickles_is_given_up_at_the_idle_limit() {
+    // The whole body has 60 s, so it is not that limit that ends it.
+    let Some(api) = api_with(&[("API_BODY_IDLE_TIMEOUT", "1")]).await else {
+        return;
+    };
+    let body = multipart(&[document(fixture("one-page.pdf"))]);
+    let started = Instant::now();
+    let mut stalled = stall(api.address, &body, 20).await;
+    for byte in &body[20..23] {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        stalled.write_all(&[*byte]).await.unwrap();
+    }
+
+    let answer = Answer::read(&mut stalled).await;
+
+    api.assert_refused(&answer, 400, "missing_document").await;
+    let waited = started.elapsed();
+    assert!(waited >= Duration::from_millis(1900), "{waited:?}");
+    assert!(waited < Duration::from_secs(10), "{waited:?}");
+}
+
+#[tokio::test]
+async fn a_body_that_keeps_arriving_may_take_longer_than_the_idle_limit() {
+    let Some(api) = api_with(&[("API_BODY_IDLE_TIMEOUT", "1")]).await else {
+        return;
+    };
+    let pdf = fixture("one-page.pdf");
+    let body = multipart(&[document(pdf.clone())]);
+    let mut stream = stall(api.address, &body, 0).await;
+    let started = Instant::now();
+    for piece in body.chunks(body.len().div_ceil(6)) {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        stream.write_all(piece).await.unwrap();
+    }
+    assert!(started.elapsed() > Duration::from_millis(1500));
+
+    let answer = Answer::read(&mut stream).await;
+
+    api.assert_accepted(&answer, &pdf).await;
+}
+
+#[tokio::test]
+async fn a_submission_that_gets_no_turn_in_time_is_unavailable() {
+    let vars = [("API_MAX_SUBMISSIONS", "1"), ("API_SUBMISSION_WAIT", "1")];
+    let Some(api) = api_with(&vars).await else {
+        return;
+    };
+    let small = multipart(&[document(fixture("one-page.pdf"))]);
+    // Holds the only turn: the idle limit, 10 s, is far off.
+    let _holder = stall(api.address, &small, small.len() / 2).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let started = Instant::now();
+
+    // Large enough that the client is still sending when its wait runs out, and
+    // reads the answer only once it has sent it all.
+    let answer = api.submit(&[document(png_of_size(DOCUMENT_LIMIT))]).await;
+
+    api.assert_refused(&answer, 503, "service_unavailable")
+        .await;
+    assert_eq!(answer.header("retry-after"), None);
+    let waited = started.elapsed();
+    assert!(waited >= Duration::from_secs(1), "{waited:?}");
+    assert!(waited < Duration::from_secs(5), "{waited:?}");
+}
+
+#[tokio::test]
+async fn stalled_connections_delay_a_submission_by_the_idle_limit_at_most() {
+    let vars = [("API_MAX_SUBMISSIONS", "2"), ("API_BODY_IDLE_TIMEOUT", "1")];
+    let Some(api) = api_with(&vars).await else {
+        return;
+    };
+    let pdf = fixture("one-page.pdf");
+    let body = multipart(&[document(pdf.clone())]);
+    // Three turns' worth of them ahead of the good submission. Without the idle
+    // limit each pair holds its turns for `API_BODY_TIMEOUT`, 60 s.
+    let mut stalled = Vec::new();
+    for _ in 0..6 {
+        stalled.push(stall(api.address, &body, 20).await);
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let started = Instant::now();
+
+    let answer = post(api.address, JOBS, MULTIPART, &body).await;
+
+    api.assert_accepted(&answer, &pdf).await;
+    let waited = started.elapsed();
+    assert!(waited < Duration::from_secs(8), "{waited:?}");
 }
 
 #[tokio::test]

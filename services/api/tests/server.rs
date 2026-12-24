@@ -525,6 +525,8 @@ fn an_invalid_value_of_any_variable_stops_the_api_naming_it() {
         ("API_REDIS_HIGH_WATER", "1.5"),
         ("API_MAX_SUBMISSIONS", "0"),
         ("API_BODY_TIMEOUT", "0"),
+        ("API_BODY_IDLE_TIMEOUT", "0"),
+        ("API_SUBMISSION_WAIT", "0"),
         ("API_KEY_PREFIX", "a b"),
         ("API_JOB_TTL", "1d"),
         ("API_PAGE_LIMIT", "0"),
@@ -597,6 +599,54 @@ fn the_checker_is_not_given_the_job_store_s_url() {
     let api = Api::start_with(&url, &[("API_CHECKER", &program)]);
 
     assert_eq!(api.get("/healthz").0, 200);
+}
+
+/// The most the process `id` has had resident, in bytes. Linux keeps the figure.
+#[cfg(target_os = "linux")]
+fn peak_resident(id: u32) -> u64 {
+    let status = std::fs::read_to_string(format!("/proc/{id}/status")).unwrap();
+    let line = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))
+        .expect("no VmHWM");
+    let kib: u64 = line.trim().trim_end_matches(" kB").parse().unwrap();
+    kib * 1024
+}
+
+/// The body limit is what bounds the memory a submission takes: of a document
+/// far over it, no more than the limit is kept. The answer is the same without
+/// the limit, so only memory tells.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_document_far_over_the_limit_is_not_kept_in_memory() {
+    const MIB: usize = 1024 * 1024;
+    const SENT: usize = 384 * MIB;
+    let url = format!("redis://127.0.0.1:{}", support::free_port());
+    let api = Api::start(&url);
+    // A body with an empty document, to be filled between its head and its end.
+    let empty = multipart(&[document("")]);
+    let head_ends = empty.windows(4).position(|bytes| bytes == b"\r\n\r\n");
+    let (before, after) = empty.split_at(head_ends.unwrap() + 4);
+    let mut stream = TcpStream::connect(api.address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let head = post_head("/v1/jobs", MULTIPART, empty.len() + SENT);
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(before).unwrap();
+    let chunk = vec![0; MIB];
+    for _ in 0..SENT / MIB {
+        stream.write_all(&chunk).unwrap();
+    }
+    stream.write_all(after).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+
+    assert!(answer.starts_with("HTTP/1.1 413 "), "{answer}");
+    let peak = peak_resident(api.process.id());
+    println!("peak resident: {} MiB", peak / MIB as u64);
+    // Under 30 MiB as built: the limit, and what the process is without it.
+    assert!(peak < 128 * MIB as u64, "{} MiB", peak / MIB as u64);
 }
 
 /// The future of the request is dropped with its connection: the checker is

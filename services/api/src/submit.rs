@@ -7,15 +7,18 @@
 use std::future::poll_fn;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use axum::Json;
 use axum::body::{Body, BodyDataStream, Bytes};
 use axum::extract::{FromRequest, Multipart, Request, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderName, StatusCode, header};
 use futures_util::{StreamExt, stream};
 use serde::Serialize;
+use tokio::sync::Semaphore;
+use tokio::time::Sleep;
 
 use crate::checks::{Checker, Verdict};
 use crate::problem::Problem;
@@ -30,7 +33,13 @@ pub(crate) const BODY_ALLOWANCE: usize = MAX_DOCUMENT_BYTES + 64 * 1024;
 pub(crate) struct Submissions {
     pub(crate) store: JobStore,
     pub(crate) checker: Checker,
+    /// `API_MAX_SUBMISSIONS` turns. A submission holds one from before its body
+    /// is read until it is answered, so that the memory that request bodies
+    /// take is bounded.
+    pub(crate) turns: Arc<Semaphore>,
+    pub(crate) turn_wait: Duration,
     pub(crate) body_timeout: Duration,
+    pub(crate) idle_timeout: Duration,
 }
 
 /// The contract's `JobAccepted`.
@@ -45,7 +54,15 @@ pub(crate) async fn submit(
     State(submissions): State<Submissions>,
     request: Request,
 ) -> Result<(StatusCode, [(HeaderName, String); 1], Json<JobAccepted>), Problem> {
-    let document = read(request, submissions.body_timeout).await?;
+    let (head, body) = request.into_parts();
+    let incoming = Incoming::new(body, submissions.idle_timeout);
+    let turn = tokio::time::timeout(submissions.turn_wait, submissions.turns.acquire()).await;
+    let Ok(turn) = turn else {
+        return Err(turn_away(&incoming, submissions.body_timeout).await);
+    };
+    // The semaphore is never closed.
+    let _turn = turn.map_err(|_| Problem::internal_error())?;
+    let document = read(head, &incoming, submissions.body_timeout).await?;
     let verdict = submissions
         .checker
         .check(&document)
@@ -58,11 +75,10 @@ pub(crate) async fn submit(
         return Err(Problem::refused(code));
     }
     let job_id = JobId::random();
-    submissions
-        .store
-        .submit(&job_id, &document)
-        .await
-        .map_err(|error| Problem::for_job(&job_id, &error))?;
+    let writing = Writing(Some(&job_id));
+    let written = submissions.store.submit(&job_id, &document).await;
+    writing.ended();
+    written.map_err(|error| Problem::for_job(&job_id, &error))?;
     // Relative, so that it resolves to the status URL under any path prefix that
     // a gateway adds (C40).
     let location = format!("jobs/{job_id}");
@@ -77,13 +93,42 @@ pub(crate) async fn submit(
     ))
 }
 
-/// The document of the request, whose body has `within` to arrive.
+/// A job that is being written. A request that is dropped here, because its
+/// client has left or the API is stopping, may have queued the job, so its ID
+/// is logged (D24).
+struct Writing<'a>(Option<&'a JobId>);
+
+impl Writing<'_> {
+    /// The write has ended, one way or the other, and is logged where it did.
+    fn ended(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        if let Some(job_id) = self.0 {
+            tracing::warn!(job_id = %job_id, "the request ended while its job was being written");
+        }
+    }
+}
+
+/// The answer to a submission that got no turn. Its body is read and dropped
+/// first, within the same limits as any other, so that a client that is still
+/// sending can read the answer.
+async fn turn_away(incoming: &Incoming, within: Duration) -> Problem {
+    tracing::warn!("a submission was turned away: too many are in progress");
+    // However the reading ends, the answer is the same.
+    let _ = tokio::time::timeout(within, incoming.read_to_end()).await;
+    Problem::service_unavailable("Too many documents are being submitted. Try again later.")
+}
+
+/// The document of the request with this head and body, which has `within` to
+/// arrive.
 ///
 /// The body is read to its end before anything is answered, whatever is wrong
 /// with it, so that a client that is still sending can read the answer.
-async fn read(request: Request, within: Duration) -> Result<Vec<u8>, Problem> {
-    let (head, body) = request.into_parts();
-    let incoming = Incoming::new(body);
+async fn read(head: Parts, incoming: &Incoming, within: Duration) -> Result<Vec<u8>, Problem> {
     let request = Request::from_parts(head, incoming.lend());
     let arrived = tokio::time::timeout(within, async {
         let parsed = parse(request).await;
@@ -138,19 +183,34 @@ async fn parse(request: Request) -> Result<Vec<u8>, Problem> {
 }
 
 /// The request's body, lent to the multipart parser and counted, so that what
-/// the parser leaves unread can still be read once it is gone.
+/// the parser leaves unread can still be read once it is gone. It is given up
+/// for good once none of it has arrived for the idle limit.
 #[derive(Clone)]
 struct Incoming(Arc<Mutex<Received>>);
 
 struct Received {
     data: BodyDataStream,
     bytes: usize,
+    idle: Duration,
+    /// Runs while the next chunk is waited for.
+    waiting: Option<Pin<Box<Sleep>>>,
+    stalled: bool,
 }
 
+/// Why a body that was given up cannot be read.
+#[derive(Debug, thiserror::Error)]
+#[error("no part of the request body arrived within the idle limit")]
+struct Stalled;
+
 impl Incoming {
-    fn new(body: Body) -> Self {
-        let data = body.into_data_stream();
-        Self(Arc::new(Mutex::new(Received { data, bytes: 0 })))
+    fn new(body: Body, idle: Duration) -> Self {
+        Self(Arc::new(Mutex::new(Received {
+            data: body.into_data_stream(),
+            bytes: 0,
+            idle,
+            waiting: None,
+            stalled: false,
+        })))
     }
 
     fn lock(&self) -> MutexGuard<'_, Received> {
@@ -160,11 +220,23 @@ impl Incoming {
 
     fn poll_chunk(&self, context: &mut Context<'_>) -> Poll<Option<Result<Bytes, axum::Error>>> {
         let mut received = self.lock();
-        let next = Pin::new(&mut received.data).poll_next_unpin(context);
-        if let Poll::Ready(Some(Ok(chunk))) = &next {
-            received.bytes = received.bytes.saturating_add(chunk.len());
+        let received = &mut *received;
+        if !received.stalled {
+            if let Poll::Ready(next) = received.data.poll_next_unpin(context) {
+                received.waiting = None;
+                if let Some(Ok(chunk)) = &next {
+                    received.bytes = received.bytes.saturating_add(chunk.len());
+                }
+                return Poll::Ready(next);
+            }
+            let idle = received.idle;
+            let waiting = received
+                .waiting
+                .get_or_insert_with(|| Box::pin(tokio::time::sleep(idle)));
+            ready!(waiting.as_mut().poll(context));
+            received.stalled = true;
         }
-        next
+        Poll::Ready(Some(Err(axum::Error::new(Stalled))))
     }
 
     /// The body, as a request has it.

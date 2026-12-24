@@ -42,6 +42,8 @@ const INVALID: &[(&str, &[&str])] = &[
     ),
     ("API_MAX_SUBMISSIONS", &["", "0", "many", "10001"]),
     ("API_BODY_TIMEOUT", &["", "0", "1m"]),
+    ("API_BODY_IDLE_TIMEOUT", &["", "0", "1.5", "10s"]),
+    ("API_SUBMISSION_WAIT", &["", "0", "-1", "soon"]),
     ("API_KEY_PREFIX", &["", "slm ocr", "slm\n", "préfixe"]),
     ("API_JOB_TTL", &["", "0", "24h", "4294967296"]),
     ("API_PAGE_LIMIT", &["", "0", "-500"]),
@@ -91,6 +93,8 @@ fn unset_variables_select_the_defaults() {
     assert!((config.redis_high_water - 0.8).abs() < f64::EPSILON);
     assert_eq!(config.max_submissions, 32);
     assert_eq!(config.body_timeout, Duration::from_secs(60));
+    assert_eq!(config.body_idle_timeout, Duration::from_secs(10));
+    assert_eq!(config.submission_wait, Duration::from_secs(10));
     assert_eq!(config.key_prefix, "slm-ocr");
     assert_eq!(config.job_ttl, Duration::from_hours(24));
     assert_eq!(config.page_limit, 500);
@@ -111,6 +115,8 @@ fn set_variables_are_used() {
         ("API_REDIS_HIGH_WATER", "1"),
         ("API_MAX_SUBMISSIONS", "8"),
         ("API_BODY_TIMEOUT", "30"),
+        ("API_BODY_IDLE_TIMEOUT", "4"),
+        ("API_SUBMISSION_WAIT", "6"),
         ("API_KEY_PREFIX", "test:ocr_2.a-b"),
         ("API_JOB_TTL", "600"),
         ("API_PAGE_LIMIT", "20"),
@@ -131,6 +137,8 @@ fn set_variables_are_used() {
     assert!((config.redis_high_water - 1.0).abs() < f64::EPSILON);
     assert_eq!(config.max_submissions, 8);
     assert_eq!(config.body_timeout, Duration::from_secs(30));
+    assert_eq!(config.body_idle_timeout, Duration::from_secs(4));
+    assert_eq!(config.submission_wait, Duration::from_secs(6));
     assert_eq!(config.key_prefix, "test:ocr_2.a-b");
     assert_eq!(config.job_ttl, Duration::from_secs(600));
     assert_eq!(config.page_limit, 20);
