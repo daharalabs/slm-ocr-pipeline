@@ -14,6 +14,7 @@ from redis.retry import Retry
 
 from slm_ocr_worker.store import Entry, JobStore, is_transient
 from worker_support import (
+    DEAD,
     STREAM,
     Server,
     calls_of,
@@ -81,6 +82,8 @@ def test_a_group_created_between_the_look_and_the_creation_is_success(
     valkey: Server, valkey_url: str
 ) -> None:
     valkey.config_resetstat()
+    # Writes wait, so both have looked before either creates.
+    valkey.client_pause(500, all=False)
 
     async def twice(store: JobStore) -> None:
         await asyncio.gather(store.ensure_group(), store.ensure_group())
@@ -433,3 +436,65 @@ def test_any_other_error_reply_is_not_transient(
     valkey.set("a-string", "v")
 
     assert not is_transient(error_from(command, valkey_url))
+
+
+def test_the_delivery_count_of_an_entry_is_read_for_the_consumer_that_holds_it(
+    valkey: Server, valkey_url: str
+) -> None:
+    submit(valkey)
+
+    async def count(store: JobStore) -> tuple[int | None, ...]:
+        await store.ensure_group()
+        entry = await store.read_new("w1", 0.05)
+        assert entry is not None
+        first = await store.deliveries("w1", entry.id)
+        another = await store.deliveries("w2", entry.id)
+        idle_for(valkey, entry, "w1", 60)
+        assert await store.reclaim("w2") is not None
+        return (
+            first,
+            another,
+            await store.deliveries("w1", entry.id),
+            await store.deliveries("w2", entry.id),
+        )
+
+    assert run(config_for(valkey_url, WORKER_CLAIM_IDLE="30"), count) == (
+        1,
+        None,
+        None,
+        2,
+    )
+
+
+def test_no_delivery_count_is_read_from_a_server_that_came_back_empty(
+    valkey: Server, valkey_url: str
+) -> None:
+    async def count(store: JobStore) -> int | None:
+        return await store.deliveries("w1", "1-1")
+
+    assert run(config_for(valkey_url), count) is None
+
+
+def test_a_delivery_count_of_a_key_that_is_not_a_stream_is_an_error(
+    valkey: Server, valkey_url: str
+) -> None:
+    valkey.set(STREAM, "not a stream")
+
+    async def count(store: JobStore) -> int | None:
+        return await store.deliveries("w1", "1-1")
+
+    with pytest.raises(redis.ResponseError, match="WRONGTYPE"):
+        run(config_for(valkey_url), count)
+
+
+@pytest.mark.parametrize(("made", "kind"), [(False, "none"), (True, "string")])
+def test_the_dead_letter_keys_type_is_read(
+    valkey: Server, valkey_url: str, made: bool, kind: str
+) -> None:
+    if made:
+        valkey.set(DEAD, "not a stream")
+
+    async def look(store: JobStore) -> str:
+        return await store.dead_letter_type()
+
+    assert run(config_for(valkey_url), look) == kind

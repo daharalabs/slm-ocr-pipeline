@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from layout_model_support import REQUIRE_LAYOUT_MODEL_VARIABLE
+from loop_support import Engine, running_engine
 from simulator_support import (
     REQUIRE_VARIABLE,
     Simulator,
@@ -51,6 +52,13 @@ def valkey(valkey_url: str) -> Iterator[Server]:
         server.flushall()
         yield server
         server.config_set("maxmemory", MAXMEMORY)
+
+
+@pytest.fixture
+def engine() -> Iterator[Engine]:
+    """A stand-in engine that answers ``/health`` as the test says."""
+    with running_engine() as running:
+        yield running
 
 
 # The simulator's and the weights' fixtures have the names they have for the

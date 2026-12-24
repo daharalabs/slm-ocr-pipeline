@@ -40,6 +40,10 @@ test: test-python test-rust
 test-python:
     uv run --locked pytest
 
+# Run the worker's tests alone, as CI's worker job does (needs Docker)
+test-worker:
+    uv run --locked pytest services/worker/tests
+
 # Run the Rust tests, with the Python environment's checker on PATH
 test-rust:
     uv run --locked cargo test --workspace --locked
@@ -90,6 +94,13 @@ valkey:
 # Run the API in the foreground, with the checker on PATH (its job store: just valkey)
 serve-api $API_MAX_UNFINISHED=env("API_MAX_UNFINISHED", "32") $API_MAX_SUBMISSIONS=env("API_MAX_SUBMISSIONS", "8"):
     uv run --locked cargo run --locked -p slm-ocr-api
+
+# The worker's engine here is the simulator (just sim), and its results are kept
+# to the 2 MiB that `just serve-api`'s limits on unfinished jobs are chosen for.
+
+# Run the worker in the foreground (its job store: just valkey; its engine: just sim)
+worker $SLM_OCR_ENGINE_URL=env("SLM_OCR_ENGINE_URL", "http://127.0.0.1:18000") $SLM_OCR_MODEL=env("SLM_OCR_MODEL", "test/recogniser") $SLM_OCR_PROFILE=env("SLM_OCR_PROFILE", "glm-ocr") $WORKER_MAX_RESULT_BYTES=env("WORKER_MAX_RESULT_BYTES", "2097152"):
+    uv run --locked slm-ocr-worker
 
 # Run the in-memory implementation of the contract in the foreground
 serve-memory *options:

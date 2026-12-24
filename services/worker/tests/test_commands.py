@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from slm_ocr_worker import cli
+from worker_support import STREAM, Server, submit
 
 PIPELINE = {
     "SLM_OCR_ENGINE_URL": "http://127.0.0.1:18000",
@@ -65,35 +66,26 @@ def lines(capsys: pytest.CaptureFixture[str]) -> list[dict[str, str]]:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the worker runs on POSIX")
-def test_the_worker_takes_no_job_yet_and_says_so(
+def test_the_worker_takes_no_job_when_its_parse_process_does_not_pass_the_check(
     variables: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    valkey: Server,
+    valkey_url: str,
     tmp_path: Path,
 ) -> None:
-    variables.setenv("WORKER_PARSER", parser_saying(tmp_path, '{"outcome": "ready"}'))
-
-    assert cli.main() == 1
-
-    [line] = lines(capsys)
-    assert "takes no job" in line["message"]
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="the worker runs on POSIX")
-def test_the_worker_stops_when_its_parse_process_does_not_pass_the_check(
-    variables: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    tmp_path: Path,
-) -> None:
+    variables.setenv("WORKER_REDIS_URL", valkey_url)
     variables.setenv(
         "WORKER_PARSER", parser_saying(tmp_path, '{"outcome": "memory_limit"}')
     )
+    submit(valkey)
 
     assert cli.main() == 1
 
-    [line] = lines(capsys)
-    assert line["level"] == "ERROR"
-    assert line["message"].startswith("WORKER_JOB_MEMORY: ")
-    assert "WORKER_PARSER" in line["message"]
+    [fault] = [line for line in lines(capsys) if line["level"] == "ERROR"]
+    assert fault["message"].startswith("WORKER_JOB_MEMORY: ")
+    assert "WORKER_PARSER" in fault["message"]
+    # The group a job is taken through was never made.
+    assert valkey.xinfo_groups(STREAM) == []
 
 
 def parser_saying(tmp_path: Path, answer: str) -> str:

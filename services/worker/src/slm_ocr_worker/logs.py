@@ -67,3 +67,7 @@ def configure(stream: TextIO | None = None) -> None:
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(logging.INFO)
+    # They log every request at INFO, the engine's URL with it, which may hold a
+    # password, and the worker asks the engine once a second.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)

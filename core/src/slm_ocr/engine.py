@@ -475,26 +475,10 @@ class EngineClient:
                 started = self._clock()
                 while True:
                     attempts += 1
-                    try:
-                        response = await self._ask_health(attempts)
-                    except (*_CONNECTION_ERRORS, httpx.TimeoutException) as error:
-                        last, cause = type(error).__name__, error
-                        if message := str(error):
-                            last = f"{last}: {message}"
-                    except httpx.HTTPError as error:
-                        raise _not_sent(error, attempts) from _cause(error)
-                    else:
-                        if response.is_success:
-                            return
-                        status = response.status_code
-                        # A redirect here is one that is not followed.
-                        if response.is_redirect or (
-                            response.is_client_error and status not in {408, 429}
-                        ):
-                            raise EngineRejectedError(
-                                status, response.text, attempts=attempts
-                            )
-                        last, cause = f"status {status}", None
+                    why_not = await self._not_ready(attempts)
+                    if why_not is None:
+                        return
+                    last, cause = why_not
                     if self._clock() - started + interval >= timeout:
                         break
                     await self._sleep(interval)
@@ -503,6 +487,39 @@ class EngineClient:
         raise EngineTimeoutError(
             f"the engine was not ready within {timeout:g} s: {last}", attempts=attempts
         ) from cause
+
+    async def ask_ready(self) -> str | None:
+        """Ask the engine once whether it is ready: ``None`` if it answers
+        ``GET /health`` with success, else why not.
+
+        For a caller that keeps its own watch on an engine, and sets its own time
+        limit. It raises what waiting cannot mend, as ``wait_until_ready`` does.
+        """
+        why_not = await self._not_ready(1)
+        return None if why_not is None else why_not[0]
+
+    async def _not_ready(self, attempts: int) -> tuple[str, Exception | None] | None:
+        """One readiness question: ``None`` if the engine is ready, else why not
+        and the exception that said so, if one did. It raises what waiting cannot
+        mend."""
+        try:
+            response = await self._ask_health(attempts)
+        except (*_CONNECTION_ERRORS, httpx.TimeoutException) as error:
+            last = type(error).__name__
+            if message := str(error):
+                last = f"{last}: {message}"
+            return last, error
+        except httpx.HTTPError as error:
+            raise _not_sent(error, attempts) from _cause(error)
+        if response.is_success:
+            return None
+        status = response.status_code
+        # A redirect here is one that is not followed.
+        if response.is_redirect or (
+            response.is_client_error and status not in {408, 429}
+        ):
+            raise EngineRejectedError(status, response.text, attempts=attempts)
+        return f"status {status}", None
 
     async def _exchange(
         self,

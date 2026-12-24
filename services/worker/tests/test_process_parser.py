@@ -308,6 +308,39 @@ def test_cancelling_an_attempt_ends_its_processes_first(
     assert wait_until(lambda: not running(pids()[1]))
 
 
+def test_cancelling_an_attempt_takes_well_under_the_3_s_a_stop_has(
+    tmp_path: Path,
+) -> None:
+    # Its standard error is held by a process outside its group, so that the wait
+    # for what it wrote is as long as it gets.
+    said = tmp_path / "pid"
+    body = (
+        "import os, subprocess, sys, time\n"
+        "holder = subprocess.Popen([sys.executable, '-c', 'import time; "
+        "time.sleep(60)'], start_new_session=True)\n"
+        f"open({str(tmp_path / 'writing')!r}, 'w').write(str(holder.pid))\n"
+        f"os.rename({str(tmp_path / 'writing')!r}, {str(said)!r})\n"
+        "time.sleep(60)\n"
+    )
+    parser = ProcessParser(config_with(program(tmp_path, body)))
+
+    async def cancelled() -> float:
+        attempt = asyncio.create_task(parser.parse("job-1", b"%PDF-"))
+        async with asyncio.timeout(10):
+            while not said.exists():
+                await asyncio.sleep(0.01)
+        since = time.monotonic()
+        attempt.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await attempt
+        return time.monotonic() - since
+
+    try:
+        assert asyncio.run(cancelled()) < 1.5
+    finally:
+        os.kill(int(said.read_text()), signal.SIGKILL)
+
+
 def test_a_process_killed_from_outside_counts_as_an_attempt(tmp_path: Path) -> None:
     said = tmp_path / "pid"
     body = (
