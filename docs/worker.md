@@ -88,11 +88,13 @@ The default, `127.0.0.1:8081`, answers this host only. There is no authenticatio
 | Names another path | answered 404 |
 | Uses another method, `HEAD` among them, on a path above | answered 405 |
 | Has a request line over 8 KiB | answered 414 |
-| Has a request line and headers over 16 KiB together | answered 431 |
+| Has a header line over 8 KiB, or a request line and headers over 16 KiB together | answered 431 |
 | Is not an HTTP request line | answered 400 |
 | Does not arrive within 1 s | closed without an answer |
 
-An answer a client does not take within 1 s is dropped with its connection.
+An answer to `HEAD` has no body. An answer a client does not take within 1 s is dropped with its connection.
+
+No more than 32 connections are open at once, so that no number of clients takes the file descriptors the job store and the parse processes need. For a newer one, the oldest connection whose request has not arrived is closed, or the oldest of all when each has sent its request; the log says so at most once a minute. A connection the system will not let the worker accept, for want of descriptors or memory, is likewise logged at most once a minute, and accepting is tried again a second later.
 
 ## Metrics
 

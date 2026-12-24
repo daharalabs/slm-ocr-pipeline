@@ -3,14 +3,17 @@ make it read or wait."""
 
 import asyncio
 import contextlib
+import logging
+import os
 import socket
+import sys
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Generator
 
 import pytest
 
 from http_support import ask, get, parsed
-from slm_ocr_worker.http import Answer, listening, routes
+from slm_ocr_worker.http import Answer, ListenError, listening, routes
 
 
 async def _up() -> Answer:
@@ -53,6 +56,26 @@ def test_another_path_is_404_and_another_method_405() -> None:
             refused = get(port, "/healthz", method)
             assert refused.status == 405, method
             assert refused.headers["allow"] == "GET"
+
+    serving(client)
+
+
+def test_the_answer_to_a_head_has_no_body() -> None:
+    def client(port: int) -> None:
+        long_header = b"x: " + b"a" * 20_000 + b"\r\n"
+        for request, status, phrase in (
+            (b"HEAD /healthz HTTP/1.1\r\n\r\n", 405, "Method Not Allowed"),
+            (b"HEAD /nowhere HTTP/1.1\r\n\r\n", 404, "Not Found"),
+            (
+                b"HEAD /healthz HTTP/1.1\r\n" + long_header + b"\r\n",
+                431,
+                "Request Header Fields Too Large",
+            ),
+        ):
+            answer = parsed(ask(port, request))
+            assert (answer.status, answer.body) == (status, "")
+            # The length of what a ``GET`` would have been sent.
+            assert answer.headers["content-length"] == str(len(phrase) + 1)
 
     serving(client)
 
@@ -183,5 +206,188 @@ def test_the_worker_s_endpoints_say_what_they_are_told() -> None:
         async with listening("127.0.0.1", 0, endpoints) as addresses:
             [(_, port)] = addresses
             await asyncio.to_thread(client, port)
+
+    asyncio.run(scenario(), debug=True)
+
+
+def still_open(connection: socket.socket) -> bool:
+    """Whether the listener has left ``connection``, which does not block and has
+    sent nothing, open."""
+    try:
+        return connection.recv(1) != b""
+    except BlockingIOError:
+        return True
+    except ConnectionResetError:
+        return False
+
+
+def test_only_so_many_connections_are_open_and_a_probe_still_gets_in(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def scenario() -> None:
+        loop = asyncio.get_running_loop()
+        async with listening("127.0.0.1", 0, ROUTES) as addresses:
+            [(_, port)] = addresses
+            flood = [socket.socket() for _ in range(100)]
+            try:
+                for each in flood:
+                    each.setblocking(False)
+                    await loop.sock_connect(each, ("127.0.0.1", port))
+                    await asyncio.sleep(0.002)
+                await asyncio.sleep(0.1)
+                # The newest 32 are left, and the older ones are closed.
+                left = [still_open(each) for each in flood]
+                assert left == [False] * 68 + [True] * 32
+                assert (await asyncio.to_thread(get, port, "/healthz")).status == 200
+            finally:
+                for each in flood:
+                    each.close()
+
+    asyncio.run(scenario(), debug=True)
+
+    [logged] = [each for each in caplog.records if each.name == "slm_ocr_worker"]
+    assert logged.getMessage() == (
+        "more than 32 connections are open, so some are closed"
+    )
+
+
+@contextlib.contextmanager
+def no_more_files() -> Generator[None]:
+    """Leave this process no file descriptor to open."""
+    import resource
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    with open(os.devnull) as first:  # noqa: PTH123
+        highest = first.fileno()
+    resource.setrlimit(resource.RLIMIT_NOFILE, (highest + 16, hard))
+    held: list[int] = []
+    try:
+        with contextlib.suppress(OSError):
+            while True:
+                held.append(os.open(os.devnull, os.O_RDONLY))
+        yield
+    finally:
+        for each in held:
+            os.close(each)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the worker runs on POSIX")
+def test_a_connection_that_cannot_be_accepted_is_logged_once_and_accepting_goes_on(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def scenario() -> None:
+        async with listening("127.0.0.1", 0, ROUTES) as addresses:
+            [(_, port)] = addresses
+            with socket.socket() as waiting, no_more_files():
+                # The system completes it, and the listener cannot accept it.
+                waiting.connect(("127.0.0.1", port))
+                await asyncio.sleep(0.3)
+            assert (await asyncio.to_thread(get, port, "/healthz")).status == 200
+
+    asyncio.run(scenario())
+
+    logged = [each for each in caplog.records if each.levelno >= logging.WARNING]
+    assert [(each.name, each.getMessage()) for each in logged] == [
+        (
+            "slm_ocr_worker",
+            "a connection could not be accepted: [Errno 24] Too many open files",
+        )
+    ]
+
+
+@pytest.mark.parametrize("handled", [False, True], ids=["by default", "by a handler"])
+def test_what_else_the_event_loop_has_to_say_goes_where_it_went(
+    caplog: pytest.LogCaptureFixture, handled: bool
+) -> None:
+    said: list[str] = []
+
+    def handler(loop: asyncio.AbstractEventLoop, context: dict[str, object]) -> None:
+        said.append(str(context["message"]))
+
+    async def scenario() -> None:
+        loop = asyncio.get_running_loop()
+        before = handler if handled else None
+        loop.set_exception_handler(before)
+        async with listening("127.0.0.1", 0, ROUTES):
+            loop.call_exception_handler({"message": "something else"})
+        assert loop.get_exception_handler() is before
+
+    asyncio.run(scenario())
+
+    if handled:
+        assert said == ["something else"]
+    else:
+        assert "something else" in caplog.messages
+
+
+def test_an_address_that_is_no_host_name_cannot_be_listened_on() -> None:
+    async def scenario() -> None:
+        async with listening("a..b", 8081, ROUTES):
+            raise AssertionError("listening")
+
+    with pytest.raises(ListenError, match=r"^cannot listen on a\.\.b:8081: "):
+        asyncio.run(scenario())
+
+
+def held_up(release: asyncio.Event) -> dict[str, Callable[[], Awaitable[Answer]]]:
+    """A route that is answered once ``release`` is set."""
+
+    async def slow() -> Answer:
+        await release.wait()
+        return Answer(200, "ok\n")
+
+    return {"/slow": slow}
+
+
+async def asked(port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    """A connection that has sent the whole of a request for ``/slow``."""
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(b"GET /slow HTTP/1.1\r\n\r\n")
+    await writer.drain()
+    await asyncio.sleep(0.01)
+    return reader, writer
+
+
+async def answered(
+    connection: tuple[asyncio.StreamReader, asyncio.StreamWriter],
+) -> bool:
+    reader, writer = connection
+    try:
+        return (await reader.read()).startswith(b"HTTP/1.1 200 ")
+    except ConnectionError:
+        return False
+    finally:
+        writer.close()
+
+
+def test_a_request_being_answered_is_not_closed_for_one_that_sent_nothing() -> None:
+    async def scenario() -> None:
+        release = asyncio.Event()
+        async with listening("127.0.0.1", 0, held_up(release)) as addresses:
+            [(_, port)] = addresses
+            probe = await asked(port)
+            silent: list[asyncio.StreamWriter] = []
+            for _ in range(40):
+                _, writer = await asyncio.open_connection("127.0.0.1", port)
+                silent.append(writer)
+                await asyncio.sleep(0.002)
+            release.set()
+            assert await answered(probe)
+            for writer in silent:
+                writer.close()
+
+    asyncio.run(scenario(), debug=True)
+
+
+def test_the_cap_holds_when_every_connection_has_asked() -> None:
+    async def scenario() -> None:
+        release = asyncio.Event()
+        async with listening("127.0.0.1", 0, held_up(release)) as addresses:
+            [(_, port)] = addresses
+            all_ = [await asked(port) for _ in range(40)]
+            release.set()
+            got = [await answered(each) for each in all_]
+            assert got == [False] * 8 + [True] * 32
 
     asyncio.run(scenario(), debug=True)

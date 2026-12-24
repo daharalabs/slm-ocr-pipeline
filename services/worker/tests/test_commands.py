@@ -115,6 +115,22 @@ def test_the_worker_stops_on_an_address_it_cannot_listen_on(
     assert status(valkey) == "queued"
 
 
+def test_the_worker_stops_on_an_address_that_is_no_host_name(
+    variables: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    valkey_url: str,
+) -> None:
+    variables.setenv("WORKER_REDIS_URL", valkey_url)
+    variables.setenv("WORKER_LISTEN_ADDR", "a..b:8081")
+
+    assert cli.main(ScriptedParser()) == 1
+
+    [fault] = [line for line in lines(capsys) if line["level"] == "ERROR"]
+    assert fault["message"].startswith(
+        "WORKER_LISTEN_ADDR: cannot listen on a..b:8081: "
+    )
+
+
 def parser_saying(tmp_path: Path, answer: str) -> str:
     """A stand-in parse process that answers ``answer``."""
     path = tmp_path / "parser"
