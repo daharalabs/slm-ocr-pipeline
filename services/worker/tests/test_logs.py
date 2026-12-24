@@ -112,3 +112,14 @@ def test_an_exception_is_written_in_the_line_that_logs_it(
     traceback = line["traceback"]
     assert isinstance(traceback, str)
     assert "test_logs.py" in traceback
+
+
+@pytest.mark.parametrize("name", ["httpx", "httpcore.connection"])
+def test_the_requests_to_the_engine_are_not_logged_one_by_one(
+    stream: io.StringIO, name: str
+) -> None:
+    # At INFO they hold the engine's URL, which may hold a password.
+    logging.getLogger(name).info("GET http://user:secret@engine:8000/health")
+    logging.getLogger(name).warning("worth saying")
+
+    assert [line["message"] for line in lines(stream)] == ["worth saying"]

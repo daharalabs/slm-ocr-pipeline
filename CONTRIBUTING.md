@@ -91,6 +91,7 @@ actionlint also checks the shell in workflow `run:` steps with shellcheck, but o
 | `just serve-api` | Builds and runs the [API](docs/api.md) in the foreground, on `127.0.0.1:8080`, with the checker on `PATH`. It needs the job store, as `just valkey` runs it. |
 | `just serve-memory` | Runs the in-memory implementation of the [contract](contracts/README.md) in the foreground, on `127.0.0.1:18010`. |
 | `just standin-worker` | Runs the [stand-in worker](docs/contract.md#the-api-and-the-stand-in-worker) in the foreground, which moves the API's jobs through their life without parsing them. It needs the job store, as `just valkey` runs it. |
+| `just worker` | Runs the [worker](docs/worker.md) in the foreground, against the job store of `just valkey` and the simulator of `just sim`. It parses no job until task 8.3 of milestone 8. |
 | `just contract <base-url>` | Runs the contract suite against the target served at `<base-url>`. Not part of `check`: it needs a running target, such as `just serve-memory` in another terminal. |
 | `just schemathesis <base-url>` | Sends requests generated from the OpenAPI document to the target served at `<base-url>`, and checks the answers against it. Needs a running target, like `contract`. |
 | `just modal-spend` | Prints this month's spend on Modal and what the [budget guard](docs/modal.md) would allow. Spends nothing; asked to, it creates the guard's ledger or changes it. |

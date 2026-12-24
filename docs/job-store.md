@@ -2,7 +2,7 @@
 
 The **job store** is where the Kubernetes **target** keeps each **document** and **job**, and how it hands jobs to workers: a [Valkey](adr/0008-valkey-for-the-job-store.md) server, reached over the Redis protocol, and the layout on it that this page describes.
 
-Two programs follow this page: the [API](api.md), in Rust, and the [worker](worker.md), in Python. The worker's side of the layout, its scripts and the module that runs them, is in place; the loop that takes jobs with them is milestone 8's next task. The [stand-in worker](contract.md#the-api-and-the-stand-in-worker), which tests the API before there is a worker, does the part of the worker's work that a job's life needs, with the same scripts. A change to the layout changes this page and all of them in the same pull request, as a change to the HTTP interface changes [`contracts/`](../contracts/) first. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
+Two programs follow this page: the [API](api.md), in Rust, and the [worker](worker.md), in Python. The worker's side of the layout is in place: its scripts, the module that runs them and [the loop](worker.md#how-a-job-moves-through-the-worker) that takes jobs with them. Its parse process is milestone 8's next task. The [stand-in worker](contract.md#the-api-and-the-stand-in-worker), which tests the API before there is a worker, does the part of the worker's work that a job's life needs, with the same scripts. A change to the layout changes this page and all of them in the same pull request, as a change to the HTTP interface changes [`contracts/`](../contracts/) first. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
 The store is one server. Its transactions and scripts span several keys, which Redis Cluster would put in different slots.
 
@@ -165,6 +165,8 @@ Handing back, like touching with the count set back, takes one off each time it 
 ### Giving a job up
 
 `dead_letter_job.lua` does it in one step, and only if the entry is still pending for the consumer that calls it, so that a worker that has lost its entry cannot fail the job its successor is running. Otherwise it answers `lost` and writes nothing.
+
+The script writes the dead-letter entry first, so a key `slm-ocr:jobs:dead` that holds something other than a stream leaves the job as it was. That is a fault of the deployment, not of the job: a worker does not start over such a key, and one that meets it while running hands the job back and stops, naming the key.
 
 | The job's record | What happens | Answer |
 |---|---|---|

@@ -9,6 +9,7 @@ from collections.abc import Iterator
 
 import pytest
 
+from loop_support import Engine, running_engine
 from valkey_support import client_of, require_docker, running_valkey
 from worker_support import MAXMEMORY, Server
 
@@ -30,3 +31,10 @@ def valkey(valkey_url: str) -> Iterator[Server]:
         server.flushall()
         yield server
         server.config_set("maxmemory", MAXMEMORY)
+
+
+@pytest.fixture
+def engine() -> Iterator[Engine]:
+    """A stand-in engine that answers ``/health`` as the test says."""
+    with running_engine() as running:
+        yield running

@@ -824,6 +824,35 @@ async def test_a_readiness_request_that_hangs_is_abandoned_at_the_timeout() -> N
     assert raised.value.attempts == 1
 
 
+@pytest.mark.parametrize(
+    ("outcome", "why"),
+    [
+        (httpx.Response(200), None),
+        (error(503), "status 503"),
+        (httpx.ConnectError("refused"), "ConnectError: refused"),
+        (httpx.ReadTimeout(""), "ReadTimeout"),
+    ],
+)
+async def test_one_readiness_question_says_why_the_engine_is_not_ready(
+    outcome: httpx.Response | Exception, why: str | None
+) -> None:
+    engine, time = ScriptedEngine(outcome), FakeTime()
+
+    async with client_for(engine, time) as client:
+        assert await client.ask_ready() == why
+
+    assert len(engine.requests) == 1
+    assert time.sleeps == []
+
+
+async def test_one_readiness_question_raises_what_waiting_cannot_mend() -> None:
+    async with client_for(ScriptedEngine(error(401)), FakeTime()) as client:
+        with pytest.raises(EngineRejectedError) as raised:
+            await client.ask_ready()
+
+    assert raised.value.status == 401
+
+
 # Modal answers a request that has run for 150 s with a 303 to the URL it was
 # sent to, with a query that names the running call (C61).
 FOLLOW_UP = "?__modal_function_call_id=fc-1"

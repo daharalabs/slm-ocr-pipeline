@@ -267,6 +267,33 @@ class JobStore:
             if cursor == b"0-0":
                 return None
 
+    async def deliveries(self, consumer: str, entry_id: str) -> int | None:
+        """How often the entry has been delivered, which counts its attempts
+        (C76), or ``None`` when ``consumer`` does not hold it, as on a server
+        that came back empty."""
+        try:
+            pending = cast(
+                "list[dict[str, int]]",
+                await self._client.xpending_range(
+                    self.keys.jobs,
+                    GROUP,
+                    min=entry_id,
+                    max=entry_id,
+                    count=1,
+                    consumername=consumer,
+                ),
+            )
+        except redis.ResponseError as error:
+            if not str(error).startswith("NOGROUP"):
+                raise
+            return None
+        return pending[0]["times_delivered"] if pending else None
+
+    async def dead_letter_type(self) -> str:
+        """The type of the dead-letter stream's key, ``none`` when there is no
+        such key."""
+        return cast("bytes", await self._client.type(self.keys.dead_letters)).decode()
+
     def _script(self, name: str) -> "Callable[..., Awaitable[object]]":
         """The script of ``lua/`` named ``name``, to be called with its ``keys``
         and ``args``. ``register_script`` is not used: it answers a script the
