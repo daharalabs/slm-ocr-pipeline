@@ -159,7 +159,7 @@ The shipped [recogniser profiles](#recogniser-profiles) run unchanged, and the e
 - **Where GLM-OCR's conversion comes from.** Its repository records no source revision. That it was converted from the weights of the pinned revision is inferred, because they have not changed since the first upload.
 - **The image path.** llama.cpp decodes and preprocesses images its own way, and runs on Apple's Metal through its own kernels.
 - **The chat templates.** Qwen 3.5's GGUF file embeds the template of the recogniser's pinned revision. GLM-OCR's does not: the one in its file has no tool calling and no thinking switch. For the request the pipeline sends, this engine's rendering of the two differs by one line break, at the end of the prompt: the pinned template ends it after `<|assistant|>`, the embedded one does not. The embedded one is used.
-- **The engine's own settings.** It runs two slots, has its built-in chat app and its slots endpoint off, answers browser requests from this machine's own origin only, and is run offline.
+- **The engine's own settings.** It runs two slots, has its built-in chat app and its slots endpoint off, answers browser requests from the engine's own origin only, and downloads no model files (`--offline`).
 
 ## Recogniser profiles
 

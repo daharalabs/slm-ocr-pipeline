@@ -102,8 +102,8 @@ arm64 of release b13681, llama-b13681-bin-macos-arm64.tar.gz:
     https://github.com/ggml-org/llama.cpp/releases/tag/b13681
     sha256:7394369cf68fb72757fe7308c6a0546b1f764e6f152010f68e0888e8ee02f1fd
 
-Third-party code is compiled into the build, and its `llama licenses` command
-prints the notices:
+Third-party code is compiled into the build. Among it, with the notices that
+the build's `llama licenses` command prints:
 
   - BoringSSL, Apache License, Version 2.0
   - Wuffs, MIT License or Apache License, Version 2.0
@@ -111,6 +111,11 @@ prints the notices:
   - JSON for Modern C++ (nlohmann/json), MIT License
   - shaderc with SPIRV-Tools, Apache License, Version 2.0, with glslang's BSD,
     MIT and NVIDIA notices
+
+and, with no notice in that command's output:
+
+  - stb_image, by Sean Barrett and others, public domain or MIT License
+  - subprocess.h, by sheredom, public domain
 
 GLM-OCR in GGUF form: the model is GLM-OCR by zai-org, MIT License, and the
 conversion is by ggml-org, llama.cpp's own organisation on Hugging Face.
