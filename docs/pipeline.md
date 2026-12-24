@@ -126,7 +126,7 @@ just fetch-models             # the layout model, once
 just mac-engine glm-ocr       # or: just mac-engine qwen3.5-4b
 ```
 
-`just mac-engine` stays in the foreground until Ctrl-C, listening on `127.0.0.1:18080` only. On its first run it downloads the engine and the profile's weights into `~/.cache/slm-ocr/mac-engine/`. On each run it checks the size and SHA-256 of every file before using it and unpacks the engine afresh, and anything but macOS on arm64 is refused before a download. Deleting that directory removes all of it.
+`just mac-engine` stays in the foreground until Ctrl-C, listening on `127.0.0.1:18080` only. On its first run it downloads the engine and the profile's weights into `~/.cache/slm-ocr/mac-engine/`. On each run it checks the size and SHA-256 of every file before using it and unpacks the engine afresh, and anything but macOS on arm64 is refused before a download. Stop one engine before starting another: both profiles use the same port and the same unpacked copy. Deleting that directory removes all of it.
 
 The downloads need this much disk, and the unpacked engine a little more:
 
@@ -158,7 +158,7 @@ The shipped [recogniser profiles](#recogniser-profiles) run unchanged, and the e
 - **The weights.** GLM-OCR's text model is cast from bfloat16 to float16 and its vision projector is quantised to 8 bits, the only projector that repository offers. Qwen 3.5 4B is converted at bfloat16. The measured engines run the original weights.
 - **Where GLM-OCR's conversion comes from.** Its repository records no source revision. That it was converted from the weights of the pinned revision is inferred, because they have not changed since the first upload.
 - **The image path.** llama.cpp decodes and preprocesses images its own way, and runs on Apple's Metal through its own kernels.
-- **GLM-OCR's chat template.** The one embedded in the GGUF file is not the one at the recogniser's pinned revision: it has no tool calling and no thinking switch. For the request the pipeline sends, this engine's rendering of the two differs by one line break, at the end of the prompt: the pinned template ends it after `<|assistant|>`, the embedded one does not. The embedded one is used.
+- **The chat templates.** Qwen 3.5's GGUF file embeds the template of the recogniser's pinned revision. GLM-OCR's does not: the one in its file has no tool calling and no thinking switch. For the request the pipeline sends, this engine's rendering of the two differs by one line break, at the end of the prompt: the pinned template ends it after `<|assistant|>`, the embedded one does not. The embedded one is used.
 - **The engine's own settings.** It runs two slots, has its built-in chat app and its slots endpoint off, answers browser requests from this machine's own origin only, and is run offline.
 
 ## Recogniser profiles
