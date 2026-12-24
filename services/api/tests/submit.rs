@@ -209,11 +209,12 @@ async fn the_type_is_judged_by_content_not_by_name_or_media_type() {
     }
 }
 
-/// A quoted string may hold any byte from 0x80 up (RFC 9110, section 5.6.4),
-/// so a file name need not be UTF-8: one in Latin-1 makes a file part like any
-/// other.
+/// A file part is one with a `filename` parameter, its name in any case
+/// (RFC 9110, section 5.6.6). A quoted string may hold any byte from 0x80 up
+/// (section 5.6.4), so the file name need not be UTF-8: one in Latin-1 makes a
+/// file part like any other.
 #[tokio::test]
-async fn a_file_name_that_is_not_utf_8_still_makes_the_part_a_file() {
+async fn a_part_with_a_filename_parameter_is_a_file() {
     let Some(api) = api().await else {
         return;
     };
@@ -224,9 +225,21 @@ async fn a_file_name_that_is_not_utf_8_still_makes_the_part_a_file() {
         b"; filename=\"\x80\xff\"",
         // Behind a quoted quote and a `;` of the name's own.
         b"; filename=\"a \\\"scan\\\"; \xe9.png\"",
+        // With a `=` of its own.
+        b"; filename=\"a=b\xe9.png\"",
         // Unquoted, as some older clients send it.
         b"; filename=scan\xe9.png",
         b"; note=\"\xe9\" ; filename = \"scan.png\"",
+        // Ending in an escaped backslash, which leaves the last quote to close
+        // the string.
+        b"; filename=\"dir\\\\\"",
+        b"; filename=\"dir\xe9\\\\\"",
+        // After the extended form of the same parameter.
+        b"; filename*=UTF-8''scan.png; filename=\"scan.png\"",
+        b"; filename*=UTF-8''scan.png; filename=\"scan\xe9.png\"",
+        b"; FileName=\"scan.png\"",
+        // With a space before the next parameter.
+        b"; filename=\"scan.png\" ; note=x",
     ] {
         api.clear().await;
         let part = field("document", bytes.clone()).with_parameters(parameters);
@@ -435,19 +448,24 @@ async fn a_request_without_a_document_file_part_is_missing_a_document() {
 }
 
 #[tokio::test]
-async fn a_part_whose_header_is_not_utf_8_and_names_no_file_is_a_field() {
+async fn a_part_without_a_filename_parameter_is_a_field() {
     let Some(api) = api().await else {
         return;
     };
     for parameters in [
         &b"; note=\"\xe9\""[..],
         // Inside a quoted value, so no parameter of its own.
+        b"; note=\"x filename=y\"",
         b"; note=\"; filename=\xe9\"",
+        // The same, after an escaped quote, which does not end the value.
+        b"; note=\"\\\"; filename=\xe9\"",
         // Another parameter, which RFC 7578 (section 4.2) rules out here.
+        b"; filename*=UTF-8''scan.png",
         b"; filename*=\"\xe9\"",
-        // No value, and a value whose quoted string does not end.
+        // No value, and values whose quoted string does not end.
         b"; filename; note=\xe9",
         b"; filename=\"scan\xe9.png",
+        b"; filename= \"scan.png",
     ] {
         let part = field("document", fixture("one-page.pdf")).with_parameters(parameters);
 
@@ -484,8 +502,9 @@ async fn a_file_name_that_is_not_utf_8_is_neither_logged_nor_echoed() {
 }
 
 /// The contract lets a target answer 400 `missing_document` to a request with a
-/// part header it cannot parse, and the API's multipart parser reads none that
-/// holds a control character other than the tab, whichever part it is of.
+/// part header that HTTP does not allow, and the API's multipart parser reads
+/// none that holds a control character other than the tab, whichever part it is
+/// of.
 #[tokio::test]
 async fn a_control_character_in_a_part_header_is_refused_as_the_contract_permits() {
     let Some(api) = api().await else {
@@ -503,6 +522,28 @@ async fn a_control_character_in_a_part_header_is_refused_as_the_contract_permits
 
         api.assert_refused(&answer, 400, "missing_document").await;
     }
+}
+
+/// The contract lets a target refuse a part with more headers than it accepts.
+/// The API's multipart parser reads 32, as `docs/api.md` says.
+#[tokio::test]
+async fn a_part_with_more_than_32_headers_is_refused_as_the_contract_permits() {
+    let Some(api) = api().await else {
+        return;
+    };
+    let bytes = fixture("one-page.pdf");
+    // `Content-Disposition`, `Content-Type` and `more` others, written in after
+    // the first.
+    let with = |more: usize| {
+        let others = "\r\nX-Other: 1".repeat(more);
+        document(bytes.clone()).with_parameters(others.as_bytes())
+    };
+
+    let answer = api.submit(&[with(31)]).await;
+    api.assert_refused(&answer, 400, "missing_document").await;
+
+    let answer = api.submit(&[with(30)]).await;
+    api.assert_accepted(&answer, &bytes).await;
 }
 
 #[tokio::test]
