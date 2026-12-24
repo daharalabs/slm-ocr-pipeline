@@ -133,6 +133,8 @@ jobs:
           SLM_OCR_REQUIRE_VALKEY: "1"
           # or if the checker is not there.
           SLM_OCR_REQUIRE_CHECKER: "1"
+          # Also measure as many checks at once as the runner has CPUs.
+          SLM_OCR_MEASURE_AT_ONCE: "1"
         run: just check-rust
 
       # The API process parses no document: the checker does, in a process of
