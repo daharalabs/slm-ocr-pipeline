@@ -1,6 +1,7 @@
 """Reading a job: ``GET /v1/jobs/{job_id}`` and ``GET /v1/jobs/{job_id}/result``."""
 
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import cast
 
@@ -99,6 +100,15 @@ def test_an_unfinished_job_has_no_result_yet(
     unfinished = [
         read for read in history.reads if not is_finished(read.job.json()["status"])
     ]
+    # How long the job stayed unfinished, and how often it was seen so, which a
+    # target's set-up for `--require-unfinished` rests on. Shown with `-rP`.
+    taken = datetime.fromisoformat(history.job["finished_at"]) - (
+        datetime.fromisoformat(history.job["created_at"])
+    )
+    print(
+        f"{len(unfinished)} of {len(history.reads)} reads found the job unfinished; "
+        f"it finished {taken.total_seconds():.3f} s after it was accepted"
+    )
     if not unfinished:
         reason = "the job was finished before it could be asked for its result"
         if pytestconfig.getoption("--require-unfinished"):

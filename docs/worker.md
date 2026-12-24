@@ -23,6 +23,8 @@ just worker
 
 The worker's parse process loads the layout model, so `just fetch-models` comes first. `just worker` sets the pipeline's three required variables for the simulator, and `WORKER_MAX_RESULT_BYTES` to 2 MiB, which [fits the memory of that Valkey](job-store.md#unfinished-jobs-are-limited) with the limits `just serve-api` sets. A variable that is already set is kept.
 
+**With the API.** `just serve-api` in another terminal takes documents and queues their jobs for the worker, which shares its job store: [running the contract suite against the two](contract.md#the-api-and-the-worker) is the way to see a document go through both. The API and the worker are [given the same](job-store.md#what-the-api-and-the-worker-are-given-alike) server, key prefix and job TTL, and `SLM_OCR_MAX_PAGES` is the worker's side of the API's `API_PAGE_LIMIT`.
+
 ## How a job moves through the worker
 
 One event loop does the worker's own input and output: a coroutine that reads the job stream, one for each job in hand, and one each for the heartbeats, the engine's readiness and the tidying of the consumer group. The document is parsed outside it.
