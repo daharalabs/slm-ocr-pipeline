@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Version | v1.1 — 2026-12-23 (two tracks after milestone 3) |
+| Version | v1.2 — 2026-12-24 (optional Mac smoke test added to milestone 4's scope) |
 | Order agreed | 2026-11-16 (decision D29 defines "done"); two tracks agreed 2026-12-23 |
 
 The order keeps GPU spend late and produces measured results early. Each milestone is a shippable increment and ends with a tagged release.
