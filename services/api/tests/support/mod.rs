@@ -322,6 +322,17 @@ pub fn real_checker() -> Option<PathBuf> {
     found
 }
 
+/// Whether there is a process with this ID.
+#[cfg(unix)]
+pub fn exists(process: &str) -> bool {
+    Command::new("kill")
+        .args(["-0", process])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
 /// The root of the repository.
 pub fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")

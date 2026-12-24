@@ -191,6 +191,7 @@ fn a_refusal_is_answered_with_the_contracts_status() {
 #[cfg(unix)]
 mod stand_ins {
     use super::*;
+    use support::exists;
 
     /// The stand-in `name`, linked into a directory of its own, where it leaves
     /// what it records.
@@ -203,13 +204,25 @@ mod stand_ins {
         link
     }
 
-    fn exists(process: &str) -> bool {
-        Command::new("kill")
-            .args(["-0", process])
-            .stderr(std::process::Stdio::null())
-            .status()
-            .unwrap()
-            .success()
+    /// The stand-in that dies by the signal `name`.
+    fn killed_by(name: &str) -> PathBuf {
+        let link = scratch().join(format!("killed-by-{name}"));
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/checkers/killed-by");
+        std::os::unix::fs::symlink(script, &link).unwrap();
+        link
+    }
+
+    /// Wait for `process` to be gone: the runtime reaps a killed child in its
+    /// own time. One that stays is killed here, so that a failure leaves none.
+    async fn assert_gone(process: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while exists(process) {
+            if Instant::now() >= deadline {
+                let _ = Command::new("kill").args(["-KILL", process]).status();
+                panic!("the checker is still running");
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     fn assert_unreadable(verdict: &Verdict) {
@@ -243,13 +256,66 @@ mod stand_ins {
         assert!(!exists(process.trim()), "the checker is still running");
     }
 
+    // As when a client goes away: the slot is free again at once, so the
+    // checker must not run on beside the next one.
     #[tokio::test]
-    async fn a_checker_killed_by_a_signal_refuses_the_document() {
-        let checker = checker(&stand_in("killed-by-signal"), &[]);
+    async fn a_check_that_is_dropped_leaves_no_process() {
+        let program = stand_in("never-ends");
+        let checker = checker(&program, &[]);
+        let process_file = program.with_file_name("pid");
+        // The process ID, once the stand-in has written the whole of it.
+        let started = async {
+            loop {
+                match std::fs::read_to_string(&process_file) {
+                    Ok(process) if process.ends_with('\n') => return process,
+                    _ => tokio::time::sleep(Duration::from_millis(10)).await,
+                }
+            }
+        };
 
-        let verdict = checker.check(b"a document").await.unwrap();
+        // The check is dropped as soon as its checker runs.
+        let process = tokio::select! {
+            verdict = checker.check(b"a document") => panic!("the check ended: {verdict:?}"),
+            process = started => process,
+        };
 
-        assert_unreadable(&verdict);
+        assert_gone(process.trim()).await;
+    }
+
+    // The cap on its CPU time, and the crashes a fault in a parser ends in.
+    #[tokio::test]
+    async fn a_checker_ended_by_its_cpu_cap_or_a_crash_refuses_the_document() {
+        for signal in ["XCPU", "SEGV", "BUS", "ABRT", "FPE", "ILL"] {
+            let checker = checker(&killed_by(signal), &[]);
+
+            let verdict = checker.check(b"a document").await;
+
+            assert!(
+                matches!(
+                    verdict,
+                    Ok(Verdict::Refused {
+                        code: Refusal::UnreadableDocument,
+                        ..
+                    })
+                ),
+                "SIG{signal}: {verdict:?}"
+            );
+        }
+    }
+
+    // As an out-of-memory killer's SIGKILL: it says nothing about the document.
+    #[tokio::test]
+    async fn a_checker_ended_by_another_signal_is_the_service_s_fault() {
+        for signal in ["KILL", "TERM"] {
+            let checker = checker(&killed_by(signal), &[]);
+
+            let error = checker.check(b"a document").await.expect_err("a verdict");
+
+            assert!(matches!(error, CheckError::Killed { .. }), "{error:?}");
+            let problem = Problem::for_check(&error);
+            assert_eq!(problem.status(), StatusCode::SERVICE_UNAVAILABLE, "{error}");
+            assert_eq!(problem.code(), Some("service_unavailable"), "{error}");
+        }
     }
 
     #[tokio::test]
@@ -344,7 +410,8 @@ mod stand_ins {
             PathBuf::from("/no/such/checker"),
             stand_in("exits-without-verdict"),
             stand_in("answers-something-else"),
-            stand_in("killed-by-signal"),
+            killed_by("SEGV"),
+            killed_by("KILL"),
         ] {
             let checker = checker(&program, &[]);
 

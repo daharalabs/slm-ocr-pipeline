@@ -16,7 +16,7 @@ curl -i http://127.0.0.1:8080/readyz
 
 `just valkey` runs the `valkey` service of [`compose.yaml`](../compose.yaml) on `127.0.0.1:16379`, which is where the API looks by default. `SLM_OCR_VALKEY_PORT` changes the port and `SLM_OCR_VALKEY_MAXMEMORY` the memory limit (512 MiB). The server has no password. Its port is published on the loopback interface only, but other containers on Docker's default bridge can reach it too. Ctrl-C stops it, and `docker compose --profile valkey rm --stop --force --volumes valkey` removes it and its data, and nothing else of the Compose project.
 
-On SIGTERM the API takes no more connections, finishes the requests in flight and exits with status 0. It waits for them `API_SHUTDOWN_TIMEOUT` seconds at most, 25 by default: what is still open then is dropped, the log says so, and the status is still 0. While it serves, no time limit applies to the head of a request, so a client that never ends one keeps its connection open. Windows, a development platform only, has no SIGTERM, and there Ctrl-C does the same.
+On SIGTERM or SIGINT (Ctrl-C) the API takes no more connections, finishes the requests in flight and exits with status 0. It waits for them `API_SHUTDOWN_TIMEOUT` seconds at most, 25 by default: what is still open then is dropped, a [check](#document-checks) still running among it, whose checker is killed, the log says so, and the status is still 0. A signal during [the check at startup](#the-check-at-startup) kills that checker and exits with status 0 too. While it serves, no time limit applies to the head of a request, so a client that never ends one keeps its connection open. Windows, a development platform only, has no signals, and there Ctrl-C does the same.
 
 ## Reading a job
 
@@ -47,7 +47,7 @@ The API starts whether or not the job store is there. Until it is, `/readyz` ans
 | Variable | Default | What it sets |
 |---|---|---|
 | `API_LISTEN_ADDR` | `127.0.0.1:8080` | Where the API listens, as `host:port` |
-| `API_SHUTDOWN_TIMEOUT` | 25 | The longest, in seconds, the requests in flight may take to finish after SIGTERM |
+| `API_SHUTDOWN_TIMEOUT` | 25 | The longest, in seconds, the requests in flight may take to finish after SIGTERM or SIGINT |
 | `API_REDIS_URL` | `redis://127.0.0.1:16379` | The job store's server: `redis://`, `valkey://` or `redis+unix://`. A password in the URL is used, and the URL is never logged. TLS is not built in, so `rediss://` is refused. |
 | `API_REDIS_POOL_SIZE` | 16 | The most connections to the job store |
 | `API_REDIS_POOL_TIMEOUT` | 5 | The longest, in seconds, getting a connection from the pool may take, waiting for a server that does not answer included; then 503 |
@@ -89,23 +89,26 @@ uv run --locked slm-ocr-check-document < document.pdf
 
 At most `API_MAX_CHECKS` checks run at once, and the time waited for a slot does not count. Each is bounded:
 
-- **Time.** The API kills a checker that has not ended `API_CHECK_TIMEOUT` seconds after it started. The checker also caps its own CPU time at the same number of seconds.
-- **Memory.** On Linux the checker caps its address space at 2 GiB before it reads, which every image up to the pixel limit fits in. Elsewhere it is not capped. It writes no core dump.
+- **Time.** The API kills a checker that has not ended `API_CHECK_TIMEOUT` seconds after it started. The checker also caps its own CPU time at the same number of seconds, with the hard limit a second above the soft one, so that the cap ends it with SIGXCPU and not with SIGKILL.
+- **Memory.** On Linux the checker caps its address space at 2 GiB before it reads, which every image up to the pixel limit fits in. Elsewhere it is not capped.
+
+So that a crash leaves no copy of the document, the checker limits the size of a core file to 0 and, on Linux, makes its process undumpable, so that no dump is written to a file or handed to the program that `core_pattern` names. On Windows, a development platform only, it has none of these limits.
 
 | A check ends with | What it comes to |
 |---|---|
 | A verdict of accepted | The document's page count |
 | A verdict of refused | The contract's code: 413, 415 or 422 |
 | No answer within the time limit | 422 `unreadable_document` |
-| Death by a signal, as a cap on CPU time or a fault in a parser ends it | 422 `unreadable_document` |
+| Death by SIGXCPU, from its cap on CPU time, or by a crash: SIGSEGV, SIGBUS, SIGABRT, SIGFPE or SIGILL | 422 `unreadable_document` |
+| Death by any other signal, such as the SIGKILL of an out-of-memory killer | 503 `service_unavailable`, and an error in the log |
 | An allocation over the address-space cap, which the checker answers itself | 422 `unreadable_document` |
 | Failing to start, ending without success, or answering something else | 503 `service_unavailable`, and an error in the log |
 
 The one way the API and the pipeline can differ is the caps: a document that needs more time or memory than a check may use is refused here, although the pipeline, which has neither cap, would parse it.
 
-A process per check costs Python's start-up each time, and an image at the pixel limit holds up to about 1.75 GiB while it is checked, so `API_MAX_CHECKS` also sets how much memory the API needs.
+A process per check costs Python's start-up each time, and an image at the pixel limit holds up to about 1.75 GiB while it is checked ([measured here](../plans/milestone-07-rust-api.md#the-checkers-start-up-and-memory-done-2026-12-24), with the hardware and versions), so `API_MAX_CHECKS` also sets how much memory the API needs.
 
-The checker is run outside the API's process group, so that Ctrl-C or a signal to the group does not refuse the documents of requests still in flight, and without `API_REDIS_URL`, which may hold a password. What it writes to standard error goes to the API's.
+The checker is run outside the API's process group, so that Ctrl-C or a SIGTERM to the group, on which the API drains, does not refuse the documents of requests still in flight, and without `API_REDIS_URL`, which may hold a password. What it writes to standard error goes to the API's.
 
 ### The check at startup
 

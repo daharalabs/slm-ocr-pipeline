@@ -1091,6 +1091,7 @@ dependencies = [
  "deadpool-redis",
  "jiff",
  "jsonschema",
+ "libc",
  "redis",
  "serde",
  "serde_json",

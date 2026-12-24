@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Deserialize;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::sync::Semaphore;
 
@@ -109,6 +109,15 @@ pub enum CheckError {
         /// Why not.
         source: io::Error,
     },
+    /// A signal ended it that neither its own cap on CPU time nor a crash
+    /// sends, as the SIGKILL of an out-of-memory killer.
+    #[error("the checker {program:?} was ended by signal {signal}, from outside it")]
+    Killed {
+        /// `API_CHECKER`.
+        program: String,
+        /// The signal's number.
+        signal: i32,
+    },
     /// It ended of its own accord and did not succeed.
     #[error("the checker {program:?} ended with {status}, without a verdict")]
     NoVerdict {
@@ -189,9 +198,9 @@ impl Checker {
     }
 
     /// Judge `document`, once a slot is free. The time limit starts with the
-    /// checker's process. A check that runs out of time, or whose process a
-    /// signal ends, as a cap or a fault in a parser does, refuses the document.
-    /// Dropping the future kills the process.
+    /// checker's process. A check that runs out of time, or whose process its
+    /// cap on CPU time or a crash ends, refuses the document. Dropping the
+    /// future kills the process.
     ///
     /// # Errors
     ///
@@ -259,19 +268,27 @@ impl Checker {
             // Its traceback, when it has one, goes where the API's own would.
             .stderr(Stdio::inherit())
             .kill_on_drop(true);
-        // Out of the API's process group, so that Ctrl-C, or a signal to the
-        // group, does not end the checks of the requests still in flight.
+        // Out of the API's process group, so that Ctrl-C, or a SIGTERM to the
+        // group, on which the API drains, does not end the checks of the
+        // requests still in flight. What is still running when the API exits
+        // is dropped with it, and so killed.
         #[cfg(unix)]
         command.process_group(0);
         command
     }
 
     fn judge(&self, status: ExitStatus, answer: &[u8]) -> Result<Verdict, CheckError> {
+        let program = || self.program.clone();
         if let Some(signal) = signal_of(status) {
+            if !is_the_document_s_doing(signal) {
+                return Err(CheckError::Killed {
+                    program: program(),
+                    signal,
+                });
+            }
             tracing::warn!(signal, "a check was ended by a signal");
             return Ok(unreadable("checking the document ended the checker"));
         }
-        let program = || self.program.clone();
         if !status.success() {
             return Err(CheckError::NoVerdict {
                 program: program(),
@@ -304,19 +321,22 @@ async fn converse(child: &mut Child, document: &[u8]) -> io::Result<(ExitStatus,
         // Closed, so that the checker sees where the document ends.
         drop(stdin);
     };
-    let receive = async move {
-        let mut answer = Vec::new();
-        (&mut stdout)
-            .take(MAX_ANSWER + 1)
-            .read_to_end(&mut answer)
-            .await?;
-        // Drained, so that a checker that says too much is not held by a full
-        // pipe until it runs out of time.
-        tokio::io::copy(&mut stdout, &mut tokio::io::sink()).await?;
-        io::Result::Ok(answer)
-    };
-    let ((), answer) = tokio::join!(send, receive);
+    let ((), answer) = tokio::join!(send, read_answer(&mut stdout));
     Ok((child.wait().await?, answer?))
+}
+
+/// Read `source` to its end, keeping it only as far as just past
+/// [`MAX_ANSWER`], so that what a checker says is never held in memory whole.
+async fn read_answer(source: &mut (impl AsyncRead + Unpin)) -> io::Result<Vec<u8>> {
+    let mut answer = Vec::new();
+    (&mut *source)
+        .take(MAX_ANSWER + 1)
+        .read_to_end(&mut answer)
+        .await?;
+    // Drained, so that a checker that says too much is not held by a full
+    // pipe until it runs out of time.
+    tokio::io::copy(source, &mut tokio::io::sink()).await?;
+    Ok(answer)
 }
 
 /// The signal that ended the process, if one did.
@@ -329,4 +349,37 @@ fn signal_of(status: ExitStatus) -> Option<i32> {
 #[cfg(not(unix))]
 fn signal_of(_: ExitStatus) -> Option<i32> {
     None
+}
+
+/// Whether the signal that ended a checker is the document's doing: SIGXCPU,
+/// which the checker's cap on CPU time sends, or one a crash ends in, as a fault
+/// in a parser does. Any other comes from outside, as the SIGKILL of an
+/// out-of-memory killer does, and says nothing about the document.
+#[cfg(unix)]
+fn is_the_document_s_doing(signal: i32) -> bool {
+    use libc::{SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGSEGV, SIGXCPU};
+
+    [SIGXCPU, SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL].contains(&signal)
+}
+
+#[cfg(not(unix))]
+fn is_the_document_s_doing(_: i32) -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // No verdict shows this, as more than a verdict is none at any length: it
+    // is about the memory a checker can make the API hold.
+    #[tokio::test]
+    async fn an_answer_is_kept_only_just_past_the_longest_and_heard_to_its_end() {
+        let mut source = tokio::io::repeat(b'x').take(1_000_000);
+
+        let answer = read_answer(&mut source).await.unwrap();
+
+        assert_eq!(answer.len(), 64 * 1024 + 1);
+        assert_eq!(source.limit(), 0, "not all of it was taken from the pipe");
+    }
 }
