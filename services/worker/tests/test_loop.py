@@ -816,6 +816,7 @@ def test_a_count_set_back_twice_is_set_back_once(
             assert deliveries(valkey) == [2]
             gate.set()
             await until(lambda: status(valkey) == "succeeded")
+            await until(lambda: ended(metrics) == {"succeeded": 1})
 
     play(scenario())
 
@@ -868,6 +869,7 @@ def test_a_hand_back_being_retried_is_given_up_once_the_entry_is_taken_on_again(
             assert pending(valkey)[0][2] < 300_000
             second.set()
             await until(lambda: status(valkey) == "partial")
+            await until(lambda: ended(metrics) == {"partial": 1})
         assert parser.ended == []
 
     play(scenario())

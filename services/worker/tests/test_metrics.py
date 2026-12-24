@@ -121,7 +121,8 @@ def test_attempts_are_counted_by_how_they_ended(
         config = settings(valkey_url, engine, WORKER_SHUTDOWN_TIMEOUT="1")
         async with working(config, parser, metrics=metrics) as running:
             await until(lambda: drained(valkey))
-            assert read(metrics, "attempts_running") == 0
+            # The job store has each job's end before the worker reads its reply.
+            await until(lambda: read(metrics, "attempts_running") == 0)
             assert read(metrics, "engine_ready") == 1
             parser.hold("held")
             submit(valkey, "held")
@@ -239,6 +240,7 @@ def test_a_job_with_nothing_left_to_do_is_counted_as_gone(
             valkey.delete(record("during"))
             gate.set()
             await until(lambda: drained(valkey))
+            await until(lambda: ended(metrics) == {"gone": 3})
 
     play(scenario())
 
@@ -260,6 +262,7 @@ def test_an_entry_delivered_too_often_of_a_finished_job_is_counted_as_gone(
         config = settings(valkey_url, engine, WORKER_MAX_ATTEMPTS="1")
         async with working(config, ScriptedParser(), metrics=metrics):
             await until(lambda: drained(valkey))
+            await until(lambda: ended(metrics) == {"gone": 1})
 
     play(scenario())
 
@@ -401,6 +404,7 @@ def test_a_job_handed_back_after_its_parse_and_taken_on_again_counts_twice(
             assert read(metrics, "engine_ready") == 0
             engine.status = 200
             await until(lambda: status(valkey) == "partial")
+            await until(lambda: read(metrics, "attempts_running") == 0)
 
     play(scenario())
 
