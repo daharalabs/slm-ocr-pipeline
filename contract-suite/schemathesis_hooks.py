@@ -4,9 +4,8 @@ The schema of the ``document`` part has no type, so Schemathesis would send it a
 a plain field, which every target refuses, and it cannot make a PDF, PNG or JPEG
 in any case: no submission would get a job, and no job would be read. This says,
 for the copy of the document it loads, that the part is a file, and what to fill
-it with. It also says which reads follow a submission, and keeps the name of a
-generated field to what a part's header may hold. Loaded through
-``schemathesis.toml``.
+it with. It also keeps the name of a generated field to what a part's header may
+hold. Loaded through ``schemathesis.toml``.
 """
 
 from pathlib import Path
@@ -30,20 +29,10 @@ _FIXTURES = [
 ]
 _DOCUMENT_TYPE = "application/x-contract-document"
 
-# The job of an accepted submission is what the two reads are of. Without this,
-# Schemathesis works that out from `Location`, which it can follow only as a
-# path from the root; the contract also allows a relative reference.
-_READS_OF_A_JOB = {
-    operation: {
-        "operationId": operation,
-        "parameters": {"job_id": "$response.body#/job_id"},
-    }
-    for operation in ("getJob", "getJobResult")
-}
-
 # A field's name goes into its part's header, where HTTP allows no control
-# character but the tab (RFC 9110, section 5.5). The API answers a body with one
-# 400, which the contract does not settle (issue #101), so none is sent.
+# character but the tab (RFC 9110, section 5.5). The contract lets a target
+# answer a header with one 400, as the API does, which would fail the check that
+# valid requests are accepted, so none is sent.
 _NOT_IN_A_HEADER = str.maketrans(
     dict.fromkeys(map(chr, [*range(0, 9), *range(10, 32), 127]), "_")
 )
@@ -61,7 +50,6 @@ def before_load_schema(
     context: schemathesis.HookContext, raw_schema: dict[str, Any]
 ) -> None:
     submission = raw_schema["paths"]["/v1/jobs"]["post"]
-    submission["responses"]["202"]["links"] = _READS_OF_A_JOB
     content = submission["requestBody"]["content"]["multipart/form-data"]
     content["schema"]["properties"]["document"]["contentMediaType"] = (
         "application/octet-stream"

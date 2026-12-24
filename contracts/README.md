@@ -20,6 +20,7 @@ Python code reads and writes a result with the types in [`slm_ocr.result`](../co
 The document is written by hand and implementations are tested against it ([ADR 0006](../docs/adr/0006-contracts-are-written-first.md)). Its `info.version` is the version of the HTTP interface, which has [its own versioning policy](#the-http-interface).
 
 - **One document.** A submission has exactly one part named `document`. More than one is 400 `multiple_documents`.
+- **Part headers.** A target may answer 400 `missing_document` to a request with a part header that HTTP does not allow, such as one holding a control character (U+0000 to U+001F, other than the tab, or U+007F), which [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-5.6.4) does not let a sender put there, or with a part whose headers are more or longer than it accepts. It need not: the in-memory implementation accepts a control character. A sender can percent-encode such a character in a file name ([RFC 7578](https://www.rfc-editor.org/rfc/rfc7578#section-2), section 2).
 - **Signature.** The type is judged by the first bytes of the document, at offset 0: `%PDF-`, the 8-byte PNG signature, or `FF D8 FF`. A PDF has no wider window.
 - **Encrypted PDFs.** A PDF that needs a password to open is 422 `unreadable_document`. One encrypted with only an owner password, which restricts printing or copying, is accepted like any other PDF.
 - **Pixels.** An image of more than 89,478,485 pixels, its width times its height, is 422 `unreadable_document`, however small it is as a file. A target may also answer it for an image within that limit that has a side too long to decode: a PNG more than 33,554,424 pixels wide, or a JPEG more than 65,500 pixels wide or high.
@@ -77,7 +78,7 @@ The `info.version` of [`openapi.yaml`](openapi.yaml) is a semantic version too, 
 - **Additive**, raising the minor version: a new optional response member, a new optional request field or header, a new operation, and a new error `code`. A client treats a `code` it does not know by its HTTP status, and ignores a member it does not know.
 - **Breaking**, needing a new `/vN` prefix: removing or renaming anything, a new job `status`, or a new major version of the result (`result.v2`).
 - A new minor version of `result.v1` raises the minor `info.version`.
-- **A new limit** that refuses documents an earlier version accepted raises the minor `info.version`, as 1.1.0 did with the limits on pixels and pages.
+- **A new limit** on documents or on the number and length of a part's headers, or **a new permission to refuse a request that is not well formed**, raises the minor `info.version`, as 1.1.0 did with its limits on pixels and pages, and 1.2.0 with part headers that HTTP does not allow or that pass the target's limits on them.
 
 ## Element types
 

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: slm-ocr-pipeline
-  version: 1.1.0
+  version: 1.2.0
   summary: Submit a document, read its job, read its result.
   description: |
     The HTTP side of the contract that both targets satisfy. A document is a PDF
@@ -28,11 +28,12 @@ info:
     **Versioning.** `info.version` is a semantic version, and its major version
     is the `/v1` path prefix. A new optional response member, a new optional
     request field or header, a new operation and a new error `code` are
-    additive: each raises the minor version. So does a new limit that refuses
-    documents an earlier version accepted. Removing or renaming anything, a
-    new job `status` and a new major version of the result (`result.v2`) are
-    breaking: they need a new `/vN` prefix. A new minor version of
-    `result.v1` raises the minor version here.
+    additive: each raises the minor version. So does a new limit on documents
+    or on the number and length of a part's headers, or a new permission to
+    refuse a request that is not well formed. Removing
+    or renaming anything, a new job `status` and a new major version of the
+    result (`result.v2`) are breaking: they need a new `/vN` prefix. A new
+    minor version of `result.v1` raises the minor version here.
 
     **Retention.** A job and its result are kept for a limited time, after which
     both reads answer 404. This version does not fix how long.
@@ -87,7 +88,9 @@ paths:
                     The document, as a file part: one with a `filename` in its
                     `Content-Disposition`. Any name will do, because it is never
                     used, and so will any declared media type. Other fields are
-                    ignored.
+                    ignored. The one exception, for this part and the others, is
+                    a part header that a target may refuse: see the 400
+                    response.
       responses:
         "202":
           description: The document was accepted and its job is queued.
@@ -106,6 +109,13 @@ paths:
                 $ref: "#/components/schemas/JobAccepted"
               examples:
                 queued: {externalValue: examples/http/job-accepted.json}
+          links:
+            getJob:
+              operationId: getJob
+              parameters: {job_id: "$response.body#/job_id"}
+            getJobResult:
+              operationId: getJobResult
+              parameters: {job_id: "$response.body#/job_id"}
         "400":
           $ref: "#/components/responses/NotOneDocument"
         "413":
@@ -187,9 +197,12 @@ components:
       description: >-
         The request does not carry exactly one document. `missing_document`:
         it has no `document` file part, which includes a request that is not
-        `multipart/form-data` or cannot be parsed as it. `multiple_documents`:
-        it has more than one part named `document`, whatever each of them
-        holds.
+        `multipart/form-data` or cannot be parsed as it. A target may also
+        answer it to a request with a part header that HTTP does not allow,
+        such as one holding a control character (U+0000 to U+001F, other than
+        the tab, or U+007F), or with a part whose headers are more or longer
+        than it accepts, whichever part that is. `multiple_documents`: it has
+        more than one part named `document`, whatever each of them holds.
       content:
         application/problem+json:
           schema:
