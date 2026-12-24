@@ -23,8 +23,15 @@ from slm_ocr_contract.outcomes import Outcome, example_results
 
 logger = logging.getLogger(__name__)
 
-# The worker's scripts, which the API's tests hold to the layout.
-_SCRIPTS = Path(__file__).resolve().parents[4] / "services" / "api" / "lua"
+# The worker's scripts, which the API's and the worker's tests hold to the layout.
+_SCRIPTS = (
+    Path(__file__).resolve().parents[4]
+    / "services"
+    / "worker"
+    / "src"
+    / "slm_ocr_worker"
+    / "lua"
+)
 # The consumer group the workers read the job stream through.
 _GROUP = "workers"
 _FAILURE = "The stand-in worker was started to fail every job."

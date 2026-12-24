@@ -2,7 +2,7 @@
 # development tools and carries the configuration every member shares.
 
 [tool.uv.workspace]
-members = ["core", "contract-suite", "targets/modal"]
+members = ["core", "contract-suite", "services/worker", "targets/modal"]
 
 [dependency-groups]
 dev = [
@@ -28,6 +28,8 @@ src = [
   "core/tests",
   "contract-suite/src",
   "contract-suite/tests",
+  "services/worker/src",
+  "services/worker/tests",
   "targets/modal/src",
   "targets/modal/tests",
   "scripts",
@@ -68,13 +70,20 @@ select = [
 "docs/assets/readme_assets.py" = ["E501"]
 
 [tool.pyright]
-include = ["core", "contract-suite", "scripts", "targets/modal", "docs/assets"]
+include = [
+  "core",
+  "contract-suite",
+  "services/worker",
+  "scripts",
+  "targets/modal",
+  "docs/assets",
+]
 # Resolve slm_ocr from the project environment even when pyright is started
 # outside `uv run`, for example by an editor.
 venvPath = "."
 venv = ".venv"
 # As pytest's `pythonpath`: the shared test support modules.
-extraPaths = ["core/tests", "docs/assets", "scripts"]
+extraPaths = ["core/tests", "docs/assets", "scripts", "services/worker/tests"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 
@@ -83,13 +92,14 @@ minversion = "9.2"
 testpaths = [
   "core/tests",
   "contract-suite/tests",
+  "services/worker/tests",
   "scripts/tests",
   "targets/modal/tests",
   "docs/assets/tests",
 ]
 # Lets tests import the shared support modules that sit beside them, the README
 # figure generator and the scripts.
-pythonpath = ["core/tests", "docs/assets", "scripts"]
+pythonpath = ["core/tests", "docs/assets", "scripts", "services/worker/tests"]
 markers = [
   "simulator: needs the engine simulator, which runs in Docker; added to every test that uses the fixture",
   "layout_model: needs the layout model's weights (just fetch-models); added to every test that uses the fixture",
@@ -108,7 +118,7 @@ filterwarnings = ["error"]
 
 [tool.coverage.run]
 branch = true
-source = ["slm_ocr", "slm_ocr_contract", "slm_ocr_modal"]
+source = ["slm_ocr", "slm_ocr_contract", "slm_ocr_modal", "slm_ocr_worker"]
 # The contract suite runs only against a target, under `just contract`.
 omit = ["*/slm_ocr_contract/suite/test_*.py", "*/slm_ocr_contract/suite/conftest.py"]
 
