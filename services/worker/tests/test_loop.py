@@ -726,6 +726,32 @@ def test_an_engine_back_while_a_job_is_handed_back_takes_it_up_again(
     assert drained(valkey)
 
 
+def test_a_count_that_cannot_be_read_as_an_entry_is_taken_back_is_asked_again(
+    valkey: Server, valkey_url: str, engine: Engine
+) -> None:
+    submit(valkey)
+    valkey.xgroup_create(STREAM, "workers", id="0")
+    taken_by(valkey, "dead")
+    idle_for(valkey, only_entry(valkey), "dead", 400)
+
+    async def scenario() -> None:
+        parser = ScriptedParser()
+        gate = parser.hold("job-1")
+        config = settings(valkey_url, engine, WORKER_CLAIM_IDLE="300")
+        async with working(config, parser, store_class=Rigged) as running:
+            store = rigged(running)
+            store.failing["deliveries"] = redis.ConnectionError("gone")
+            await until(lambda: store.calls.count("deliveries") >= 2)
+            del store.failing["deliveries"]
+            await until(lambda: parser.parsed)
+            # Taken once, not left to be taken back and counted again.
+            assert deliveries(valkey) == [2]
+            gate.set()
+            await until(lambda: status(valkey) == "succeeded")
+
+    play(scenario())
+
+
 # The reply is lost after the script has run, so the call is made again.
 def test_a_hand_back_made_twice_takes_no_more_than_the_attempt_off_the_count(
     valkey: Server, valkey_url: str, engine: Engine

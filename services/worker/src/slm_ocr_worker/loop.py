@@ -318,7 +318,13 @@ class Worker:
             # A new entry has been delivered once.
             return None if entry is None else (entry, 1)
         logger.info("an entry was taken back", extra=_about(entry))
-        attempts = await self._store.deliveries(self.consumer, entry.id)
+        # Asked until it is answered: left unread, the entry would wait to be
+        # taken back again, and be counted for it. A stop's deadline ends this.
+        attempts = await self._retrying(
+            lambda: self._store.deliveries(self.consumer, entry.id),
+            give_up=lambda: False,
+            about=_about(entry),
+        )
         return None if attempts is None else (entry, attempts)
 
     async def _accept(self, entry: Entry, attempts: int) -> None:
@@ -805,7 +811,11 @@ class Worker:
     async def _end(self, held: _Held) -> None:
         """End the attempt of ``held``, and hand its entry back."""
         held.work.cancel()
-        await asyncio.wait([held.work])
+        try:
+            await asyncio.wait([held.work])
+        except asyncio.CancelledError:  # By the deadline of the stop.
+            self._not_handed_back(held, TimeoutError())
+            raise
         # One that ended by itself has seen to its entry.
         if held.work.cancelled() and not held.lost:
             await self._hand_back(held)

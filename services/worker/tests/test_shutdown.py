@@ -366,6 +366,38 @@ def test_a_stop_hands_back_no_entry_that_another_worker_has(
     assert holders(valkey) == ["other"]
 
 
+def test_an_attempt_that_is_too_slow_to_end_is_left_and_said_to_be(
+    valkey: Server,
+    valkey_url: str,
+    engine: Engine,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class Stubborn(ScriptedParser):
+        async def parse(self, job_id: str, document: bytes) -> Attempt:
+            try:
+                return await super().parse(job_id, document)
+            except asyncio.CancelledError:
+                await asyncio.sleep(30)
+                raise
+
+    submit(valkey)
+
+    async def scenario() -> None:
+        parser = Stubborn()
+        parser.hold("job-1")
+        config = settings(valkey_url, engine, WORKER_SHUTDOWN_TIMEOUT="1")
+        async with working(config, parser) as running:
+            await until(lambda: parser.parsed)
+            running.stop.request()
+            async with asyncio.timeout(BOUND):
+                await running.task
+
+    play(scenario())
+
+    assert "the entry could not be handed back" in caplog.messages
+    assert deliveries(valkey) == [1]
+
+
 def test_an_order_to_stop_while_the_job_store_is_away_at_startup_is_obeyed(
     valkey: Server, valkey_url: str, engine: Engine
 ) -> None:
