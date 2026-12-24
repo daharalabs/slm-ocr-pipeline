@@ -20,7 +20,7 @@ Tasks run in the order of the table, with these exceptions. 7.1 and 7.2 do not d
 | 7.4 Reading a job | #69 | 7.3, 7.5 | Done (#93) |
 | 7.5 Submitting a document | #70 | 7.4 | Done (#97) |
 | 7.6 The stand-in worker and the contract suite against the API | #71 | — | Done (#98) |
-| 7.7 Close the milestone | #73 | — | Not started |
+| 7.7 Close the milestone | #73 | — | Done (#104) |
 
 Two other issues were fixed in the milestone: #95 (#96) and #101 (#102).
 

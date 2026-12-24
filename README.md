@@ -225,7 +225,7 @@ Downloads PP-DocLayoutV3's ONNX export, about 130 MB, from a URL pinned to a rev
 just check
 ```
 
-Lint, strict type-checking and tests, Python then Rust: the same gate CI runs. It changes no tracked files. With Docker running and the layout model fetched, no test is skipped.
+Lint, strict type-checking and tests, Python then Rust: the same gate CI runs. It changes no tracked files. With Docker running and the layout model fetched, no test is skipped on Linux; elsewhere only the few tests of Linux-only process limits are.
 
 <img alt="A terminal running the two halves of just check: cargo fmt, clippy and cargo test over the Rust workspace, then ruff, pyright and pytest over the Python packages, ending with the coverage report and every test passed. Played back ten times faster than it ran." src="docs/assets/terminal/check.gif" width="100%">
 

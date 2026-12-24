@@ -555,8 +555,8 @@ def load_sources() -> Sources:
                 entry.get("release"),
             )
         )
-    numbered = [m.number for m in milestones]
-    if sorted(status) != numbered:
+    milestone_numbers = [m.number for m in milestones]
+    if sorted(status) != milestone_numbers:
         raise BuildError("showcase.toml: milestones differ from plans/02-milestones.md")
 
     layout = data["tracks"]
@@ -565,7 +565,7 @@ def load_sources() -> Sources:
     )
     placed = [*layout["before"], *layout["after"]]
     placed += [n for track in tracks for n in track.milestones]
-    if sorted(placed) != numbered:
+    if sorted(placed) != milestone_numbers:
         raise BuildError("showcase.toml [tracks]: each milestone must appear once")
     for track in tracks:
         if sum(status[n]["status"] == "current" for n in track.milestones) > 1:
