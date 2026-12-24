@@ -102,7 +102,7 @@ Four limits are fixed: a new connection to the job store may take 5 s, the check
 
 ## Document checks
 
-The API never parses a **document** itself. For each one it runs the **checker**, `slm-ocr-check-document` (`API_CHECKER`), in a process of its own, which opens the document with the pipeline's own [`open_document`](../core/src/slm_ocr/pipeline/documents.py) and exits. So the API and the worker judge a document with the same code, and give the same verdict and page count when both are installed from the same `uv.lock` and given the same page limit. Every [submission](#submitting-a-document) of one document within the size limit runs it once, as does [the start of the API](#the-check-at-startup).
+The API never parses a **document** itself. For each one it runs the **checker**, `slm-ocr-check-document` (`API_CHECKER`), in a process of its own, which opens the document with the pipeline's own [`open_document`](../core/src/slm_ocr/pipeline/documents.py) and exits. So the API and the worker judge a document with the same code, and give the same verdict and page count when both are installed from the same `uv.lock` and given the same page limit. Every [submission](#submitting-a-document) that gets a turn with one document within the size limit runs it once, as does [the start of the API](#the-check-at-startup).
 
 The checker reads the document on standard input and writes one JSON object to standard output:
 
