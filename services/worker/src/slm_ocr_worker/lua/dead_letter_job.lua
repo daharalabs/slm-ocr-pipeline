@@ -27,9 +27,13 @@ if #held == 0 or held[1][2] ~= consumer then
 end
 local attempts = held[1][4]
 
+-- XDEL before XACK, here as in every script: a script that errors keeps what it
+-- has written. Refused at XDEL, as by an ACL, the entry is still pending, so a
+-- worker takes it back and drops it. Acknowledged first, it would stay in the
+-- stream for good, counted against the API's limit on unfinished jobs.
 local function drop()
-  redis.call('XACK', stream, group, entry)
   redis.call('XDEL', stream, entry)
+  redis.call('XACK', stream, group, entry)
 end
 
 local fails_record = false

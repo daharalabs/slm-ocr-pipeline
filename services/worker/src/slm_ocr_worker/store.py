@@ -25,7 +25,7 @@ from redis.asyncio import BlockingConnectionPool, Redis
 from redis.asyncio.connection import Connection, UnixDomainSocketConnection
 from redis.asyncio.retry import Retry
 from redis.backoff import NoBackoff
-from redis.exceptions import NoScriptError
+from redis.exceptions import NoPermissionError, NoScriptError
 
 from slm_ocr_worker.config import Config, RedisServer
 
@@ -79,6 +79,15 @@ def is_transient(error: redis.RedisError) -> bool:
     if isinstance(error, redis.ConnectionError | redis.TimeoutError):
         return True
     return getattr(error, "status_code", None) in _SERVER_STATES
+
+
+def is_not_permitted(error: redis.RedisError) -> bool:
+    """Whether ``error`` says that the worker's user may not do what was asked,
+    which is so of every job alike (C74 g). A command refused inside a script
+    does not answer ``NOPERM`` but an ``ERR`` reply that says so."""
+    return isinstance(error, NoPermissionError) or str(error).startswith(
+        "ACL failure in script"
+    )
 
 
 @dataclass(frozen=True)

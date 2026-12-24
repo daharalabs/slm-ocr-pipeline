@@ -12,13 +12,15 @@
 -- that is gone or had finished already only has its entry acknowledged and
 -- deleted. An error reply means that nothing was written.
 local record, document, result, stream = KEYS[1], KEYS[2], KEYS[3], KEYS[4]
+-- The entry is deleted and then acknowledged, the last two steps, so that a
+-- script refused part way leaves it pending (dead_letter_job.lua says why).
 local group, entry, ttl = ARGV[1], ARGV[2], ARGV[3]
 local outcome, finished_at, detail = ARGV[4], ARGV[5], ARGV[6]
 
 local status = redis.call('HGET', record, 'status')
 if not status or status == 'succeeded' or status == 'partial' or status == 'failed' then
-  redis.call('XACK', stream, group, entry)
   redis.call('XDEL', stream, entry)
+  redis.call('XACK', stream, group, entry)
   return status or 'gone'
 end
 
@@ -39,6 +41,6 @@ else
 end
 redis.call('EXPIRE', record, ttl)
 redis.call('DEL', document)
-redis.call('XACK', stream, group, entry)
 redis.call('XDEL', stream, entry)
+redis.call('XACK', stream, group, entry)
 return outcome

@@ -2,7 +2,7 @@
 mend, replies about one job, and faults of the deployment."""
 
 import asyncio
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 
 import pytest
 import redis
@@ -29,6 +29,7 @@ from worker_support import (
     hash_of,
     pending,
     record,
+    result,
     status,
     submit,
 )
@@ -122,6 +123,128 @@ def test_a_refusal_that_is_not_about_a_job_stops_the_worker(
 
     assert valkey.xlen(DEAD) == 0
     assert status(valkey) in ("queued", "running")
+    # Taken or not, no attempt was counted. Refused the group, the worker made
+    # none to count in.
+    if step != "ensure_group":
+        assert deliveries(valkey) == ([] if step == "reclaim" else [0])
+
+
+@pytest.fixture
+def restricted(valkey: Server, valkey_url: str) -> Generator[Callable[..., str]]:
+    """The URL of the server for a user whom the rules given, added to
+    ``+@all``, keep from something."""
+
+    def url(*rules: str) -> str:
+        valkey.execute_command(
+            "ACL", "SETUSER", "restricted", "reset", "on", ">pw", "~*", "&*",
+            "+@all", *rules,
+        )  # fmt: skip
+        return valkey_url.replace("redis://", "redis://restricted:pw@")
+
+    yield url
+    valkey.execute_command("ACL", "DELUSER", "restricted")
+
+
+def until_it_stops(url: str, engine: Engine) -> None:
+    """Run a worker as the user of ``url``, which stops of its own accord over
+    what the user may not do."""
+
+    async def scenario() -> None:
+        async with working(settings(url, engine), ScriptedParser()) as running:
+            fault = await running.fault()
+        assert fault.startswith("WORKER_REDIS_URL: "), fault
+        assert "permissions" in fault
+
+    play(scenario())
+
+
+# Refused as a command of the worker's own, and inside one of its scripts.
+@pytest.mark.parametrize("rule", ["-get", "-hget", "-set"])
+def test_a_user_who_may_not_do_a_step_costs_no_job_an_attempt(
+    valkey: Server,
+    engine: Engine,
+    restricted: Callable[..., str],
+    rule: str,
+) -> None:
+    submit(valkey)
+    url = restricted(rule)
+
+    # As under a supervisor that starts it again, more often than a job has
+    # attempts.
+    for _ in range(4):
+        until_it_stops(url, engine)
+        assert deliveries(valkey) == [0]
+
+    assert valkey.xlen(DEAD) == 0
+    assert status(valkey) in ("queued", "running")
+
+    async def mended() -> None:
+        parser = ScriptedParser()
+        async with working(settings(restricted(), engine), parser):
+            await until(lambda: status(valkey) == "succeeded")
+        assert parser.parsed == ["job-1"]
+
+    play(mended())
+
+    assert drained(valkey)
+
+
+def test_a_user_who_may_not_delete_entries_leaves_a_finished_job_to_be_dropped(
+    valkey: Server, engine: Engine, restricted: Callable[..., str]
+) -> None:
+    submit(valkey)
+
+    # ``finish_job.lua`` is refused at ``XDEL``, after it has written the
+    # result: what a script has written stays.
+    until_it_stops(restricted("-xdel"), engine)
+
+    assert status(valkey) == "succeeded"
+    assert valkey.exists(result("job-1"))
+    assert valkey.xlen(DEAD) == 0
+    # Still pending, so that a worker finds it again, and not acknowledged, which
+    # would leave it in the stream for good.
+    assert (valkey.xlen(STREAM), deliveries(valkey)) == (1, [0])
+
+    async def mended() -> None:
+        parser = ScriptedParser()
+        async with working(settings(restricted(), engine), parser):
+            await until(lambda: drained(valkey))
+        assert parser.parsed == []
+
+    play(mended())
+
+    assert status(valkey) == "succeeded"
+    assert valkey.xlen(DEAD) == 0
+
+
+def test_a_user_who_may_not_add_a_dead_letter_is_named_by_the_url(
+    valkey: Server, engine: Engine, restricted: Callable[..., str]
+) -> None:
+    valkey.xadd(STREAM, {"no": "job"})
+
+    until_it_stops(restricted("-xadd"), engine)
+
+    assert deliveries(valkey) == [0]
+
+
+def test_a_hand_back_refused_for_want_of_permission_stops_the_worker(
+    valkey: Server, valkey_url: str, engine: Engine
+) -> None:
+    submit(valkey)
+
+    async def scenario() -> None:
+        parser = ScriptedParser()
+        parser.answers["job-1"] = Parsed("partial", b"{}")
+        gate = parser.hold("job-1")
+        config = settings(valkey_url, engine)
+        async with working(config, parser, store_class=Rigged) as running:
+            await until(lambda: parser.parsed)
+            engine.status = 503
+            rigged(running).failing["release"] = NoPermissionError("this user may not")
+            gate.set()
+            assert (await running.fault()).startswith("WORKER_REDIS_URL: ")
+
+    play(scenario())
 
 
 def test_a_password_the_job_store_refuses_stops_the_worker(

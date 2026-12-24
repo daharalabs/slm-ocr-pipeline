@@ -8,7 +8,7 @@ A job that fails can be tried again, which may succeed, or be given up on, which
 - **The document's fault is given up on at once** (C74 c): the parse process ended by a crash signal, or refused an allocation under its memory cap. The job becomes `failed` and goes to the dead-letter stream as `crashed` or `memory_limit`.
 - **What is not known to be the document's fault counts** (C74 d): the time limit or the CPU cap, another signal, no usable answer, a worker that died. The entry stays pending and is taken back after `WORKER_CLAIM_IDLE`; after the last attempt the job is given up on as `attempts_exhausted`.
 - **An engine that went away costs nothing** (C74 e). After an attempt that answers `failed` or `partial`, or runs out of time, the worker asks the engine's `/health` again. If the engine is not ready, the job is handed back uncounted, and nothing is read until it is.
-- **A fault of the worker's own costs nothing** (C74 f): a parse process that cannot be started, or a job store that refuses what every job needs, stops the worker and leaves the job.
+- **A fault of the worker's own costs nothing** (C74 f): a parse process that cannot be started, or a job store that refuses what every job needs or refuses the worker's user a permission, stops the worker and leaves the job.
 - **A reply that refuses one job is that job's** (C74 g): an unknown status, or a key of another type, gives the job up as `store_refused`. A server that cannot answer now is asked again.
 - **The dead-letter stream is a record, not a queue** (C76). Nothing reads it back. A client whose job failed submits it again.
 

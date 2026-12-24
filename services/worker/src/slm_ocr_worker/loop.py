@@ -18,7 +18,6 @@ from datetime import timedelta
 from typing import Literal, NoReturn, Protocol
 
 import redis
-from redis.exceptions import NoPermissionError
 
 from slm_ocr.engine import EngineError
 from slm_ocr.pipeline.report import ParseReport
@@ -37,6 +36,7 @@ from slm_ocr_worker.store import (
     DeadLetterReason,
     Entry,
     JobStore,
+    is_not_permitted,
     is_transient,
 )
 
@@ -139,9 +139,7 @@ def _group_gone(error: redis.RedisError) -> bool:
 def _is_the_jobs_own(error: redis.RedisError) -> bool:
     """Whether a reply that is not transient is about the job asked about, and
     not about what this worker may do (C74 g)."""
-    return isinstance(error, redis.ResponseError) and not isinstance(
-        error, NoPermissionError
-    )
+    return isinstance(error, redis.ResponseError) and not is_not_permitted(error)
 
 
 def _described(error: redis.RedisError) -> str:
@@ -342,10 +340,12 @@ class Worker:
         if held.entry.job_id is not None and _is_the_jobs_own(error):
             await self._give_up(held, DeadLetterReason.STORE_REFUSED, str(error))
         else:
+            # Stopping first, so that the hand-back is bounded in time.
             self._fail(
                 "WORKER_REDIS_URL: the job store refused a step of a job: "
                 f"{_described(error)}"
             )
+            await self._hand_back(held)
 
     async def _attempt(self, held: _Held) -> None:
         entry, job_id = held.entry, held.entry.job_id
@@ -468,10 +468,12 @@ class Worker:
                 ),
             )
         except redis.RedisError as error:
-            self._fail(
-                f"the job store refused to add to {self._store.keys.dead_letters}: "
-                f"{_described(error)}"
+            what = (
+                "WORKER_REDIS_URL: the job store refused to give a job up"
+                if is_not_permitted(error)
+                else f"the job store refused to add to {self._store.keys.dead_letters}"
             )
+            self._fail(f"{what}: {_described(error)}")
             await self._hand_back(held)
             return
         logger.warning(
@@ -501,6 +503,11 @@ class Worker:
                     "the entry could not be handed back",
                     extra=held.about | {"error": type(error).__name__},
                 )
+                if isinstance(error, redis.RedisError) and is_not_permitted(error):
+                    self._fail(
+                        "WORKER_REDIS_URL: the job store refused a hand-back: "
+                        f"{_described(error)}"
+                    )
                 return
         if handed:
             logger.info("the job was handed back", extra=held.about)

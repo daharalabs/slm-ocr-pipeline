@@ -9,6 +9,8 @@
 -- record) or finished ('succeeded', 'partial', 'failed') is not: its entry is
 -- acknowledged and deleted here, and that word is returned.
 local record, stream = KEYS[1], KEYS[2]
+-- The entry is deleted and then acknowledged, the last two steps, so that a
+-- script refused part way leaves it pending (dead_letter_job.lua says why).
 local group, entry, started_at = ARGV[1], ARGV[2], ARGV[3]
 
 local status = redis.call('HGET', record, 'status')
@@ -22,6 +24,6 @@ end
 if status and status ~= 'succeeded' and status ~= 'partial' and status ~= 'failed' then
   return redis.error_reply('ERR the job record has an unknown status')
 end
-redis.call('XACK', stream, group, entry)
 redis.call('XDEL', stream, entry)
+redis.call('XACK', stream, group, entry)
 return status or 'gone'

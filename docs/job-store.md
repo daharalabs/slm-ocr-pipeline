@@ -121,6 +121,8 @@ A finished job (`succeeded`, `partial` or `failed`) never changes: handed one, e
 
 It answers with the status the job now has, or `gone`. A transition it does not allow is an error reply, and then nothing is written.
 
+**The entry goes last.** A script that is refused part way, as for a permission the user lacks, keeps what it has written. So every script deletes the entry and then acknowledges it, as its last two steps: refused before them, or at `XDEL`, the entry is still pending, and a worker takes it back and ends what was left. Acknowledged first, an entry would stay in the stream for good and count against the [limit on unfinished jobs](#unfinished-jobs-are-limited).
+
 **Finishing twice is harmless.** The first script to finish a job wins: any later finish, dead-letter or start of a finished job only acknowledges and deletes the entry. A job run by two workers at once, as when heartbeats are lost to a partition longer than `WORKER_CLAIM_IDLE`, ends with whichever finishes first. That is at-least-once delivery ([ADR 0003](adr/0003-redis-streams-for-job-delivery.md)).
 
 ### When a job's keys have expired
@@ -197,6 +199,7 @@ The group keeps a consumer for every worker ever started. `delete_idle_consumers
 |---|---|
 | No connection, a time-out, or an error reply that is a server state: `LOADING`, `BUSY`, `READONLY`, `MASTERDOWN`, `TRYAGAIN` or `OOM` (a server over its `maxmemory`) | Retries with a bounded backoff while it holds the entry. If the entry is taken back meanwhile, that delivery counts as an attempt. |
 | A missing or wrong password | Does not retry: the same URL would be refused again |
+| A refused permission: `NOPERM`, or `ERR ACL failure in script` from inside a script | Stops, naming `WORKER_REDIS_URL`, and hands back what it holds: the worker's user may not do it for any job |
 | Any other error reply about one job: an unknown status, `WRONGTYPE` from a record or document key, a refused transition | Gives the job up at once as `store_refused`, with the reply as its dead-letter message, so that it neither holds a slot nor comes back |
 | `NOGROUP`, as after a server that came back empty | Makes the group again. A touch, a hand-back or a dead-letter answers that the entry is not held. |
 

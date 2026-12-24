@@ -53,8 +53,9 @@ One event loop does the worker's own input and output: a task that reads the job
 | Heartbeats were held up and the worker takes back its own entry | It starts no second attempt and sets the delivery count back by one |
 | The server comes back empty | It makes the consumer group again and goes on |
 | The job store refuses a step of one job | It gives that job up as `store_refused` |
+| The job store's user lacks a permission (`NOPERM`, or `ACL failure in script`) | It stops, naming `WORKER_REDIS_URL`, and hands back what it holds |
 
-The worker **stops with exit status 1** and a log line naming what to look at when the fault is not a job's: the engine refuses its readiness question (`SLM_OCR_ENGINE_URL`), the parse process cannot be started (`WORKER_PARSER`), the job store refuses what every job needs, a missing or wrong password among them (`WORKER_REDIS_URL`), or the dead-letter stream cannot be written to (its key). It hands back the jobs it holds, not counted, so none is used up by a broken deployment. [ADR 0010](adr/0010-how-the-worker-retries-and-gives-up.md) says why the worker retries and gives up as it does.
+The worker **stops with exit status 1** and a log line naming what to look at when the fault is not a job's: the engine refuses its readiness question (`SLM_OCR_ENGINE_URL`), the parse process cannot be started (`WORKER_PARSER`), the job store refuses what every job needs, a missing or wrong password and a missing permission among them (`WORKER_REDIS_URL`), or the dead-letter stream cannot be written to (its key). It hands back the jobs it holds, not counted, so none is used up by a broken deployment. A hand-back is itself a script (`XPENDING` and `XCLAIM`): a user who may not run it leaves the deliveries counted. [ADR 0010](adr/0010-how-the-worker-retries-and-gives-up.md) says why the worker retries and gives up as it does.
 
 ## Shutting down
 
