@@ -37,6 +37,7 @@ class FileServer:
 
     base_url: str = ""
     files: dict[str, bytes] = field(default_factory=dict[str, bytes])
+    redirects: dict[str, str] = field(default_factory=dict[str, str])
     asked: list[str] = field(default_factory=list[str])
 
     def pin(self, path: str, content: bytes) -> mac_engine.PinnedFile:
@@ -49,6 +50,14 @@ class FileServer:
             sha256=hashlib.sha256(content).hexdigest(),
         )
 
+    def move(self, path: str) -> str:
+        """``path`` answers 302 from now on, to the path returned, which holds
+        what it held."""
+        elsewhere = f"/elsewhere{path}"
+        self.files[elsewhere] = self.files.pop(path)
+        self.redirects[path] = elsewhere
+        return elsewhere
+
 
 @pytest.fixture
 def server() -> Generator[FileServer]:
@@ -57,6 +66,12 @@ def server() -> Generator[FileServer]:
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             served.asked.append(self.path)
+            if elsewhere := served.redirects.get(self.path):
+                self.send_response(302)
+                self.send_header("Location", f"{served.base_url}{elsewhere}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             content = served.files.get(self.path)
             if content is None:
                 self.send_error(404)
@@ -190,6 +205,40 @@ def test_a_download_that_is_not_the_pinned_file_is_refused(
     assert not [left for left in files_under(tmp_path) if left.startswith(name)]
 
 
+# Release assets on GitHub and files on Hugging Face are both served through a
+# redirect.
+def test_a_redirected_download_is_followed(
+    tmp_path: Path, server: FileServer, pins: mac_engine.Pins
+) -> None:
+    elsewhere = server.move(WEIGHTS_PATH)
+
+    code, started = run(tmp_path, pins)
+
+    assert code == 0
+    assert elsewhere in server.asked
+    assert Path(str(settings_of(started.command)["--model"])).read_bytes() == (
+        b"the weights"
+    )
+
+
+def test_a_redirected_download_that_is_not_the_pinned_file_is_refused(
+    tmp_path: Path,
+    server: FileServer,
+    pins: mac_engine.Pins,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    elsewhere = server.move(WEIGHTS_PATH)
+    server.files[elsewhere] = one_byte_changed(server.files[elsewhere])
+
+    code, started = run(tmp_path, pins)
+
+    assert code == 1
+    assert "model.gguf" in (said := capsys.readouterr().err)
+    assert "SHA-256" in said
+    assert started.command == []
+    assert not list(tmp_path.rglob("model.gguf*"))
+
+
 def test_a_file_already_there_and_right_is_not_downloaded_again(
     tmp_path: Path, server: FileServer, pins: mac_engine.Pins
 ) -> None:
@@ -203,19 +252,24 @@ def test_a_file_already_there_and_right_is_not_downloaded_again(
     assert started.command != []
 
 
+@pytest.mark.parametrize(
+    "path",
+    [ENGINE_PATH, WEIGHTS_PATH, PROJECTOR_PATH],
+    ids=["engine", "weights", "projector"],
+)
 def test_a_file_already_there_and_wrong_is_downloaded_again(
-    tmp_path: Path, server: FileServer, pins: mac_engine.Pins
+    tmp_path: Path, server: FileServer, pins: mac_engine.Pins, path: str
 ) -> None:
     run(tmp_path, pins)
-    weights = next(tmp_path.rglob("model.gguf"))
-    weights.write_bytes(one_byte_changed(weights.read_bytes()))  # Same size.
+    kept = next(tmp_path.rglob(path.rsplit("/", 1)[-1]))
+    kept.write_bytes(one_byte_changed(kept.read_bytes()))  # Same size.
     server.asked.clear()
 
     code, _ = run(tmp_path, pins)
 
     assert code == 0
-    assert server.asked == [WEIGHTS_PATH]
-    assert weights.read_bytes() == b"the weights"
+    assert server.asked == [path]
+    assert kept.read_bytes() == server.files[path]
 
 
 def test_a_wrong_file_is_removed_even_if_it_cannot_be_replaced(
