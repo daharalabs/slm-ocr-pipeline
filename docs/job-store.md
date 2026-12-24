@@ -54,7 +54,7 @@ So an entry in the stream never exists without its record and its document. A fa
 
 Not every failed transaction is that clean, though the API answers 503 to all of them:
 
-- A command that fails while the transaction runs does not undo the others. With `slm-ocr:jobs` holding something that is not a stream, the record is written as `queued` and no entry is added.
+- A command that fails while the transaction runs does not undo the others. If `slm-ocr:jobs` stopped being a stream between the read of its length and the transaction, the record would be written as `queued` and no entry added. A submission that finds it not a stream at the start is refused by that read, before anything is written.
 - A reply lost after `EXEC` ran (a timeout or a dropped connection) leaves the job queued in full, and a worker processes it.
 
 In both cases the client never receives the `job_id`, and the job's keys expire.

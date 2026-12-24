@@ -84,7 +84,7 @@ $ just standin-worker --delay-before-running 1 --delay-before-end 1
 $ just contract http://127.0.0.1:8080 --require-unfinished --page-limit 500 --poll-interval 0.2
 ```
 
-`just serve-api` [refuses a submission](job-store.md#unfinished-jobs-are-limited) once 32 jobs are unfinished, so keep the stand-in worker running: without it the suite, with its twenty or so jobs, fits an empty job store only once, and a Schemathesis run, with about 85, does not fit at all. With the delays, let the worker empty the stream before the next run.
+`just serve-api` [refuses a submission](job-store.md#unfinished-jobs-are-limited) once 32 jobs are unfinished, so keep the stand-in worker running: without it the suite, with its twenty or so jobs, fits an empty job store only once, and a Schemathesis run, with about 85, does not fit at all. With the delays, let the worker empty the stream before the next run, and run Schemathesis against a stand-in worker started without them, as CI does: with one second before running and one before the end, the worker ends about one job every two seconds, and a single Schemathesis run then reaches the limit and fails on the refusals.
 
 For the `partial` and `failed` outcomes, start the stand-in worker with `--outcome` and give the suite the same value as `--expect-outcome`. Run one stand-in worker at a time: two on one job store share its jobs, and each ends those it takes in its own way.
 
