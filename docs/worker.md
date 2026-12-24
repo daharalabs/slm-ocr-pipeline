@@ -25,7 +25,7 @@ For the `WORKER_*` variables, an empty value is an error, not the default, and t
 | `WORKER_MAX_JOBS` | 1 | The most attempts at once, from 1 to 10,000. The pool holds 3 connections more, one of them for blocking reads. |
 | `WORKER_JOB_TIMEOUT` | 1800 | The longest, in seconds, an attempt may take |
 | `WORKER_JOB_MEMORY` | 4294967296 (4 GiB) | The parse process's address-space cap, on Linux. A default chosen, not measured; task 8.3 measures it. |
-| `WORKER_MAX_RESULT_BYTES` | 16777216 (16 MiB) | The largest result a job may have. A bound chosen, not measured. |
+| `WORKER_MAX_RESULT_BYTES` | 16777216 (16 MiB) | The largest result a job may have. A bound chosen, not measured, and chosen [together with the API's limit on unfinished jobs and the server's `maxmemory`](job-store.md#unfinished-jobs-are-limited). |
 | `WORKER_MAX_ATTEMPTS` | 3 | The [attempts](job-store.md#attempts) a job has |
 | `WORKER_HEARTBEAT` | 10 | How often, in seconds, the worker [touches](job-store.md#heartbeats-and-taking-back) an entry it holds |
 | `WORKER_CLAIM_IDLE` | 60 | How long, in seconds, an entry goes untouched before another worker takes it; at least three heartbeats |
