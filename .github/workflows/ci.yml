@@ -90,8 +90,9 @@ jobs:
           # And if the layout model's weights are not there.
           SLM_OCR_REQUIRE_LAYOUT_MODEL: "1"
           # List every test, so the log shows that the simulator tests and the
-          # layout model tests ran. The worker's tests are the `worker` job's.
-          PYTEST_ADDOPTS: --verbose --ignore=services/worker/tests
+          # layout model tests ran. The worker's tests are the `worker` job's:
+          # deselected, as `--ignore` does not reach a directory of `testpaths`.
+          PYTEST_ADDOPTS: --verbose --deselect=services/worker/tests
         run: just check-python
 
   # The worker's tests, which run it against a Valkey and wait out its timeouts
