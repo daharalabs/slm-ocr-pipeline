@@ -8,7 +8,7 @@ $ just contract <base-url> [options]
 
 The base URL is where the target serves `/v1/jobs`, without that path. It may hold a path prefix, such as `https://example.test/ocr`.
 
-To try it against the **in-memory implementation**, run `just serve-memory` in one terminal and `just contract http://127.0.0.1:18010` in another. To run it against the Rust API, see [The API and the stand-in worker](#the-api-and-the-stand-in-worker).
+To try it against the **in-memory implementation**, run `just serve-memory` in one terminal and `just contract http://127.0.0.1:18010` in another. To run it against the Rust API, see [The API and the worker](#the-api-and-the-worker).
 
 ## Headers
 
@@ -73,9 +73,36 @@ It also differs from the API in two corners that no ordinary client reaches. It 
 | `--page-limit PAGES`, the most pages a PDF may have | `500` |
 | `--host`, `--port` | `127.0.0.1`, `18010` |
 
+## The API and the worker
+
+The [API](api.md) accepts documents and answers reads, and the [worker](worker.md) takes its jobs and parses them. To run the suite against the two, with the [simulator](simulator.md) as the worker's engine, run `just fetch-models` once for the layout model's weights, and then, with Docker, each of these in a terminal of its own:
+
+```console
+$ just valkey
+$ just sim
+$ just serve-api
+$ SLM_OCR_MAX_PAGES=10 just worker
+$ just contract http://127.0.0.1:8080 --require-unfinished --page-limit 500 --poll-interval 0.2
+```
+
+`SLM_OCR_MAX_PAGES` keeps the worker from spending minutes of layout detection on the PDF of 500 blank pages that `--page-limit 500` submits: the API accepts it, as the suite requires, and the worker ends its job `failed` at once. A parse process takes about a second to start, which keeps the watched job unfinished long enough for a poll of 0.2 s to see it so.
+
+For the `partial` and `failed` outcomes, stop the worker, start it again with the variable below, and give the suite the same value as `--expect-outcome`:
+
+| Outcome | The worker is started with | Why the job ends so |
+| --- | --- | --- |
+| `partial` | `SLM_OCR_MAX_TOKENS=2500` | The simulator echoes each crop, so an answer is as long as its crop, and this limit cuts off the longest ones of `two-page-text.pdf` and not the others, which a test [pins](../services/worker/tests/test_contract_api_job.py) |
+| `failed` | `SLM_OCR_ENGINE_HEADERS='X-Return-Error: 500'` | Every recognition request is answered 500, which the pipeline does not retry |
+
+The suite returns while the worker is still working through the jobs it submitted, so let the worker's log go quiet before stopping it; a job left waiting is taken by the next worker, with its settings, and the next suite run's watched job queues behind it.
+
+A [Schemathesis](#schemathesis) run submits about 85 documents, more than the 32 unfinished jobs that `just serve-api` allows, so it needs a limit above them, and a server with memory to [hold their results](job-store.md#unfinished-jobs-are-limited): start the two as `SLM_OCR_VALKEY_MAXMEMORY=2gb just valkey` and `API_MAX_UNFINISHED=100 just serve-api`, or give Schemathesis `--max-examples 10`. A run passes even with no worker, so check what the worker's log says of its jobs.
+
+CI's `contract-api` job runs the suite and Schemathesis this way, with a release build of the API, and an API and a worker for each outcome, each pair on a logical database of its own, all on one simulator, whose first token it delays by 500 ms while the suite runs. After each Schemathesis run it submits `two-page-text.pdf` to the same pair, and requires that the job ends with the pair's outcome, and then that the job stream is empty and nothing is pending.
+
 ## The API and the stand-in worker
 
-The [API](api.md) accepts documents and answers reads, but no worker takes its jobs yet (milestone 8), so each stays `queued`. The **stand-in worker** moves them: it does the part of a worker's work in the [job store](job-store.md) that a job's life needs, with the same two Lua scripts, and parses nothing. It takes a job, marks it `running`, ends it with the outcome it was started with, writes one of the [example results](../contracts/examples/valid/), deletes the document, and drops the stream entry. It takes back no job from a worker that died, retries nothing and dead-letters nothing. It is for tests and local work only.
+The **stand-in worker** runs the API's jobs through their life without the layout model's weights or an engine: it does the part of a worker's work in the [job store](job-store.md) that a job's life needs, with the same two Lua scripts, and parses nothing. It takes a job, marks it `running`, ends it with the outcome it was started with, writes one of the [example results](../contracts/examples/valid/), deletes the document, and drops the stream entry. It takes back no job from a worker that died, retries nothing and dead-letters nothing. It is for tests and local work only.
 
 With Docker, and in a terminal each:
 
@@ -86,7 +113,7 @@ $ just standin-worker --delay-before-running 1 --delay-before-end 1
 $ just contract http://127.0.0.1:8080 --require-unfinished --page-limit 500 --poll-interval 0.2
 ```
 
-`just serve-api` [refuses a submission](job-store.md#unfinished-jobs-are-limited) once 32 jobs are unfinished, so keep the stand-in worker running: without it the suite, with its twenty or so jobs, fits an empty job store only once, and a Schemathesis run, with about 85, does not fit at all. With the delays, let the worker empty the stream before the next run, and run Schemathesis against a stand-in worker started without them, as CI does: with one second before running and one before the end, the worker ends about one job every two seconds, and a single Schemathesis run then reaches the limit and fails on the refusals.
+`just serve-api` [refuses a submission](job-store.md#unfinished-jobs-are-limited) once 32 jobs are unfinished, so keep the stand-in worker running: without it the suite, with its twenty or so jobs, fits an empty job store only once, and a Schemathesis run, with about 85, does not fit at all. With the delays, let the worker empty the stream before the next run, and run Schemathesis against a stand-in worker started without them: with one second before running and one before the end, the worker ends about one job every two seconds, and a single Schemathesis run then reaches the limit and fails on the refusals.
 
 For the `partial` and `failed` outcomes, start the stand-in worker with `--outcome` and give the suite the same value as `--expect-outcome`. Run one stand-in worker at a time: two on one job store share its jobs, and each ends those it takes in its own way.
 
@@ -101,11 +128,9 @@ For the `partial` and `failed` outcomes, start the stand-in worker with `--outco
 
 It works one job at a time, so with delays a job also waits behind those submitted before it. A job that it is working when it is stopped stays as it is until it expires, as nothing takes it back yet, and its stream entry, which stays after that, keeps counting towards the API's limit.
 
-CI's `contract-api` job runs the suite and Schemathesis this way, with a release build of the API, and an API and a stand-in worker for each outcome, each pair on a logical database of its own. A Schemathesis run passes even with no worker, so after each one the job also requires the stand-in worker to have taken every job from the stream and to have ended one with its outcome.
-
 ## Schemathesis
 
-[Schemathesis](https://schemathesis.readthedocs.io/) generates requests from [`openapi.yaml`](../contracts/openapi.yaml), valid and not, and checks that none gets a 5xx or an answer the document does not describe. CI runs it against the in-memory implementation and against the [API with the stand-in worker](#the-api-and-the-stand-in-worker), once for each outcome, with no delays.
+[Schemathesis](https://schemathesis.readthedocs.io/) generates requests from [`openapi.yaml`](../contracts/openapi.yaml), valid and not, and checks that none gets a 5xx or an answer the document does not describe. CI runs it against the in-memory implementation and against the [API with the worker](#the-api-and-the-worker), once for each outcome, with no delays.
 
 ```console
 $ just schemathesis <base-url>

@@ -2,8 +2,8 @@
 # `just check`, one job per language but the worker's tests in a job of their
 # own, `just hooks` in another, the worker's worst cases (`just parse-limits`)
 # in another, and the contract suite and Schemathesis twice over: against the
-# in-memory implementation in one, and against the Rust API with the stand-in
-# worker in the last. `ci-ok` stands for every job in this workflow, so it is
+# in-memory implementation in one, and against the Rust API with the worker in
+# the last. `ci-ok` stands for every job in this workflow, so it is
 # the one check from this workflow that branch protection needs.
 #
 # Third-party actions are pinned to a commit SHA, with the release tag in a
@@ -388,15 +388,23 @@ jobs:
         run: tail --lines=200 "$RUNNER_TEMP"/*-memory-*.log
 
   # The contract suite and Schemathesis over real HTTP, against the Rust API,
-  # Valkey and the stand-in worker.
+  # Valkey and the worker, with the simulator as the worker's engine.
   contract-api:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Three times what the job took on this runner when it was set, 10 minutes,
+    # most of it the workers working through Schemathesis's jobs (pull request
+    # #121).
+    timeout-minutes: 30
     env:
-      # List every test, so the log shows what ran.
-      PYTEST_ADDOPTS: --verbose
+      # List every test, so the log shows what ran, and show what the passing
+      # ones print: how long the watched job stayed unfinished.
+      PYTEST_ADDOPTS: --verbose -rP
       # So that the logs are complete while the servers are still running.
       PYTHONUNBUFFERED: "1"
+      # The token limit of the workers of the `partial` outcome. It cuts off some
+      # of the elements of two-page-text.pdf and not the others, which a test
+      # of the worker's pins (test_contract_api_job.py).
+      PARTIAL_MAX_TOKENS: "2500"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -419,58 +427,116 @@ jobs:
         with:
           tool: just@1.59.0
 
-      # The API's checker is in it.
+      # The API's checker and the worker are in it.
       - name: Install the locked environment
         run: uv sync --locked
 
       - name: Build the API in release mode
         run: cargo build --release --locked --package slm-ocr-api
 
-      # From compose.yaml, as the tests start it, so that the image is pinned in
-      # one place.
-      - name: Start Valkey
+      # The Python job's cache of the weights, which it alone saves.
+      - name: Name the weights cache after the revision and the checksums
+        id: weights-key
         run: |
-          docker compose --profile valkey up --detach valkey
+          name=$(uv run --locked python -c 'from slm_ocr.pipeline import models; print("-".join([models.LAYOUT_REVISION, *(file.sha256 for file in models.LAYOUT_FILES)]))')
+          echo "key=layout-model-$name" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the layout model's weights
+        id: weights
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/slm-ocr/models
+          key: ${{ steps.weights-key.outputs.key }}
+
+      - name: just fetch-models
+        if: steps.weights.outputs.cache-hit != 'true'
+        run: just fetch-models
+
+      # From compose.yaml, as the tests start them, so that each image is pinned
+      # in one place. The six APIs share one server, whose margin below
+      # `maxmemory` that the API leaves has to hold the results of every job that
+      # can be unfinished at once (docs/job-store.md, Memory): 6 APIs x (100 +
+      # 8 submissions) x 2 MiB results x 1.25 is 1,620 MiB, within a fifth of
+      # 8 GiB, 1,638 MiB. It is a limit, not memory set aside.
+      - name: Start Valkey and the simulator
+        env:
+          SLM_OCR_VALKEY_MAXMEMORY: 8gb
+        run: |
+          docker compose --profile valkey up --detach valkey simulator
           for _ in $(seq 60); do
-            if [ "$(docker compose --profile valkey exec -T valkey valkey-cli ping)" = PONG ]; then
+            if [ "$(docker compose --profile valkey exec -T valkey valkey-cli ping)" = PONG ] &&
+              curl --silent --fail --output /dev/null http://127.0.0.1:18000/health; then
               exit 0
             fi
             sleep 1
           done
-          docker compose --profile valkey logs valkey
+          docker compose --profile valkey logs
           exit 1
 
-      # An API and a stand-in worker for each outcome, each pair on a logical
-      # database of its own. In databases 1 to 3, for the suite, the delays keep
-      # a job unfinished long enough for the suite to see it so. In 4 to 6, for
-      # Schemathesis, there are none, so that the generated requests reach
-      # results.
-      - name: Start the API and the stand-in worker, twice for each outcome
+      # An API and a worker for each outcome, each pair on a logical database of
+      # its own, all on the one simulator. Databases 1 to 3 are the suite's, and
+      # 4 to 6 Schemathesis's, so that its reads do not queue behind the suite's
+      # jobs. The workers refuse a PDF of more than 10 pages, so that the
+      # 500-page one that the suite submits, which the API accepts, fails at once
+      # in place of minutes of layout detection; parsing it is parse-limits'.
+      - name: Start the API and the worker, twice for each outcome
         env:
           API_CHECKER: ${{ github.workspace }}/.venv/bin/slm-ocr-check-document
-          # The six APIs share one server of 512 MiB, whose margin of 102.4 MiB
-          # has to hold their results (docs/job-store.md, Memory). The stand-in
-          # worker's are the examples, under 8 KiB each, so at the 32
-          # submissions of the default: 6 x (100 + 32) x 8 KiB x 1.25 is under
-          # 8 MiB. The limit is far above what the suite leaves unfinished.
+          # Above the jobs the suite and Schemathesis leave unfinished; the
+          # memory arithmetic is above.
           API_MAX_UNFINISHED: "100"
+          API_MAX_SUBMISSIONS: "8"
+          # The result size the memory arithmetic above rests on, set here so
+          # that the recipe's default is not what holds this job's bound.
+          WORKER_MAX_RESULT_BYTES: "2097152"
+          SLM_OCR_MAX_PAGES: "10"
+          # Far above the longest attempt on this runner, about 8.5 s (pull
+          # request #121).
+          WORKER_JOB_TIMEOUT: "120"
         run: |
           for pair in 1:succeeded 2:partial 3:failed 4:succeeded 5:partial 6:failed; do
             database=${pair%:*} outcome=${pair#*:}
             url="redis://127.0.0.1:16379/$database"
-            delays=()
-            if [ "$database" -le 3 ]; then
-              delays=(--delay-before-running 1 --delay-before-end 1)
-            fi
             API_LISTEN_ADDR="127.0.0.1:1810$database" API_REDIS_URL="$url" \
               target/release/slm-ocr-api > "$RUNNER_TEMP/api-$database-$outcome.log" 2>&1 &
-            just standin-worker --redis-url "$url" --outcome "$outcome" "${delays[@]}" \
-              > "$RUNNER_TEMP/standin-$database-$outcome.log" 2>&1 &
+            settings=()
+            case $outcome in
+              partial) settings=("SLM_OCR_MAX_TOKENS=$PARTIAL_MAX_TOKENS") ;;
+              # Every recognition request answers 500, which is not retried.
+              failed) settings=("SLM_OCR_ENGINE_HEADERS=X-Return-Error: 500") ;;
+            esac
+            env "WORKER_REDIS_URL=$url" "WORKER_LISTEN_ADDR=127.0.0.1:1820$database" \
+              "${settings[@]}" just worker > "$RUNNER_TEMP/worker-$database-$outcome.log" 2>&1 &
           done
           for database in 1 2 3 4 5 6; do
             curl --silent --show-error --fail --output /dev/null --retry 30 \
               --retry-delay 1 --retry-connrefused "http://127.0.0.1:1810$database/readyz"
           done
+          # A worker reads the stream once its parse process has passed its check,
+          # and then is listed among the group's consumers.
+          for database in 1 2 3 4 5 6; do
+            for _ in $(seq 180); do
+              consumers=$(docker compose --profile valkey exec -T valkey \
+                valkey-cli -n "$database" xinfo consumers slm-ocr:jobs workers)
+              if grep -q '^name$' <<< "$consumers"; then
+                continue 2
+              fi
+              sleep 1
+            done
+            echo "::error::the worker of database $database did not start"
+            exit 1
+          done
+
+      # With the engine slowed, so that a job of the `succeeded` and `partial`
+      # outcomes stays unfinished long enough to be seen so. The `failed`
+      # outcome's requests are answered at once: it rests on the parse process's
+      # start-up and layout detection.
+      - name: Slow the simulator's answers
+        run: >-
+          curl --silent --show-error --fail --output /dev/null
+          --request POST http://127.0.0.1:18000/admin/config
+          --header 'content-type: application/json'
+          --data '{"latencies": {"time-to-first-token": "500ms"}}'
 
       - name: just contract, expecting succeeded
         run: >-
@@ -487,34 +553,71 @@ jobs:
           just contract http://127.0.0.1:18103 --expect-outcome failed
           --poll-interval 0.2 --require-unfinished --page-limit 500
 
+      - name: Stop slowing the simulator's answers
+        run: >-
+          curl --silent --show-error --fail --output /dev/null
+          --request POST http://127.0.0.1:18000/admin/config
+          --header 'content-type: application/json'
+          --data '{"latencies": {"time-to-first-token": "0s"}}'
+
       # A run passes with no worker at all: every read is then of a queued job.
-      # So after each, the stand-in worker must have emptied its stream and ended
-      # a job with the outcome it was started with.
+      # So after each, a two-page document submitted to the same pair has to end
+      # with the pair's outcome, and then, as a worker takes jobs in order, the
+      # stream has to be empty and nothing pending. The three are waited for once
+      # all are submitted, so that the workers drain their streams together.
       - name: just schemathesis, once for each outcome
         run: |
-          worked() {
-            left=$(docker compose --profile valkey exec -T valkey \
-              valkey-cli -n "$1" xlen slm-ocr:jobs)
-            [ "$left" = 0 ] && grep -q ": $2\$" "$RUNNER_TEMP/standin-$1-$2.log"
+          # A refused submission or a failed read ends the step there.
+          set -o pipefail
+          valkey() {
+            docker compose --profile valkey exec -T valkey valkey-cli -n "$@"
           }
-          for pair in 4:succeeded 5:partial 6:failed; do
+          pairs=(4:succeeded 5:partial 6:failed)
+          submitted=()
+          for pair in "${pairs[@]}"; do
             database=${pair%:*} outcome=${pair#*:}
+            api="http://127.0.0.1:1810$database"
             echo "== outcome $outcome"
-            just schemathesis "http://127.0.0.1:1810$database"
-            # The last jobs may still be being worked.
-            for _ in $(seq 30); do
-              if worked "$database" "$outcome"; then break; fi
-              sleep 1
+            just schemathesis "$api"
+            if ! job=$(curl --silent --show-error --fail \
+              --form document=@contracts/examples/documents/two-page-text.pdf \
+              "$api/v1/jobs" | jq --raw-output .job_id); then
+              echo "::error::the two-page job of outcome $outcome was not accepted"
+              exit 1
+            fi
+            submitted[database]=$job
+          done
+          for pair in "${pairs[@]}"; do
+            database=${pair%:*} outcome=${pair#*:}
+            api="http://127.0.0.1:1810$database"
+            job=${submitted[database]}
+            # The jobs before it are worked first.
+            status=queued
+            for _ in $(seq 300); do
+              if ! status=$(curl --silent --show-error --fail "$api/v1/jobs/$job" |
+                jq --raw-output .status); then
+                echo "::error::the two-page job of outcome $outcome could not be read"
+                exit 1
+              fi
+              case $status in succeeded | partial | failed) break ;; esac
+              sleep 2
             done
-            if ! worked "$database" "$outcome"; then
-              echo "::error::the stand-in worker did not see the jobs through as $outcome ($left left)"
+            left=$(valkey "$database" xlen slm-ocr:jobs)
+            # sed reads the whole answer: head would close the pipe on it.
+            pending=$(valkey "$database" xpending slm-ocr:jobs workers | sed -n 1p)
+            echo "the two-page job of outcome $outcome ended $status;" \
+              "$left entries left, $pending pending"
+            if [ "$status" != "$outcome" ] || [ "$left" != 0 ] || [ "$pending" != 0 ]; then
+              echo "::error::the worker did not see the jobs through as $outcome"
               exit 1
             fi
           done
 
-      - name: Show the logs of the API and the stand-in worker
+      - name: Show the logs of the API, the worker and the simulator
         if: always()
-        run: tail --lines=200 "$RUNNER_TEMP"/api-*.log "$RUNNER_TEMP"/standin-*.log
+        run: |
+          tail --lines=200 "$RUNNER_TEMP"/api-*.log "$RUNNER_TEMP"/worker-*.log
+          docker compose --profile valkey logs --tail=50 simulator
 
   ci-ok:
     if: always()

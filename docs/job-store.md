@@ -2,7 +2,7 @@
 
 The **job store** is where the Kubernetes **target** keeps each **document** and **job**, and how it hands jobs to workers: a [Valkey](adr/0008-valkey-for-the-job-store.md) server, reached over the Redis protocol, and the layout on it that this page describes.
 
-Two programs follow this page: the [API](api.md), in Rust, and the [worker](worker.md), in Python. The worker's side of the layout is in place: its scripts, the module that runs them and [the loop](worker.md#how-a-job-moves-through-the-worker) that takes jobs with them. The [stand-in worker](contract.md#the-api-and-the-stand-in-worker), which tests the API before there is a worker, does the part of the worker's work that a job's life needs, with the same scripts. A change to the layout changes this page and all of them in the same pull request, as a change to the HTTP interface changes [`contracts/`](../contracts/) first. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
+Two programs follow this page: the [API](api.md), in Rust, and the [worker](worker.md), in Python. The worker's side of the layout is in place: its scripts, the module that runs them and [the loop](worker.md#how-a-job-moves-through-the-worker) that takes jobs with them. The [stand-in worker](contract.md#the-api-and-the-stand-in-worker), which runs the API's jobs without the layout model and an engine, does the part of the worker's work that a job's life needs, with the same scripts. A change to the layout changes this page and all of them in the same pull request, as a change to the HTTP interface changes [`contracts/`](../contracts/) first. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
 The store is one server. Its transactions and scripts span several keys, which Redis Cluster would put in different slots.
 
@@ -261,6 +261,8 @@ The margin that the mark leaves has to hold a result for every job that can be u
 | `maxmemory` | at least 13,200 MiB, about 13 GiB | 512 MiB, a margin of 102.4 MiB |
 
 The defaults do not fit Compose's 512 MiB, so what runs against it sets smaller values: `just serve-api` sets the two of the API, and a worker run against the same server needs that `WORKER_MAX_RESULT_BYTES`. The stand-in worker has no such setting: it writes the [example results](../contracts/examples/valid/), each a few kilobytes. Milestone 9 sizes the cluster's `maxmemory`, limit and result cap by the same arithmetic.
+
+CI's [`contract-api`](contract.md#the-api-and-the-worker) job runs six APIs, each with a worker, on one server, so their margins add up: `API_MAX_UNFINISHED` 100, above the jobs the suite or a Schemathesis run leaves unfinished, `API_MAX_SUBMISSIONS` 8 and `WORKER_MAX_RESULT_BYTES` 2 MiB need 6 × (100 + 8) × 2 MiB × 1.25 = 1,620 MiB, and the job gives the server a `maxmemory` of 8 GiB, a margin of 1,638 MiB. That is a limit, not memory set aside.
 
 ## Reading a job
 
