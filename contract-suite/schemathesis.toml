@@ -1,8 +1,8 @@
 # Schemathesis, run in CI against the in-memory implementation (the `contract`
-# job) and against the Rust API with the stand-in worker (`contract-api`): no
+# job) and against the Rust API with the real worker (`contract-api`): no
 # generated request may get a 5xx, or an answer that `contracts/openapi.yaml`
-# does not describe. Every check is on unless it is
-# changed here. `docs/contract.md` says why.
+# does not describe. Every check is on unless it is changed here.
+# `docs/contract.md` says why.
 
 # Lets submissions carry real documents, so that jobs exist to be read.
 hooks = "contract-suite/schemathesis_hooks.py"
