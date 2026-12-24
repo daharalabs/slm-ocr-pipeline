@@ -5,20 +5,21 @@
 --
 -- KEYS: 1 the job stream
 -- ARGV: 1 the consumer group, 2 the entry's ID, 3 the consumer,
---       4 '1' to set the delivery count back by one as well, else '0'
+--       4 the delivery count to set as well, or '' to leave it as it is
 --
 -- Returns 1, or 0 when the entry is not pending for this consumer, and then
--- nothing is written. Without '1' the delivery count is left as it is.
+-- nothing is written. The count is given, not taken off here, so that running
+-- this twice does no more than once.
 local stream = KEYS[1]
-local group, entry, consumer, set_back = ARGV[1], ARGV[2], ARGV[3], ARGV[4]
+local group, entry, consumer, count = ARGV[1], ARGV[2], ARGV[3], ARGV[4]
 
 local held = redis.call('XPENDING', stream, group, entry, entry, 1)
 if #held == 0 or held[1][2] ~= consumer then
   return 0
 end
-if set_back == '1' then
+if count ~= '' then
   redis.call('XCLAIM', stream, group, consumer, 0, entry,
-    'RETRYCOUNT', math.max(held[1][4] - 1, 0), 'JUSTID')
+    'RETRYCOUNT', count, 'JUSTID')
 else
   redis.call('XCLAIM', stream, group, consumer, 0, entry, 'JUSTID')
 end

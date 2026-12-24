@@ -244,7 +244,7 @@ def test_a_handed_back_entry_is_taken_at_once(
             assert parser.parsed == []
             [back] = [e for e, consumer, _, _ in pending(valkey) if consumer == "other"]
             since = time.monotonic()
-            assert await running.store.release("other", back)
+            assert await running.store.release("other", back, 0)
             await until(lambda: status(valkey, "back") == "succeeded")
             assert time.monotonic() - since < 2
         assert parser.parsed == ["back"]
@@ -700,6 +700,67 @@ def test_an_engine_back_while_a_job_is_handed_back_takes_it_up_again(
     play(scenario())
 
     assert drained(valkey)
+
+
+# The reply is lost after the script has run, so the call is made again.
+def test_a_hand_back_made_twice_takes_no_more_than_the_attempt_off_the_count(
+    valkey: Server, valkey_url: str, engine: Engine
+) -> None:
+    submit(valkey)
+    valkey.xgroup_create(STREAM, "workers", id="0")
+    taken_by(valkey, "dead")
+    idle_for(valkey, only_entry(valkey), "dead", 400)
+
+    async def scenario() -> None:
+        parser = ScriptedParser()
+        parser.answers["job-1"] = Parsed("partial", RESULT)
+        gate = parser.hold("job-1")
+        config = settings(valkey_url, engine, WORKER_CLAIM_IDLE="300")
+        async with working(config, parser, store_class=Rigged) as running:
+            store = rigged(running)
+            await until(lambda: parser.parsed)
+            assert deliveries(valkey) == [2]
+            engine.status = 503
+            store.lost_replies.add("release")
+            gate.set()
+            await until(lambda: store.calls.count("release") == 2)
+            await asyncio.sleep(0.2)
+            # The first delivery, the dead worker's, stays counted.
+            assert deliveries(valkey) == [1]
+
+    play(scenario())
+
+
+def test_a_count_set_back_twice_is_set_back_once(
+    valkey: Server, valkey_url: str, engine: Engine
+) -> None:
+    submit(valkey)
+    valkey.xgroup_create(STREAM, "workers", id="0")
+    taken_by(valkey, "dead")
+    idle_for(valkey, only_entry(valkey), "dead", 400)
+
+    async def scenario() -> None:
+        config = settings(
+            valkey_url,
+            engine,
+            WORKER_MAX_JOBS="2",
+            WORKER_HEARTBEAT="100",
+            WORKER_CLAIM_IDLE="300",
+        )
+        parser = ScriptedParser()
+        gate = parser.hold("job-1")
+        async with working(config, parser, store_class=Rigged) as running:
+            store = rigged(running)
+            await until(lambda: parser.parsed)
+            store.lost_replies.add("touch")
+            idle_for(valkey, only_entry(valkey), running.worker.consumer, 400)
+            await until(lambda: store.calls.count("touch") == 2)
+            await asyncio.sleep(0.2)
+            assert deliveries(valkey) == [2]
+            gate.set()
+            await until(lambda: status(valkey) == "succeeded")
+
+    play(scenario())
 
 
 # Finishing twice.

@@ -118,6 +118,10 @@ class _Held:
         self.lost = False
         """Whether a touch found that another consumer has the entry."""
         self.handing_back = False
+        self.attempts: int | None = None
+        """The entry's delivery count when it was taken, once read. A count set
+        on the job store is worked out from this one, so that a call whose reply
+        was lost can be made again."""
         # Held over a touch and over a hand-back, so that no touch comes after a
         # hand-back and undoes the idle time it gave.
         self.lock = asyncio.Lock()
@@ -295,11 +299,7 @@ class Worker:
             # The heartbeats were held up, and the reclaim answered the worker's
             # own entry: no second attempt, and no attempt counted (C75).
             logger.warning("the worker took back its own entry", extra=held.about)
-            if not await self._retrying(
-                lambda: self._store.touch(self.consumer, entry.id, set_back=True),
-                give_up=self._stop.requested.is_set,
-                about=held.about,
-            ):
+            if not await self._set_back(held):
                 held.lose()
             return
         if self._stop.requested.is_set() or not self._ready:
@@ -307,6 +307,26 @@ class Worker:
             return
         held = self._held[entry.id] = _Held(entry)
         held.task = asyncio.create_task(self._work(held))
+
+    async def _set_back(self, held: _Held) -> bool:
+        """After a reclaim of an entry this worker holds, set its delivery count
+        to what it was, and its idle time to zero. ``False`` when another
+        consumer has it."""
+        entry_id = held.entry.id
+
+        async def set_back() -> bool:
+            if held.attempts is None:
+                # Not read yet, so what is read now counts the reclaim.
+                count = await self._store.deliveries(self.consumer, entry_id)
+                if count is None:
+                    return False
+                if held.attempts is None:
+                    held.attempts = count - 1
+            return await self._store.touch(self.consumer, entry_id, count=held.attempts)
+
+        return await self._retrying(
+            set_back, give_up=self._stop.requested.is_set, about=held.about
+        )
 
     # One job.
 
@@ -361,6 +381,9 @@ class Worker:
         )
         if attempts is None:
             raise _AbandonedError
+        if held.attempts is None:
+            held.attempts = attempts
+        attempts = held.attempts
         if attempts > self._config.max_attempts:
             await self._give_up(
                 held,
@@ -494,7 +517,7 @@ class Worker:
             try:
                 async with asyncio.timeout(bound):
                     handed = await self._retrying(
-                        lambda: self._store.release(self.consumer, held.entry.id),
+                        lambda: self._release(held),
                         give_up=lambda: False,
                         about=held.about,
                     )
@@ -511,6 +534,17 @@ class Worker:
                 return
         if handed:
             logger.info("the job was handed back", extra=held.about)
+
+    async def _release(self, held: _Held) -> bool:
+        """One try at handing the entry back, its last delivery not counted."""
+        if held.attempts is None:
+            # Read before the first hand-back, which changes it.
+            held.attempts = await self._store.deliveries(self.consumer, held.entry.id)
+            if held.attempts is None:
+                return False
+        return await self._store.release(
+            self.consumer, held.entry.id, max(held.attempts - 1, 0)
+        )
 
     async def _on_entry[T](self, held: _Held, call: Callable[[], Awaitable[T]]) -> T:
         """What ``call`` answers, asked again after a transient error for as long

@@ -83,8 +83,8 @@ A worker writes a job's record, and changes an entry it holds, only through Lua 
 |---|---|---|---|
 | [`start_job.lua`](../services/worker/src/slm_ocr_worker/lua/start_job.lua) | It has been handed an entry | record, job stream | group, entry ID, `started_at` |
 | [`finish_job.lua`](../services/worker/src/slm_ocr_worker/lua/finish_job.lua) | It has an outcome | record, document, result, job stream | group, entry ID, job TTL in seconds, status, `finished_at`, and the result's JSON or, for `failed`, the error message |
-| [`touch_job.lua`](../services/worker/src/slm_ocr_worker/lua/touch_job.lua) | An attempt is running: the [heartbeat](#heartbeats-and-taking-back) | job stream | group, entry ID, consumer, `1` to set the delivery count back by one, else `0` |
-| [`release_job.lua`](../services/worker/src/slm_ocr_worker/lua/release_job.lua) | It [hands a job back](#handing-a-job-back) | job stream | group, entry ID, consumer, `WORKER_CLAIM_IDLE` in milliseconds |
+| [`touch_job.lua`](../services/worker/src/slm_ocr_worker/lua/touch_job.lua) | An attempt is running: the [heartbeat](#heartbeats-and-taking-back) | job stream | group, entry ID, consumer, the delivery count to set, or empty to leave it |
+| [`release_job.lua`](../services/worker/src/slm_ocr_worker/lua/release_job.lua) | It [hands a job back](#handing-a-job-back) | job stream | group, entry ID, consumer, `WORKER_CLAIM_IDLE` in milliseconds, the delivery count to leave |
 | [`dead_letter_job.lua`](../services/worker/src/slm_ocr_worker/lua/dead_letter_job.lua) | It [gives a job up](#giving-a-job-up) | job stream, dead-letter stream, then, unless the entry names no job, record and document | group, entry ID, consumer, job TTL in seconds, the time now, reason, the record's error message, the dead-letter entry's message, `WORKER_DEAD_LETTER_MAXLEN` |
 | [`delete_idle_consumers.lua`](../services/worker/src/slm_ocr_worker/lua/delete_idle_consumers.lua) | At startup and hourly, [to tidy the group](#idle-consumers) | job stream | group, idle time in milliseconds |
 
@@ -138,7 +138,7 @@ A job whose worker died is taken back by another. It is not a long idle time tha
 
 - While an attempt runs, the worker runs `touch_job.lua` on its entry every `WORKER_HEARTBEAT` (10 seconds by default). The script checks that the entry is still pending for this consumer and claims it again for the same consumer with `XCLAIM … JUSTID`, which sets its idle time to zero and leaves its delivery count as it is. When the entry is no longer this consumer's it answers 0, and the worker ends the attempt and finishes nothing.
 - Before it reads a new entry, a worker with a free slot looks for one entry idle longer than `WORKER_CLAIM_IDLE` (60 seconds by default, at least three heartbeats) with `XAUTOCLAIM slm-ocr:jobs workers <consumer> <idle> <cursor> COUNT 1`. One call examines at most ten pending entries, ten times `COUNT`, so it **follows the cursor** the reply holds until an entry comes back or the cursor returns to `0-0`. Taking an entry back moves it to this consumer and counts a delivery.
-- After a heartbeat has failed, as in an outage, the worker touches every entry it holds before it takes any back. If one it holds comes back to it all the same, it starts no second attempt and touches the entry with the delivery count set back by one, so that the outage adds no attempt.
+- After a heartbeat has failed, as in an outage, the worker touches every entry it holds before it takes any back. If one it holds comes back to it all the same, it starts no second attempt and touches the entry with the delivery count set to what it was when the entry was taken, so that the outage adds no attempt.
 
 So a dead worker's job is taken back about a minute after its last heartbeat, however long the job, and a slow job whose worker is alive is not taken from it while its heartbeats reach the server. A job taken back while `running` stays `running` with its `started_at`.
 
@@ -160,9 +160,9 @@ How an attempt ends decides what follows:
 
 ### Handing a job back
 
-`release_job.lua` claims the entry again for the same consumer, if it is still that consumer's, with its idle time set to `WORKER_CLAIM_IDLE` and its delivery count one lower. The next `XAUTOCLAIM` of any worker takes it at once and raises the count to what it was, so the interrupted attempt is not counted. A worker hands back what it holds when it stops with jobs still running, when the engine is not ready after an attempt, when the engine refuses its configuration and when its parse process cannot be started. So a job is never given up on because its workers were scaled down; but a handed-back entry is still pending, so only a running worker takes it.
+`release_job.lua` claims the entry again for the same consumer, if it is still that consumer's, with its idle time set to `WORKER_CLAIM_IDLE` and its delivery count set to the one the worker gives, one lower than it was. The next `XAUTOCLAIM` of any worker takes it at once and raises the count to what it was, so the interrupted attempt is not counted. A worker hands back what it holds when it stops with jobs still running, when the engine is not ready after an attempt, when the engine refuses its configuration and when its parse process cannot be started. So a job is never given up on because its workers were scaled down; but a handed-back entry is still pending, so only a running worker takes it.
 
-Handing back, like touching with the count set back, takes one off each time it runs. Repeating one whose reply was lost can give a job one attempt more, and never takes the job from the queue.
+The worker gives the count, to a hand-back as to a touch, and the script takes nothing off itself. So a call whose reply was lost can be made again: it sets the same count.
 
 ### Giving a job up
 

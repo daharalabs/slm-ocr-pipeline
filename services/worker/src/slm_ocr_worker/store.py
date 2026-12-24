@@ -355,29 +355,30 @@ class JobStore:
         return cast("bytes", reply).decode()
 
     async def touch(
-        self, consumer: str, entry_id: str, *, set_back: bool = False
+        self, consumer: str, entry_id: str, *, count: int | None = None
     ) -> bool:
         """Set the idle time of an entry ``consumer`` holds back to zero and,
-        with ``set_back``, its delivery count back by one. ``False``, and nothing
-        is written, when it holds it no longer (``touch_job.lua``). Not to be
-        repeated blindly with ``set_back``: each call takes one off."""
+        with ``count``, its delivery count to that. ``False``, and nothing is
+        written, when it holds it no longer (``touch_job.lua``). Repeating it,
+        as after a reply that was lost, changes nothing more."""
         reply = await self._on_held(
             self._touch,
             [self.keys.jobs],
-            [GROUP, entry_id, consumer, int(set_back)],
+            [GROUP, entry_id, consumer, "" if count is None else count],
             not_held=0,
         )
         return bool(reply)
 
-    async def release(self, consumer: str, entry_id: str) -> bool:
+    async def release(self, consumer: str, entry_id: str, count: int) -> bool:
         """Hand back an entry ``consumer`` holds, for any worker to take at once,
-        with its last delivery not counted. ``False``, and nothing is written,
-        when it holds it no longer (``release_job.lua``). Not to be repeated
-        blindly: each call takes one off the delivery count."""
+        leaving its delivery count at ``count``: one less than it is, for the
+        delivery handed back not to be counted. ``False``, and nothing is
+        written, when it holds it no longer (``release_job.lua``). Repeating it,
+        as after a reply that was lost, changes nothing more."""
         reply = await self._on_held(
             self._release,
             [self.keys.jobs],
-            [GROUP, entry_id, consumer, self._claim_idle_ms],
+            [GROUP, entry_id, consumer, self._claim_idle_ms, count],
             not_held=0,
         )
         return bool(reply)

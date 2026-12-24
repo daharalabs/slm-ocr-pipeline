@@ -5,6 +5,8 @@ import asyncio
 from datetime import timedelta
 from typing import Literal
 
+import redis
+
 from loop_support import Running
 from slm_ocr_worker.config import Config
 from slm_ocr_worker.store import DeadLetterReason, Entry, JobStore
@@ -19,6 +21,8 @@ class Rigged(JobStore):
         self.failing: dict[str, Exception] = {}
         self.gates: dict[str, asyncio.Event] = {}
         self.calls: list[str] = []
+        self.lost_replies: set[str] = set()
+        """Steps whose next call is made, and its reply then lost."""
 
     def shut(self, step: str) -> asyncio.Event:
         """Hold ``step`` back until the event is set."""
@@ -31,6 +35,11 @@ class Rigged(JobStore):
             await gate.wait()
         if error := self.failing.get(step):
             raise error
+
+    def _reply(self, step: str) -> None:
+        if step in self.lost_replies:
+            self.lost_replies.remove(step)
+            raise redis.ConnectionError("the reply was lost")
 
     async def ensure_group(self) -> None:
         await self._step("ensure_group")
@@ -63,17 +72,20 @@ class Rigged(JobStore):
         return await super().finish(job_id, entry_id, outcome, detail)
 
     async def touch(
-        self, consumer: str, entry_id: str, *, set_back: bool = False
+        self, consumer: str, entry_id: str, *, count: int | None = None
     ) -> bool:
         await self._step("touch")
-        return await super().touch(consumer, entry_id, set_back=set_back)
+        kept = await super().touch(consumer, entry_id, count=count)
+        self._reply("touch")
+        return kept
 
-    async def release(self, consumer: str, entry_id: str) -> bool:
+    async def release(self, consumer: str, entry_id: str, count: int) -> bool:
         # The gate of a release is passed once it has been made.
         self.calls.append("release")
         if error := self.failing.get("release"):
             raise error
-        handed = await super().release(consumer, entry_id)
+        handed = await super().release(consumer, entry_id, count)
+        self._reply("release")
         if gate := self.gates.get("release"):
             await gate.wait()
         return handed
