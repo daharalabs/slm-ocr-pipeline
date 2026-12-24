@@ -175,7 +175,8 @@ class Worker:
     ``WorkerError`` if no job can be parsed here (C81). ``tidy_every`` and
     ``consumer_idle`` say how often the group's idle consumers are deleted, and
     how long one has to be idle for that; ``remind_every``, how often an engine
-    that stays unready is logged. ``metrics`` is what it counts and times.
+    that stays unready is logged, and a ``PING`` that stays refused. ``metrics``
+    is what it counts and times.
     """
 
     def __init__(
@@ -213,8 +214,10 @@ class Worker:
         self._reader_touches = False
         self._ready = False
         self._asking = asyncio.Lock()
-        # When an engine that is not ready was last logged; ``None`` while ready.
+        # When an engine that is not ready, and a refused ``PING``, were last
+        # logged; ``None`` while ready and while answered.
         self._unready_logged: float | None = None
+        self._refused_logged: float | None = None
 
     async def run(self) -> None:
         """Take jobs until told to stop. ``WorkerError`` if the worker stopped of
@@ -290,9 +293,31 @@ class Worker:
         try:
             async with asyncio.timeout(_PING_WITHIN):
                 await self._store.ping()
-        except (TimeoutError, redis.RedisError):
+        except TimeoutError:
             return "the job store does not answer"
+        except redis.RedisError as error:
+            # It did answer: the user lacks a permission, which no wait mends
+            # (C74 g).
+            if not is_not_permitted(error):
+                return "the job store does not answer"
+            self._note_refused_ping(error)
+            return "the job store refused PING"
+        self._refused_logged = None
         return None
+
+    def _note_refused_ping(self, error: redis.RedisError) -> None:
+        """Log that ``PING`` is refused, and again as often as an unready engine
+        while it stays so."""
+        now = asyncio.get_running_loop().time()
+        if self._refused_logged is None or (
+            now - self._refused_logged >= self._remind_every
+        ):
+            logger.warning(
+                "WORKER_REDIS_URL: the job store refused PING, so the worker is not "
+                "ready: %s",
+                _described(error),
+            )
+            self._refused_logged = now
 
     # Reading.
 

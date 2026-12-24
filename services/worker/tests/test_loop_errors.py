@@ -471,3 +471,45 @@ def test_a_hand_back_that_waits_holds_up_no_other_entrys_heartbeat(
             released.set()
 
     play(scenario())
+
+
+def test_a_user_who_may_not_ping_is_told_why_the_worker_is_unready(
+    valkey: Server,
+    restricted: Callable[..., str],
+    engine: Engine,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    said = "WORKER_REDIS_URL: the job store refused PING, so the worker is not ready: "
+
+    def lines() -> list[str]:
+        return [each for each in caplog.messages if each.startswith(said)]
+
+    async def scenario() -> None:
+        url = restricted("-ping")
+        async with working(
+            settings(url, engine), ScriptedParser(), remind_every=1
+        ) as running:
+            not_ready = running.worker.not_ready
+            async with asyncio.timeout(5):
+                while await not_ready() == "the engine is not ready":
+                    await asyncio.sleep(0.05)
+            for _ in range(3):
+                assert await not_ready() == "the job store refused PING"
+            assert len(lines()) == 1
+            # Again, as for an engine that stays unready.
+            await asyncio.sleep(1.1)
+            assert await not_ready() == "the job store refused PING"
+            assert len(lines()) == 2
+            valkey.execute_command("ACL", "SETUSER", "restricted", "+ping")
+            assert await not_ready() is None
+            # What is refused after that is new.
+            valkey.execute_command("ACL", "SETUSER", "restricted", "-ping")
+            assert await not_ready() == "the job store refused PING"
+            assert len(lines()) == 3
+            # The jobs are done all the same.
+            submit(valkey)
+            await until(lambda: status(valkey) == "succeeded")
+
+    play(scenario())
+
+    assert "ping" in lines()[0].removeprefix(said)

@@ -55,7 +55,7 @@ One event loop does the worker's own input and output: a coroutine that reads th
 | Heartbeats were held up and the worker takes back its own entry | It starts no second attempt and sets the delivery count back by one |
 | The server comes back empty | It makes the consumer group again and goes on |
 | The job store refuses a step of one job | It gives that job up as `store_refused` |
-| The job store's user lacks a permission (`NOPERM`, or `ACL failure in script`) | It stops, naming `WORKER_REDIS_URL`, and hands back what it holds |
+| The job store's user lacks a permission (`NOPERM`, or `ACL failure in script`) | It stops, naming `WORKER_REDIS_URL`, and hands back what it holds. `PING`, which only [readiness](#health-and-readiness) needs, makes it unready instead. |
 
 The worker **stops with exit status 1** and a log line naming what to look at when the fault is not a job's: it cannot listen (`WORKER_LISTEN_ADDR`), the engine refuses its readiness question (`SLM_OCR_ENGINE_URL`), the parse process does not pass its check at startup or cannot be started (`WORKER_PARSER`, `WORKER_JOB_MEMORY`), the job store refuses what every job needs, a missing or wrong password and a missing permission among them (`WORKER_REDIS_URL`), or the dead-letter stream cannot be written to (its key). It hands back the jobs it holds, not counted, so none is used up by a broken deployment. A hand-back is itself a script (`XPENDING` and `XCLAIM`): a user who may not run it leaves the deliveries counted. [ADR 0010](adr/0010-how-the-worker-retries-and-gives-up.md) says why the worker retries and gives up as it does.
 
@@ -78,10 +78,10 @@ The default, `127.0.0.1:8081`, answers this host only. There is no authenticatio
 | Request | What it says | Answers |
 |---|---|---|
 | `GET /healthz` | Liveness: the event loop answers. It looks at neither the job store nor the engine, so that an outage of either restarts no worker. | 200 |
-| `GET /readyz` | Readiness: the engine's last answer to the [readiness question](#how-a-job-moves-through-the-worker) was a success, and the job store answers `PING` within 1 s, asked at each request. | 200, or 503 with which of the two is not there |
+| `GET /readyz` | Readiness: the engine's last answer to the [readiness question](#how-a-job-moves-through-the-worker) was a success, and the job store answers `PING` within 1 s, asked at each request. | 200, or 503 saying that the engine is not ready, or that the job store does not answer or refused `PING` |
 | `GET /metrics` | The [metrics](#metrics), in the Prometheus text format | 200 |
 
-`/readyz` does not wait for a slot: the engine is asked once a second whatever the attempts are doing, so a worker that is busy turns unready within about 2 s of its engine stopping, and at once when its job store does. `PING` goes over a connection of its own, and the job store's user has to be allowed it, or the worker is never ready.
+`/readyz` does not wait for a slot: the engine is asked once a second whatever the attempts are doing, so a worker that is busy turns unready within about 2 s of its engine stopping, and at once when its job store does. `PING` goes over a connection of its own, and the job store's user has to be allowed it, or the worker is never ready: it takes and finishes jobs all the same, `/readyz` says `refused`, and the log names `WORKER_REDIS_URL` once, then once a minute while probes go on.
 
 | A request that | Is |
 |---|---|
