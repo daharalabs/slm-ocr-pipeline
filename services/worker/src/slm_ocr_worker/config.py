@@ -17,7 +17,7 @@ from slm_ocr.pipeline.settings import SettingsError, read_options
 
 # What C83 says does not apply to the worker: the parse report is always logged,
 # and the worker always waits for the engine.
-_NOT_APPLICABLE = ("SLM_OCR_REPORT", "SLM_OCR_WAIT_READY")
+NOT_APPLICABLE = ("SLM_OCR_REPORT", "SLM_OCR_WAIT_READY")
 
 _MAX_AT_ONCE = 10_000
 _MAX_SECONDS = 2**32 - 1
@@ -186,7 +186,7 @@ def load_config(environ: Mapping[str, str]) -> Config:
             f"WORKER_HEARTBEAT, {heartbeat}"
         )
     try:
-        pipeline = read_options(environ, ignored=_NOT_APPLICABLE).config
+        pipeline = read_options(environ, ignored=NOT_APPLICABLE).config
     except SettingsError as error:
         raise ConfigError(str(error)) from None
     return Config(
@@ -197,7 +197,7 @@ def load_config(environ: Mapping[str, str]) -> Config:
         job_ttl=read("WORKER_JOB_TTL", _seconds, 86400),
         max_jobs=read("WORKER_MAX_JOBS", _at_once, 1),
         job_timeout=read("WORKER_JOB_TIMEOUT", _seconds, 1800),
-        job_memory=read("WORKER_JOB_MEMORY", _size, 4 * 1024**3),
+        job_memory=read("WORKER_JOB_MEMORY", _size, 6 * 1024**3),
         max_result_bytes=read("WORKER_MAX_RESULT_BYTES", _size, 16 * 1024**2),
         max_attempts=read("WORKER_MAX_ATTEMPTS", _count, 3),
         heartbeat=heartbeat,

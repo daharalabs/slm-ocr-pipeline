@@ -31,7 +31,7 @@ def test_the_defaults_are_those_of_the_breakdown() -> None:
     assert config.job_ttl == 86400
     assert config.max_jobs == 1
     assert config.job_timeout == 1800
-    assert config.job_memory == 4 * 1024**3
+    assert config.job_memory == 6 * 1024**3
     assert config.max_result_bytes == 16 * 1024**2
     assert config.max_attempts == 3
     assert config.heartbeat == 10

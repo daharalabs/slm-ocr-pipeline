@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from slm_ocr_worker import cli, parse_job
+from slm_ocr_worker import cli
 
 PIPELINE = {
     "SLM_OCR_ENGINE_URL": "http://127.0.0.1:18000",
@@ -60,23 +60,48 @@ def test_the_worker_stops_on_a_bad_value_with_a_line_naming_it(
     assert logged["message"].startswith("WORKER_MAX_JOBS: ")
 
 
+def lines(capsys: pytest.CaptureFixture[str]) -> list[dict[str, str]]:
+    return [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the worker runs on POSIX")
 def test_the_worker_takes_no_job_yet_and_says_so(
-    variables: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    variables: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
 ) -> None:
+    variables.setenv("WORKER_PARSER", parser_saying(tmp_path, '{"outcome": "ready"}'))
+
     assert cli.main() == 1
 
-    [line] = capsys.readouterr().out.splitlines()
-    assert "takes no job" in json.loads(line)["message"]
+    [line] = lines(capsys)
+    assert "takes no job" in line["message"]
 
 
-def test_the_parse_process_answers_nothing_yet_and_exits_1(
+@pytest.mark.skipif(sys.platform == "win32", reason="the worker runs on POSIX")
+def test_the_worker_stops_when_its_parse_process_does_not_pass_the_check(
+    variables: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
 ) -> None:
-    assert parse_job.main() == 1
+    variables.setenv(
+        "WORKER_PARSER", parser_saying(tmp_path, '{"outcome": "memory_limit"}')
+    )
 
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "slm-ocr-parse-job" in captured.err
+    assert cli.main() == 1
+
+    [line] = lines(capsys)
+    assert line["level"] == "ERROR"
+    assert line["message"].startswith("WORKER_JOB_MEMORY: ")
+    assert "WORKER_PARSER" in line["message"]
+
+
+def parser_saying(tmp_path: Path, answer: str) -> str:
+    """A stand-in parse process that answers ``answer``."""
+    path = tmp_path / "parser"
+    path.write_text(f"#!{sys.executable}\nprint({answer!r})\n")
+    path.chmod(0o755)
+    return str(path)
 
 
 def test_the_worker_script_is_installed() -> None:
@@ -87,7 +112,9 @@ def test_the_worker_script_is_installed() -> None:
 
 
 def test_the_parse_job_script_is_installed() -> None:
-    ran = run("slm-ocr-parse-job", {})
+    ran = run("slm-ocr-parse-job", {"SLM_OCR_ENGINE_URL": "not a URL"})
 
     assert ran.returncode == 1
     assert ran.stdout == ""
+    assert "SettingsError" in ran.stderr
+    assert "not a URL" not in ran.stderr
