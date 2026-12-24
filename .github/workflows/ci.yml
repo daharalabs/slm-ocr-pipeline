@@ -1,9 +1,9 @@
 # On every pull request and every push to main, runs the two halves of
 # `just check`, one job per language, `just hooks` in a third job, and the
-# contract suite and Schemathesis against the in-memory implementation in a
-# fourth. `ci-ok`
-# stands for every job in this workflow, so it is the one check from this
-# workflow that branch protection needs.
+# contract suite and Schemathesis twice over: against the in-memory
+# implementation in a fourth, and against the Rust API with the stand-in worker
+# in a fifth. `ci-ok` stands for every job in this workflow, so it is the one
+# check from this workflow that branch protection needs.
 #
 # Third-party actions are pinned to a commit SHA, with the release tag in a
 # comment. Bump the SHA and the comment together.
@@ -78,11 +78,14 @@ jobs:
           path: ~/.cache/slm-ocr/models
           key: ${{ steps.weights.outputs.cache-primary-key }}
 
-      # The runner has Docker, so the tests start the simulator (compose.yaml).
+      # The runner has Docker, so the tests start the simulator and Valkey
+      # (compose.yaml).
       - name: just check-python
         env:
-          # Fail, rather than skip, if the simulator cannot be started.
+          # Fail, rather than skip, if the simulator cannot be started,
           SLM_OCR_REQUIRE_SIMULATOR: "1"
+          # or Valkey, which the stand-in worker's tests need.
+          SLM_OCR_REQUIRE_VALKEY: "1"
           # And if the layout model's weights are not there.
           SLM_OCR_REQUIRE_LAYOUT_MODEL: "1"
           # List every test, so the log shows that the simulator tests and the
@@ -274,9 +277,114 @@ jobs:
         if: always()
         run: tail --lines=200 "$RUNNER_TEMP"/*-memory-*.log
 
+  # The contract suite and Schemathesis over real HTTP, against the Rust API,
+  # Valkey and the stand-in worker.
+  contract-api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # List every test, so the log shows what ran.
+      PYTEST_ADDOPTS: --verbose
+      # So that the logs are complete while the servers are still running.
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: just@1.59.0
+
+      # The API's checker is in it.
+      - name: Install the locked environment
+        run: uv sync --locked
+
+      - name: Build the API in release mode
+        run: cargo build --release --locked --package slm-ocr-api
+
+      # From compose.yaml, as the tests start it, so that the image is pinned in
+      # one place.
+      - name: Start Valkey
+        run: |
+          docker compose --profile valkey up --detach valkey
+          for _ in $(seq 60); do
+            if [ "$(docker compose --profile valkey exec -T valkey valkey-cli ping)" = PONG ]; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker compose --profile valkey logs valkey
+          exit 1
+
+      # An API and a stand-in worker for each outcome, each pair on a logical
+      # database of its own. In databases 1 to 3, for the suite, the delays keep
+      # a job unfinished long enough for the suite to see it so. In 4 to 6, for
+      # Schemathesis, there are none, so that the generated requests reach
+      # results.
+      - name: Start the API and the stand-in worker, twice for each outcome
+        env:
+          API_CHECKER: ${{ github.workspace }}/.venv/bin/slm-ocr-check-document
+        run: |
+          for pair in 1:succeeded 2:partial 3:failed 4:succeeded 5:partial 6:failed; do
+            database=${pair%:*} outcome=${pair#*:}
+            url="redis://127.0.0.1:16379/$database"
+            delays=()
+            if [ "$database" -le 3 ]; then
+              delays=(--delay-before-running 1 --delay-before-end 1)
+            fi
+            API_LISTEN_ADDR="127.0.0.1:1810$database" API_REDIS_URL="$url" \
+              target/release/slm-ocr-api > "$RUNNER_TEMP/api-$database-$outcome.log" 2>&1 &
+            just standin-worker --redis-url "$url" --outcome "$outcome" "${delays[@]}" \
+              > "$RUNNER_TEMP/standin-$database-$outcome.log" 2>&1 &
+          done
+          for database in 1 2 3 4 5 6; do
+            curl --silent --show-error --fail --output /dev/null --retry 30 \
+              --retry-delay 1 --retry-connrefused "http://127.0.0.1:1810$database/readyz"
+          done
+
+      - name: just contract, expecting succeeded
+        run: >-
+          just contract http://127.0.0.1:18101 --expect-outcome succeeded
+          --poll-interval 0.2 --require-unfinished --page-limit 500
+
+      - name: just contract, expecting partial
+        run: >-
+          just contract http://127.0.0.1:18102 --expect-outcome partial
+          --poll-interval 0.2 --require-unfinished --page-limit 500
+
+      - name: just contract, expecting failed
+        run: >-
+          just contract http://127.0.0.1:18103 --expect-outcome failed
+          --poll-interval 0.2 --require-unfinished --page-limit 500
+
+      - name: just schemathesis, once for each outcome
+        run: |
+          for instance in succeeded:18104 partial:18105 failed:18106; do
+            echo "== outcome ${instance%:*}"
+            just schemathesis "http://127.0.0.1:${instance#*:}"
+          done
+
+      - name: Show the logs of the API and the stand-in worker
+        if: always()
+        run: tail --lines=200 "$RUNNER_TEMP"/api-*.log "$RUNNER_TEMP"/standin-*.log
+
   ci-ok:
     if: always()
-    needs: [python, rust, hooks, contract]
+    needs: [python, rust, hooks, contract, contract-api]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

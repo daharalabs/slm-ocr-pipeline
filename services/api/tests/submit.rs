@@ -395,6 +395,12 @@ async fn a_request_without_a_document_file_part_is_missing_a_document() {
         (whole.clone(), "multipart/form-data"),
         // Cut before its closing boundary.
         (whole[..whole.len() - 10].to_vec(), MULTIPART),
+        // A part's header with a control character, which HTTP does not allow,
+        // cannot be read, whichever part it is.
+        (
+            multipart(&[field("a\u{13}b", "null"), document(pdf.clone())]),
+            MULTIPART,
+        ),
         // Over the multipart extractor's own default of 2 MB.
         (vec![b'x'; 3 * 1024 * 1024], "application/octet-stream"),
     ] {

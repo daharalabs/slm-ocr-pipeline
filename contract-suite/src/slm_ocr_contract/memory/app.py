@@ -11,8 +11,7 @@ from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
-from pathlib import Path
-from typing import Literal, cast
+from typing import cast
 
 from python_multipart.multipart import parse_options_header
 from starlette.applications import Starlette
@@ -24,6 +23,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from slm_ocr_contract.memory.documents import count_pages, document_type
+from slm_ocr_contract.outcomes import Outcome, example_results
 
 # The limit on a document (C5).
 DOCUMENT_LIMIT = 10 * 1024 * 1024
@@ -31,16 +31,6 @@ DOCUMENT_LIMIT = 10 * 1024 * 1024
 BODY_ALLOWANCE = DOCUMENT_LIMIT + 64 * 1024
 # The most pages a PDF may have, unless another limit is given.
 PAGE_LIMIT = 500
-
-# How a job ends.
-Outcome = Literal["succeeded", "partial", "failed"]
-
-_EXAMPLES = Path(__file__).resolve().parents[4] / "contracts" / "examples" / "valid"
-# The result of each outcome that has one.
-_RESULTS: dict[Outcome, str] = {
-    "succeeded": "two-stage-pdf.json",
-    "partial": "partial-with-failed-elements.json",
-}
 
 
 @dataclass(frozen=True)
@@ -315,7 +305,5 @@ def create_app(
     app.state.delay_before_running = timedelta(seconds=delay_before_running)
     app.state.delay_before_end = timedelta(seconds=delay_before_end)
     app.state.page_limit = page_limit
-    app.state.results = {
-        name: (_EXAMPLES / file).read_bytes() for name, file in _RESULTS.items()
-    }
+    app.state.results = example_results()
     return app

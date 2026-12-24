@@ -2,7 +2,7 @@
 
 The Kubernetes **target**'s front door: a Rust service built on Axum, in [`services/api/`](../services/api/). It implements the [contract](../contracts/README.md), keeps **documents** and **jobs** in the [job store](job-store.md), and hands jobs to workers through a stream there. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
-It is being built in [milestone 7](../plans/milestone-07-rust-api.md). Today it serves the contract's three operations, [submitting a document](#submitting-a-document) and the two [reads of a job](#reading-a-job), with its [document check](#document-checks), health endpoints and logs. No worker takes its jobs yet (milestone 8), so each stays `queued` until it expires.
+It is being built in [milestone 7](../plans/milestone-07-rust-api.md). Today it serves the contract's three operations, [submitting a document](#submitting-a-document) and the two [reads of a job](#reading-a-job), with its [document check](#document-checks), health endpoints and logs. No worker takes its jobs yet (milestone 8), so each stays `queued` until it expires. For tests and local work, the [stand-in worker](contract.md#the-api-and-the-stand-in-worker) moves them through their life without parsing them.
 
 ## Running it
 
@@ -36,7 +36,7 @@ On SIGTERM or SIGINT (Ctrl-C) the API takes no more connections, finishes the re
 | It is a PDF of more than `API_PAGE_LIMIT` pages | 422 `too_many_pages` |
 | The check gives no verdict, or the job store cannot take the job | 503 `service_unavailable` |
 
-A file part is one whose `Content-Disposition` has a `filename`, even an empty one. Its name and declared media type are not used, and other parts are ignored. The signature and everything after it are judged by the [checker](#document-checks); the API itself looks only at the request and at the document's size.
+A file part is one whose `Content-Disposition` has a `filename`, even an empty one. Its name and declared media type are not used, and other parts are ignored. A part whose header holds a control character other than the tab, which HTTP does not allow there, makes the request one that cannot be read, whichever part it is. The signature and everything after it are judged by the [checker](#document-checks); the API itself looks only at the request and at the document's size.
 
 An accepted document is written to the [job store](job-store.md#submitting-a-job) first, then its job record and stream entry in one transaction. A refused request leaves nothing there. A write that fails part of the way can leave a document, which expires.
 

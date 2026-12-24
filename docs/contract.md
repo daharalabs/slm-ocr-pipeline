@@ -8,7 +8,7 @@ $ just contract <base-url> [options]
 
 The base URL is where the target serves `/v1/jobs`, without that path. It may hold a path prefix, such as `https://example.test/ocr`.
 
-To try it against the **in-memory implementation**, run `just serve-memory` in one terminal and `just contract http://127.0.0.1:18010` in another.
+To try it against the **in-memory implementation**, run `just serve-memory` in one terminal and `just contract http://127.0.0.1:18010` in another. To run it against the Rust API, see [The API and the stand-in worker](#the-api-and-the-stand-in-worker).
 
 ## Headers
 
@@ -69,9 +69,37 @@ No document is worked on: every job ends with the outcome given at startup, afte
 | `--page-limit PAGES`, the most pages a PDF may have | `500` |
 | `--host`, `--port` | `127.0.0.1`, `18010` |
 
+## The API and the stand-in worker
+
+The [API](api.md) accepts documents and answers reads, but no worker takes its jobs yet (milestone 8), so each stays `queued`. The **stand-in worker** moves them: it does the part of a worker's work in the [job store](job-store.md) that a job's life needs, with the same two Lua scripts, and parses nothing. It takes a job, marks it `running`, ends it with the outcome it was started with, writes one of the [example results](../contracts/examples/valid/), deletes the document, and drops the stream entry. It takes back no job from a worker that died, retries nothing and dead-letters nothing. It is for tests and local work only.
+
+With Docker, and in a terminal each:
+
+```console
+$ just valkey
+$ just serve-api
+$ just standin-worker --delay-before-running 1 --delay-before-end 1
+$ just contract http://127.0.0.1:8080 --require-unfinished --page-limit 500 --poll-interval 0.2
+```
+
+For the `partial` and `failed` outcomes, start the stand-in worker with `--outcome` and give the suite the same value as `--expect-outcome`. Run one stand-in worker at a time: two on one job store share its jobs, and each ends those it takes in its own way.
+
+| Option of `just standin-worker` | Default |
+| --- | --- |
+| `--redis-url URL`, the job store's server | `redis://127.0.0.1:16379` |
+| `--outcome {succeeded,partial,failed}` | `succeeded` |
+| `--delay-before-running SECONDS`, how long a job it has taken stays `queued` | `0` |
+| `--delay-before-end SECONDS`, how long it is then `running` | `0` |
+| `--key-prefix PREFIX`, as the API's `API_KEY_PREFIX` | `slm-ocr` |
+| `--job-ttl SECONDS`, how long a finished job is kept, as the API's `API_JOB_TTL` | `86400` |
+
+It works one job at a time, so with delays a job also waits behind those submitted before it. A job that it is working when it is stopped stays as it is until it expires, as nothing takes it back yet.
+
+CI's `contract-api` job runs the suite and Schemathesis this way, with a release build of the API, and an API and a stand-in worker for each outcome, each pair on a logical database of its own.
+
 ## Schemathesis
 
-[Schemathesis](https://schemathesis.readthedocs.io/) generates requests from [`openapi.yaml`](../contracts/openapi.yaml), valid and not, and checks that none gets a 5xx or an answer the document does not describe. CI runs it against the in-memory implementation, once for each outcome, with no delays.
+[Schemathesis](https://schemathesis.readthedocs.io/) generates requests from [`openapi.yaml`](../contracts/openapi.yaml), valid and not, and checks that none gets a 5xx or an answer the document does not describe. CI runs it against the in-memory implementation and against the [API with the stand-in worker](#the-api-and-the-stand-in-worker), once for each outcome, with no delays.
 
 ```console
 $ just schemathesis <base-url>
@@ -85,11 +113,13 @@ $ just schemathesis https://example.test "--header 'Authorization: Bearer <token
 
 The recipe does not print the command it runs, but Schemathesis prints each failing request as a `curl` command. It hides the value of a header only if it takes the name for a secret one: a few common names, such as `Authorization` and `Cookie`, and any name that contains `token`, `key`, `secret`, `password`, `passwd`, `auth`, `session` or `credential`. A perimeter header with another name, such as `CF-Access-Client-Id`, is printed as given, so the output of a failing run may hold it.
 
-**Cost.** One run creates about 80 jobs on the target, against the suite's eighteen or nineteen, so on a target that is paid by use it is the larger bill. `--max-examples N`, the number of cases for each operation, bounds it: `just schemathesis <base-url> --max-examples 10` created 10 jobs, and still read jobs and results, with fewer cases tried. (Counted as accepted submissions against the in-memory implementation, with Schemathesis 4.36.5.) On a paid target, run the suite, and Schemathesis where its cost can be borne.
+**Cost.** One run creates about 85 jobs on the target, against the suite's eighteen or nineteen, so on a target that is paid by use it is the larger bill. `--max-examples N`, the number of cases for each operation, bounds it: `just schemathesis <base-url> --max-examples 10` created 12 jobs, and still read jobs and results, with fewer cases tried. (Counted as accepted submissions against the in-memory implementation, with Schemathesis 4.36.5.) On a paid target, run the suite, and Schemathesis where its cost can be borne.
 
 Its settings are in [`contract-suite/schemathesis.toml`](../contract-suite/schemathesis.toml). No check that is on by default is switched off, and no status is excused from the checks of the answers. What is changed:
 
 - **Submissions carry documents.** The schema of the `document` part has no type, so Schemathesis would send a plain field, which is always refused, and it cannot make a PDF, PNG or JPEG: no job would be created, and no job read. [`contract-suite/schemathesis_hooks.py`](../contract-suite/schemathesis_hooks.py) marks the part as a file in the copy of the document that Schemathesis loads, and fills it with fixture documents, some accepted and some refused, or with random bytes. `openapi.yaml` itself is unchanged.
+- **The reads follow the submission.** `openapi.yaml` declares no links, so Schemathesis would work out which job to read from `Location`, which it follows only as a path from the root; the API answers with a relative reference, and no accepted job was ever read. The hook adds two links, from `job_id` in the 202 body to the two reads, to its copy of the document.
+- **Field names that a header can hold.** Schemathesis makes up extra fields with any name, and a name goes into its part's header, where HTTP allows no control character but the tab. A body with one is not well-formed: the API answers it 400, as a body it cannot read. The hook puts `_` for each before a request is sent.
 - **No undocumented methods.** Schemathesis would also send each path the methods it does not document and expect 405. The contract says such a request is outside it, and so is its answer, so none is generated. Every request is for a documented operation.
 - **A valid submission may be refused.** The schema cannot say that `document` has to be a file part, of at most 10 MiB, holding a PDF, PNG or JPEG that opens. For that operation alone, the check that valid requests are accepted (`positive_data_acceptance`) expects a 2xx, 415 or 422. A 400 or a 413 fails the run: the document is always sent as a small file.
 - **A run that gets no job fails.** If most generated submissions are refused, there is little or nothing to read. Schemathesis calls that a validation mismatch, a warning by default, which here fails the run. Its warning about missing test data stays a warning.
