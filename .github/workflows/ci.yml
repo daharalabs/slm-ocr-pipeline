@@ -484,8 +484,11 @@ jobs:
           # memory arithmetic is above.
           API_MAX_UNFINISHED: "100"
           API_MAX_SUBMISSIONS: "8"
+          # The result size the memory arithmetic above rests on, set here so
+          # that the recipe's default is not what holds this job's bound.
+          WORKER_MAX_RESULT_BYTES: "2097152"
           SLM_OCR_MAX_PAGES: "10"
-          # Far above the longest attempt on this runner, under 8 s (pull
+          # Far above the longest attempt on this runner, about 8.5 s (pull
           # request #121).
           WORKER_JOB_TIMEOUT: "120"
         run: |
@@ -558,30 +561,50 @@ jobs:
       # A run passes with no worker at all: every read is then of a queued job.
       # So after each, a two-page document submitted to the same pair has to end
       # with the pair's outcome, and then, as a worker takes jobs in order, the
-      # stream has to be empty and nothing pending.
+      # stream has to be empty and nothing pending. The three are waited for once
+      # all are submitted, so that the workers drain their streams together.
       - name: just schemathesis, once for each outcome
         run: |
+          # A refused submission or a failed read ends the step there.
+          set -o pipefail
           valkey() {
             docker compose --profile valkey exec -T valkey valkey-cli -n "$@"
           }
-          for pair in 4:succeeded 5:partial 6:failed; do
+          pairs=(4:succeeded 5:partial 6:failed)
+          submitted=()
+          for pair in "${pairs[@]}"; do
             database=${pair%:*} outcome=${pair#*:}
             api="http://127.0.0.1:1810$database"
             echo "== outcome $outcome"
             just schemathesis "$api"
-            job=$(curl --silent --show-error --fail \
+            if ! job=$(curl --silent --show-error --fail \
               --form document=@contracts/examples/documents/two-page-text.pdf \
-              "$api/v1/jobs" | jq --raw-output .job_id)
+              "$api/v1/jobs" | jq --raw-output .job_id); then
+              echo "::error::the two-page job of outcome $outcome was not accepted"
+              exit 1
+            fi
+            submitted[database]=$job
+          done
+          for pair in "${pairs[@]}"; do
+            database=${pair%:*} outcome=${pair#*:}
+            api="http://127.0.0.1:1810$database"
+            job=${submitted[database]}
             # The jobs before it are worked first.
             status=queued
             for _ in $(seq 300); do
-              status=$(curl --silent --show-error --fail "$api/v1/jobs/$job" | jq --raw-output .status)
+              if ! status=$(curl --silent --show-error --fail "$api/v1/jobs/$job" |
+                jq --raw-output .status); then
+                echo "::error::the two-page job of outcome $outcome could not be read"
+                exit 1
+              fi
               case $status in succeeded | partial | failed) break ;; esac
               sleep 2
             done
             left=$(valkey "$database" xlen slm-ocr:jobs)
-            pending=$(valkey "$database" xpending slm-ocr:jobs workers | head -n 1)
-            echo "the two-page job ended $status; $left entries left, $pending pending"
+            # sed reads the whole answer: head would close the pipe on it.
+            pending=$(valkey "$database" xpending slm-ocr:jobs workers | sed -n 1p)
+            echo "the two-page job of outcome $outcome ended $status;" \
+              "$left entries left, $pending pending"
             if [ "$status" != "$outcome" ] || [ "$left" != 0 ] || [ "$pending" != 0 ]; then
               echo "::error::the worker did not see the jobs through as $outcome"
               exit 1
