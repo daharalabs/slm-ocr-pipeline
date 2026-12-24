@@ -2,9 +2,9 @@
 **attempt** runs, finishes them, and gives up on those that keep failing
 (``docs/worker.md`` and ``docs/job-store.md``; ADR 0010).
 
-Everything here runs on one event loop: a task that reads, one for each job in
-hand, and one each for the heartbeats, the engine's readiness and the tidying of
-the consumer group.
+Everything here runs on one event loop: a coroutine that reads, one for each job
+in hand, and one each for the heartbeats, the engine's readiness and the tidying
+of the consumer group.
 """
 
 import asyncio
@@ -111,7 +111,7 @@ def _about(entry: Entry) -> dict[str, str]:
 class _Held:
     """An entry this worker is working on."""
 
-    task: asyncio.Task[None]
+    work: asyncio.Task[None]
     """Set for an entry whose job is in hand."""
 
     def __init__(self, entry: Entry, attempts: int) -> None:
@@ -341,15 +341,15 @@ class Worker:
             await self._hand_back(taken)
             return
         self._held[entry.id] = taken
-        taken.task = asyncio.create_task(self._work(taken))
+        taken.work = asyncio.create_task(self._work(taken))
 
     async def _take_over(self, held: _Held) -> bool:
         """End the hand-back of ``held``, whose entry the reclaim has answered
         meanwhile, as when the job store is slow to take it: a try that came
         after would release the entry under the attempt to come. ``False`` when
         another consumer has the entry."""
-        held.task.cancel()
-        await asyncio.wait([held.task])
+        held.work.cancel()
+        await asyncio.wait([held.work])
         try:
             return await self._set_back(held)
         except _AbandonedError:  # Told to stop: the caller hands it back.
@@ -461,7 +461,7 @@ class Worker:
             return await held.parsing
         except asyncio.CancelledError:
             task = asyncio.current_task()
-            # Cancelled by the heartbeat alone, not with the job's own task.
+            # Cancelled by the heartbeat alone, not with the whole of the job's work.
             if held.lost and task is not None and not task.cancelling():
                 raise _AbandonedError from None
             raise
@@ -747,13 +747,13 @@ class Worker:
         self._stop.now()
 
     async def _watched(self, work: Awaitable[object]) -> None:
-        """Run one of the worker's own tasks, whose end by an error that nothing
-        handles stops the worker rather than leaving it half alive."""
+        """Run one of the worker's own coroutines, whose end by an error that
+        nothing handles stops the worker rather than leaving it half alive."""
         try:
             await work
         except Exception as error:
-            logger.exception("a task of the worker failed")
-            self._fail(f"a task of the worker failed with {type(error).__name__}")
+            logger.exception("a part of the worker failed")
+            self._fail(f"a part of the worker failed with {type(error).__name__}")
 
     async def _pause(self, seconds: float) -> None:
         """Wait ``seconds``, or less if told to stop."""
@@ -775,7 +775,7 @@ class Worker:
                 while not forced.done() and (
                     running := [
                         task
-                        for task in [reader, *(held.task for held in self._jobs())]
+                        for task in [reader, *(held.work for held in self._jobs())]
                         if not task.done()
                     ]
                 ):
@@ -791,7 +791,7 @@ class Worker:
         unfinished = self._jobs()
         # A job being handed back already is given time to end that. The others
         # are ended and handed back, side by side with what else is waited for.
-        last = [reader, *(held.task for held in unfinished if held.handing_back)]
+        last = [reader, *(held.work for held in unfinished if held.handing_back)]
         last += [
             asyncio.create_task(self._end(held))
             for held in unfinished
@@ -804,12 +804,12 @@ class Worker:
 
     async def _end(self, held: _Held) -> None:
         """End the attempt of ``held``, and hand its entry back."""
-        held.task.cancel()
-        await asyncio.wait([held.task])
+        held.work.cancel()
+        await asyncio.wait([held.work])
         # One that ended by itself has seen to its entry.
-        if held.task.cancelled() and not held.lost:
+        if held.work.cancelled() and not held.lost:
             await self._hand_back(held)
 
     def _jobs(self) -> list["_Held"]:
-        """The entries whose jobs' tasks have not ended."""
-        return [held for held in self._held.values() if not held.task.done()]
+        """The entries whose jobs are still being worked on."""
+        return [held for held in self._held.values() if not held.work.done()]

@@ -25,7 +25,7 @@ just worker
 
 ## How a job moves through the worker
 
-One event loop does the worker's own input and output: a task that reads the job stream, one task for each job in hand, and one each for the heartbeats, the engine's readiness and the tidying of the consumer group. The document is parsed outside it.
+One event loop does the worker's own input and output: a coroutine that reads the job stream, one for each job in hand, and one each for the heartbeats, the engine's readiness and the tidying of the consumer group. The document is parsed outside it.
 
 **At startup** the worker makes sure the job stream has its [consumer group](job-store.md#the-job-stream), looking before it creates, refuses to start if the [dead-letter stream's](job-store.md#giving-a-job-up) key holds something else, and [deletes idle consumers](job-store.md#idle-consumers), which it then does hourly. Its consumer name, `<hostname>-<pid>-<8 random hex digits>`, is new for every process.
 
