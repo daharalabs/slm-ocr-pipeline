@@ -75,6 +75,20 @@ def test_a_line_stays_one_line_whatever_it_holds(stream: io.StringIO) -> None:
     assert line["detail"] == repr(b"\xff\n")
 
 
+def test_a_field_with_keys_that_are_not_text_keeps_the_line(
+    stream: io.StringIO,
+) -> None:
+    fields = {b"job_id": b"\xff", ("a", 1): [{b"k": "v"}]}
+
+    logging.getLogger("test_logs").info("m", extra={"fields": fields})
+
+    [line] = lines(stream)
+    assert line["fields"] == {
+        "b'job_id'": "b'\\xff'",
+        "('a', 1)": [{"b'k'": "v"}],
+    }
+
+
 def test_an_event_cannot_replace_the_lines_own_fields(stream: io.StringIO) -> None:
     logging.getLogger("test_logs").info(
         "m", extra={"level": "x", "target": "y", "timestamp": "z"}

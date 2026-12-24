@@ -21,6 +21,7 @@ _NOT_APPLICABLE = ("SLM_OCR_REPORT", "SLM_OCR_WAIT_READY")
 
 _MAX_AT_ONCE = 10_000
 _MAX_SECONDS = 2**32 - 1
+_MAX_COUNT = 2**32 - 1
 _MAX_SIZE = 2**63 - 1
 
 _DIGITS = re.compile(r"[0-9]+")
@@ -117,7 +118,7 @@ def _unix_socket(netloc: str, path: str, query: str, fragment: str) -> RedisServ
         raise ValueError("a Unix socket's URL takes only db, user and pass")
     last = {name: values[-1] for name, values in parameters.items()}
     return RedisServer(
-        path=path,
+        path=unquote(path),
         db=_database(last["db"]) if "db" in last else 0,
         username=last.get("user"),
         password=last.get("pass"),
@@ -137,6 +138,7 @@ def _whole(most: int) -> Callable[[str], int]:
 
 _seconds = _whole(_MAX_SECONDS)
 _at_once = _whole(_MAX_AT_ONCE)
+_count = _whole(_MAX_COUNT)
 _size = _whole(_MAX_SIZE)
 
 
@@ -197,7 +199,7 @@ def load_config(environ: Mapping[str, str]) -> Config:
         job_timeout=read("WORKER_JOB_TIMEOUT", _seconds, 1800),
         job_memory=read("WORKER_JOB_MEMORY", _size, 4 * 1024**3),
         max_result_bytes=read("WORKER_MAX_RESULT_BYTES", _size, 16 * 1024**2),
-        max_attempts=read("WORKER_MAX_ATTEMPTS", _seconds, 3),
+        max_attempts=read("WORKER_MAX_ATTEMPTS", _count, 3),
         heartbeat=heartbeat,
         claim_idle=claim_idle,
         dead_letter_maxlen=read("WORKER_DEAD_LETTER_MAXLEN", _size, 10_000),

@@ -9,8 +9,9 @@ document's content or the job store's URL.
 import json
 import logging
 import sys
+from collections.abc import Mapping
 from datetime import UTC, datetime
-from typing import TextIO
+from typing import TextIO, cast
 
 # The attributes a ``LogRecord`` has whatever was logged; any other was given in
 # ``extra``.
@@ -18,6 +19,19 @@ _STANDARD = frozenset(vars(logging.makeLogRecord({}))) | {"message", "asctime"}
 
 # The API's names, where they differ from Python's.
 _LEVELS = {"WARNING": "WARN", "CRITICAL": "ERROR"}
+
+
+def _keyed(value: object) -> object:
+    """``value`` with every key of a mapping in it as text: JSON takes no other,
+    and ``default`` is not asked about keys."""
+    if isinstance(value, Mapping):
+        return {
+            key if isinstance(key, str) else repr(key): _keyed(item)
+            for key, item in cast("Mapping[object, object]", value).items()
+        }
+    if isinstance(value, list | tuple):
+        return [_keyed(item) for item in cast("list[object]", value)]
+    return value
 
 
 class JsonFormatter(logging.Formatter):
@@ -42,7 +56,7 @@ class JsonFormatter(logging.Formatter):
             message=record.getMessage(),
             target=record.name,
         )
-        return json.dumps(line, default=repr)
+        return json.dumps(_keyed(line), default=repr)
 
 
 def configure(stream: TextIO | None = None) -> None:

@@ -92,6 +92,8 @@ def test_every_worker_variable_is_read() -> None:
             RedisServer(host="store", port=1, password=IN_QUERY),
         ),
         ("unix:///run/valkey.sock", RedisServer(path="/run/valkey.sock")),
+        # Percent-encoded, as the API's client reads it too.
+        ("unix:///run/my%20valkey.sock", RedisServer(path="/run/my valkey.sock")),
         (
             "redis+unix:///run/valkey.sock?db=2&user=w&pass=secret",
             RedisServer(path="/run/valkey.sock", db=2, username="w", password=IN_QUERY),
