@@ -2,7 +2,7 @@
 
 The Kubernetes **target**'s front door: a Rust service built on Axum, in [`services/api/`](../services/api/). It implements the [contract](../contracts/README.md), keeps **documents** and **jobs** in the [job store](job-store.md), and hands jobs to workers through a stream there. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
-It is being built in [milestone 7](../plans/milestone-07-rust-api.md). Today it serves the contract's three operations, [submitting a document](#submitting-a-document) and the two [reads of a job](#reading-a-job), with its [document check](#document-checks), health endpoints and logs. No worker takes its jobs yet (milestone 8), so each stays `queued` until it expires. For tests and local work, the [stand-in worker](contract.md#the-api-and-the-stand-in-worker) moves them through their life without parsing them.
+It was built in [milestone 7](../plans/milestone-07-rust-api.md). It serves the contract's three operations, [submitting a document](#submitting-a-document) and the two [reads of a job](#reading-a-job), with its [document check](#document-checks), health endpoints and logs. No worker takes its jobs yet (milestone 8), so each stays `queued` until it expires. For tests and local work, the [stand-in worker](contract.md#the-api-and-the-stand-in-worker) moves them through their life without parsing them.
 
 ## Running it
 
