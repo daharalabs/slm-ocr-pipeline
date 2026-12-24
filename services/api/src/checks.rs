@@ -353,13 +353,14 @@ fn signal_of(_: ExitStatus) -> Option<i32> {
 
 /// Whether the signal that ended a checker is the document's doing: SIGXCPU,
 /// which the checker's cap on CPU time sends, or one a crash ends in, as a fault
-/// in a parser does. Any other comes from outside, as the SIGKILL of an
+/// in a parser does: SIGTRAP among them, which a crash trap raised inside a
+/// decoder sends. Any other comes from outside, as the SIGKILL of an
 /// out-of-memory killer does, and says nothing about the document.
 #[cfg(unix)]
 fn is_the_document_s_doing(signal: i32) -> bool {
-    use libc::{SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGSEGV, SIGXCPU};
+    use libc::{SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGSEGV, SIGTRAP, SIGXCPU};
 
-    [SIGXCPU, SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL].contains(&signal)
+    [SIGXCPU, SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL, SIGTRAP].contains(&signal)
 }
 
 #[cfg(not(unix))]

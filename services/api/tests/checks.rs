@@ -285,7 +285,7 @@ mod stand_ins {
     // The cap on its CPU time, and the crashes a fault in a parser ends in.
     #[tokio::test]
     async fn a_checker_ended_by_its_cpu_cap_or_a_crash_refuses_the_document() {
-        for signal in ["XCPU", "SEGV", "BUS", "ABRT", "FPE", "ILL"] {
+        for signal in ["XCPU", "SEGV", "BUS", "ABRT", "FPE", "ILL", "TRAP"] {
             let checker = checker(&killed_by(signal), &[]);
 
             let verdict = checker.check(b"a document").await;

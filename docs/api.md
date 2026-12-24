@@ -99,7 +99,7 @@ So that a crash leaves no copy of the document, the checker limits the size of a
 | A verdict of accepted | The document's page count |
 | A verdict of refused | The contract's code: 413, 415 or 422 |
 | No answer within the time limit | 422 `unreadable_document` |
-| Death by SIGXCPU, from its cap on CPU time, or by a crash: SIGSEGV, SIGBUS, SIGABRT, SIGFPE or SIGILL | 422 `unreadable_document` |
+| Death by SIGXCPU, from its cap on CPU time, or by a crash: SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL or SIGTRAP, which a crash trap inside a decoder raises | 422 `unreadable_document` |
 | Death by any other signal, such as the SIGKILL of an out-of-memory killer | 503 `service_unavailable`, and an error in the log |
 | An allocation over the address-space cap, which the checker answers itself | 422 `unreadable_document` |
 | Failing to start, ending without success, or answering something else | 503 `service_unavailable`, and an error in the log |
