@@ -26,6 +26,7 @@ On SIGTERM or SIGINT (Ctrl-C) the API takes no more connections, finishes the re
 
 | What is wrong, first to last | Answer |
 |---|---|
+| The submission gets [no turn](#submitting-a-document) within `API_SUBMISSION_WAIT` | 503 `service_unavailable`, whatever it holds |
 | The body is over 10 MiB + 64 KiB (10,551,296 bytes), whatever it holds | 413 `document_too_large` |
 | It is not `multipart/form-data`, cannot be read as it, is cut short, or has no file part named `document` | 400 `missing_document` |
 | It has more than one part named `document` | 400 `multiple_documents` |
@@ -39,12 +40,16 @@ A file part is one whose `Content-Disposition` has a `filename`, even an empty o
 
 An accepted document is written to the [job store](job-store.md#submitting-a-job) first, then its job record and stream entry in one transaction. A refused request leaves nothing there. A write that fails part of the way can leave a document, which expires.
 
-Two bounds keep uploads from exhausting the API:
+Two sorts of bound keep uploads from exhausting the API.
 
-- **At once.** At most `API_MAX_SUBMISSIONS` submissions are in progress. The body of one over that is not read until another has been answered, so the documents held in memory are at most that many. A document is copied again while it is written to the job store.
-- **In time.** A body has `API_BODY_TIMEOUT` seconds from when the API starts to read it. One that has not arrived by then is treated as cut short, 400 `missing_document`, or 413 if what did arrive is already over the body's limit. Waiting for a turn, the check and the writes are not counted.
+- **At once.** At most `API_MAX_SUBMISSIONS` submissions have a turn: each holds one from before its body is read until it is answered, so the documents held in memory are at most that many. The body of one over that is not read while it waits. One that has waited `API_SUBMISSION_WAIT` seconds is turned away with 503 `service_unavailable`, after its body has been read and dropped, within the two time limits below, so that the client still gets the answer. No `Retry-After` is sent: the contract has none.
+- **In time.** A body has `API_BODY_TIMEOUT` seconds from when the API starts to read it, and may go `API_BODY_IDLE_TIMEOUT` seconds at most without any more of it arriving. One that runs out of either is treated as cut short, 400 `missing_document`, or 413 if what did arrive is already over the body's limit. Waiting for a turn, the check and the writes are not counted.
 
-A body that arrives in time is read to its end before anything is answered, a refusal too, so that a client that sends all of it before it listens still gets the answer. A client that closes its connection while its document is being checked gives up its submission: the checker is killed and the turn freed. One that goes away while the job is being written may leave a job that no client knows of, which expires.
+**Memory.** A submission takes more than its document, which is copied while it is written to the job store. With 32 submissions of a 10,485,760-byte PNG at once, all accepted, the API's resident memory peaked at 700 MiB on macOS 27.2.1 (the real checker; `ps`, sampled every 10 ms) and at 803 MiB on Linux (an arm64 `rust:1.100-slim` container under Docker 29.9.3; a stand-in checker; `VmHWM`), from 4 to 5 MiB idle: 22 to 25 MiB a submission. On Linux 653 MiB was still resident after the third of three rounds. These are from an Apple M6 (12 cores, 32 GB) and a release build (`cargo build --release -p slm-ocr-api`, Rust 1.100.1); the script that sends the load is in the description of [pull request #97](https://github.com/daharalabs/slm-ocr-pipeline/pull/97). The checkers' memory comes [on top](#document-checks).
+
+These bounds limit what an upload holds and for how long, not who may upload. A client that sends a little more just inside the idle limit still keeps its turn for `API_BODY_TIMEOUT`, and one that opens many connections makes others wait or be turned away. Limits on connections and on the rate of requests are the gateway's ([milestone 12](../plans/02-milestones.md), decision D22).
+
+A body that arrives in time is read to its end before anything is answered, a refusal too, so that a client that sends all of it before it listens still gets the answer. A client that closes its connection while its document is being checked gives up its submission: the checker is killed and the turn freed. One that goes away while the job is being written may leave only the document, which expires, or a queued job that no client knows of. That job's record and document expire but its stream entry does not: it stays until a worker's script [drops it](job-store.md#when-a-jobs-keys-have-expired). The log has the job's ID, on the line `the request ended while its job was being written`.
 
 ## Reading a job
 
@@ -83,7 +88,9 @@ The API starts whether or not the job store is there. Until it is, `/readyz` ans
 | `API_KEY_PREFIX` | `slm-ocr` | The start of every [key](job-store.md#keys): letters A to Z, digits, `_`, `.`, `:` and `-` |
 | `API_JOB_TTL` | 86400 | How long, in seconds, a job's keys last |
 | `API_MAX_SUBMISSIONS` | 32 | The most submissions [in progress at once](#submitting-a-document) |
+| `API_SUBMISSION_WAIT` | 10 | The longest, in seconds, a submission waits for its turn; then 503 |
 | `API_BODY_TIMEOUT` | 60 | The longest, in seconds, a submission's body may take to arrive |
+| `API_BODY_IDLE_TIMEOUT` | 10 | The longest, in seconds, a submission's body may go without any more of it arriving |
 | `API_PAGE_LIMIT` | 500 | The most pages a PDF may have. [The check](#document-checks) refuses a longer one. |
 | `API_CHECK_TIMEOUT` | 10 | The longest, in seconds, a check of one document may take, Python's start-up included |
 | `API_MAX_CHECKS` | The number of CPUs | The most documents checked at once |
@@ -95,7 +102,7 @@ Four limits are fixed: a new connection to the job store may take 5 s, the check
 
 ## Document checks
 
-The API never parses a **document** itself. For each one it runs the **checker**, `slm-ocr-check-document` (`API_CHECKER`), in a process of its own, which opens the document with the pipeline's own [`open_document`](../core/src/slm_ocr/pipeline/documents.py) and exits. So the API and the worker judge a document with the same code, and give the same verdict and page count when both are installed from the same `uv.lock` and given the same page limit. [Every submission](#submitting-a-document) runs it once, as does [the start of the API](#the-check-at-startup).
+The API never parses a **document** itself. For each one it runs the **checker**, `slm-ocr-check-document` (`API_CHECKER`), in a process of its own, which opens the document with the pipeline's own [`open_document`](../core/src/slm_ocr/pipeline/documents.py) and exits. So the API and the worker judge a document with the same code, and give the same verdict and page count when both are installed from the same `uv.lock` and given the same page limit. Every [submission](#submitting-a-document) of one document within the size limit runs it once, as does [the start of the API](#the-check-at-startup).
 
 The checker reads the document on standard input and writes one JSON object to standard output:
 
@@ -139,7 +146,7 @@ Before it listens, the API checks a PDF of one page that is built into it. If th
 
 ## Errors
 
-Errors are Problem Details (RFC 9457) with the contract's `code`. A job store that cannot be reached, a connection that is not ready in time, a server too short of memory for a new document, a write the server refuses and a [check](#document-checks) that gives no verdict are 503 `service_unavailable`. A job record the API cannot read, or a result that is not stored as a string, is 500 `internal_error`. A path or method that does not exist is 404 or 405 with no `code`. The cause goes to the log, not to the client.
+Errors are Problem Details (RFC 9457) with the contract's `code`. A job store that cannot be reached, a connection that is not ready in time, a server too short of memory for a new document, a write the server refuses, a [check](#document-checks) that gives no verdict and a submission that gets no [turn](#submitting-a-document) in time are 503 `service_unavailable`. A job record the API cannot read, or a result that is not stored as a string, is 500 `internal_error`. A path or method that does not exist is 404 or 405 with no `code`. The cause goes to the log, not to the client.
 
 ## Logs
 

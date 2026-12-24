@@ -395,11 +395,10 @@ milestones = [4, 6]
 
 [[stack]]
 group = "Serving and targets"
-name = "Redis"
-icon = "redis"
+name = "Valkey"
+monogram = "Vk"
 role = "job streams"
-status = "planned"
-milestones = [7]
+status = "in use"
 
 [[stack]]
 group = "Serving and targets"
