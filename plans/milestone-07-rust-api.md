@@ -13,14 +13,16 @@ Tasks run in the order of the table, with these exceptions. 7.1 and 7.2 do not d
 
 | Task | Issue | Runs beside | Status |
 |---|---|---|---|
-| 7.0 Write the milestone 7 task breakdown | #64 | — | In review |
-| 7.1 Page and pixel limits in the contract | #66 | 7.2, 7.3 | Not started |
-| 7.2 The job store: layout, server and connections | #67 | 7.1 | Not started |
-| 7.3 Document checks in a bounded process | #68 | 7.1, 7.4 | Not started |
-| 7.4 Reading a job | #69 | 7.3, 7.5 | Not started |
-| 7.5 Submitting a document | #70 | 7.4 | Not started |
-| 7.6 The stand-in worker and the contract suite against the API | #71 | — | Not started |
+| 7.0 Write the milestone 7 task breakdown | #64 | — | Done (#81) |
+| 7.1 Page and pixel limits in the contract | #66 | 7.2, 7.3 | Done (#88) |
+| 7.2 The job store: layout, server and connections | #67 | 7.1 | Done (#89) |
+| 7.3 Document checks in a bounded process | #68 | 7.1, 7.4 | Done (#94) |
+| 7.4 Reading a job | #69 | 7.3, 7.5 | Done (#93) |
+| 7.5 Submitting a document | #70 | 7.4 | Done (#97) |
+| 7.6 The stand-in worker and the contract suite against the API | #71 | — | Done (#98) |
 | 7.7 Close the milestone | #73 | — | Not started |
+
+Two other issues were fixed in the milestone: #95 (#96) and #101 (#102).
 
 GitHub issues are the live record of status; this table is a convenience and may lag.
 

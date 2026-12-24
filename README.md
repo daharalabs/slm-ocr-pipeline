@@ -21,7 +21,7 @@
 A self-hosted service that turns PDFs and images into Markdown and structured **elements**, using small open-weight models. It re-implements a public course repository, the **reference**, from scratch, with the same architecture and learning path; [section 05](#05--what-differs-from-the-reference) lists what it does differently. It publishes only figures it has measured, with the hardware, versions and command that produced them.
 
 > <!-- gen:status -->
-> **Where it stands, 2026-12-23.** Milestones 1 to 3 are released (`v0.1.0`, `v0.2.0`, `v0.3.0`); milestones 4, Inference on Modal, and 7, Rust API, are current, one on each track.
+> **Where it stands, 2026-12-24.** Milestones 1 to 3 and 7 are released (`v0.1.0`, `v0.2.0`, `v0.3.0`, `v0.4.0`); milestone 4, Inference on Modal, is current.
 > <!-- /gen:status -->
 > `slm-ocr parse` turns a **document** into Markdown and elements against the engine **simulator**, and the [end-to-end tests](core/tests/test_parse_simulator.py) run it so in CI. No real recogniser has been run yet, so no accuracy, speed or cost figure is published; those come from milestones 4, 5 and 10.
 
@@ -111,7 +111,7 @@ The full rules are in [`contracts/README.md`](contracts/README.md#the-result), a
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/targets-dark.svg">
-  <img alt="Figure 3, two targets behind one contract. In the middle, the contract: POST /v1/jobs, GET /v1/jobs/{id}, GET /v1/jobs/{id}/result, result.v1, JSON Schema and Problem Details, in place since milestone 2, with one contract suite for both targets. On the left, the Kubernetes target (current: M7 · planned: M8, M9, M12): Envoy Gateway, a Rust API on Axum, Redis Streams, a worker running the pipeline and an engine, with the simulator on kind. On the right, the Modal target (current: M4 · planned: M6): proxy authentication, a Modal app that spawns and polls, the pipeline in a function, and an engine on a GPU that scales to zero. Both share the contract and the pipeline." src="docs/assets/targets-light.svg" width="100%">
+  <img alt="Figure 3, two targets behind one contract. In the middle, the contract: POST /v1/jobs, GET /v1/jobs/{id}, GET /v1/jobs/{id}/result, result.v1, JSON Schema and Problem Details, in place since milestone 2, with one contract suite for both targets. On the left, the Kubernetes target (in place: M7 · planned: M8, M9, M12): Envoy Gateway, a Rust API on Axum, Redis Streams, a worker running the pipeline and an engine, with the simulator on kind. On the right, the Modal target (current: M4 · planned: M6): proxy authentication, a Modal app that spawns and polls, the pipeline in a function, and an engine on a GPU that scales to zero. Both share the contract and the pipeline." src="docs/assets/targets-light.svg" width="100%">
 </picture>
 
 Standing GPU clusters are out of reach, and the only real-GPU venue is Modal, which has no node pools or KEDA. So the plan has two targets that will satisfy one contract ([ADR 0001](docs/adr/0001-two-targets-one-contract.md)): a Kubernetes target, the reference's subject, to be proven in CI on kind with a simulator and fake GPUs (milestones 7, 8, 9 and 12), and a Modal target, the only place real GPUs will run (milestones 4 and 6). They share only the contract and the pipeline; queueing and scaling differ by design. So far the contract, the pipeline, the contract suite and an in-memory implementation of the contract exist, and the Rust API serves the contract's three operations: it queues a job for each document it accepts, and no worker takes the jobs yet (milestone 8).
@@ -126,7 +126,7 @@ The contract was written before any implementation ([ADR 0006](docs/adr/0006-con
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/defects-dark.svg">
-  <img alt="Figure 4, the reference's defect register: 32 defects in 5 categories, reliability (R1 to R10), autoscaling (A1 to A5), performance (P1 to P6), security (S1 to S6) and process (Q1 to Q5), each tile showing the milestones that fix it. As of 2026-12-23: 9 fixed, 1 partly fixed, 7 in a current milestone, 13 planned, 2 not scheduled. 30 of 32 are assigned to a milestone; P6 and Q4 have none yet. Marked inferred in the register: R9, A1, A2, A4, P4 and P5." src="docs/assets/defects-light.svg" width="100%">
+  <img alt="Figure 4, the reference's defect register: 32 defects in 5 categories, reliability (R1 to R10), autoscaling (A1 to A5), performance (P1 to P6), security (S1 to S6) and process (Q1 to Q5), each tile showing the milestones that fix it. As of 2026-12-24: 13 fixed, 1 partly fixed, 3 in a current milestone, 13 planned, 2 not scheduled. 30 of 32 are assigned to a milestone; P6 and Q4 have none yet. Marked inferred in the register: R9, A1, A2, A4, P4 and P5." src="docs/assets/defects-light.svg" width="100%">
 </picture>
 
 <!-- gen:defects -->
@@ -155,10 +155,10 @@ The design choices are recorded one row each in the [deviations register](docs/d
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/milestones-dark.svg">
-  <img alt="Figure 5, status by milestone as of 2026-12-23: 3 of 13 milestones shipped. After milestone 3 the plan splits into two tracks, Track A (no GPU): 7 then 8 then 9 then 12; Track B (on Modal): 4 then 5 then 6 then 10 then 11, and both lead to milestone 13. 1 Foundation: done (v0.1.0); 2 Contracts: done (v0.2.0); 3 Pipeline: done (v0.3.0); 4 Inference on Modal: current; 5 Evaluation harness: planned; 6 Modal target: planned; 7 Rust API: current; 8 Worker: planned; 9 Kubernetes target and autoscaling: planned; 10 Benchmark campaign: planned; 11 Efficiency and accuracy experiments: planned; 12 Gateway and MCP tool: planned; 13 Showcase: planned. Milestones 4, 5, 6, 10 and 11 run real GPUs." src="docs/assets/milestones-light.svg" width="100%">
+  <img alt="Figure 5, status by milestone as of 2026-12-24: 4 of 13 milestones shipped. After milestone 3 the plan splits into two tracks, Track A (no GPU): 7 then 8 then 9 then 12; Track B (on Modal): 4 then 5 then 6 then 10 then 11, and both lead to milestone 13. 1 Foundation: done (v0.1.0); 2 Contracts: done (v0.2.0); 3 Pipeline: done (v0.3.0); 4 Inference on Modal: current; 5 Evaluation harness: planned; 6 Modal target: planned; 7 Rust API: done (v0.4.0); 8 Worker: planned; 9 Kubernetes target and autoscaling: planned; 10 Benchmark campaign: planned; 11 Efficiency and accuracy experiments: planned; 12 Gateway and MCP tool: planned; 13 Showcase: planned. Milestones 4, 5, 6, 10 and 11 run real GPUs." src="docs/assets/milestones-light.svg" width="100%">
 </picture>
 
-After milestone 3 the work runs as two tracks that do not depend on each other, agreed on 2026-12-23: track A, milestones 7, 8, 9 and 12, with no GPU, and track B, milestones 4, 5, 6, 10 and 11, on Modal. Milestone 13 comes after both. Each milestone starts with its task breakdown ([#64](https://github.com/daharalabs/slm-ocr-pipeline/issues/64) for milestone 7, [#65](https://github.com/daharalabs/slm-ocr-pipeline/issues/65) for milestone 4) and ends with a tagged release. The [milestone plan](plans/02-milestones.md) gives each one's scope and the evidence that ends it, and [GitHub's milestones](https://github.com/daharalabs/slm-ocr-pipeline/milestones) are the live record.
+After milestone 3 the work runs as two tracks that do not depend on each other, agreed on 2026-12-23: track A, milestones 7, 8, 9 and 12, with no GPU, and track B, milestones 4, 5, 6, 10 and 11, on Modal. Milestone 13 comes after both. Milestone 7 is complete: the [API](docs/api.md) takes documents, keeps them and their jobs as the [job store layout](docs/job-store.md) says, and passes the contract suite with a stand-in worker in place of a real one. The next on track A is milestone 8, the worker. Each milestone starts with its task breakdown and ends with a tagged release. The [milestone plan](plans/02-milestones.md) gives each one's scope and the evidence that ends it, and [GitHub's milestones](https://github.com/daharalabs/slm-ocr-pipeline/milestones) are the live record.
 
 ---
 
@@ -357,6 +357,8 @@ The plans, decisions and working rules are kept in the repository.
 | [API](docs/api.md) | The Kubernetes target's HTTP API, in Rust: how to configure and run it |
 | [Job store](docs/job-store.md) | Where the API and the worker keep documents and jobs, and the layout both follow |
 | [Simulator](docs/simulator.md) | The engine stand-in that the tests and CI use instead of a GPU |
+| [Milestone 4 task breakdown](plans/milestone-04-inference-on-modal.md) | The current milestone on track B: its tasks and their acceptance criteria |
+| [Milestone 7 task breakdown](plans/milestone-07-rust-api.md) | The completed Rust API milestone, released as `v0.4.0` |
 | [Milestone 3 task breakdown](plans/milestone-03-pipeline.md) | The completed pipeline milestone, released as `v0.3.0` |
 | [Milestone 2 task breakdown](plans/milestone-02-contracts.md) | The completed contracts milestone, released as `v0.2.0` |
 | [Milestone 1 task breakdown](plans/milestone-01-foundation.md) | The completed foundation milestone, released as `v0.1.0` |

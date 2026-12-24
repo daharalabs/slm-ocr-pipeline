@@ -107,6 +107,53 @@ def test_a_defect_is_fixed_only_when_every_milestone_that_fixes_it_is_done(
     assert readme_assets.defect_status(defect, given) == expected
 
 
+def with_releases(
+    sources: readme_assets.Sources, releases: dict[int, str]
+) -> readme_assets.Sources:
+    """The sources with just these milestones done, each with its release."""
+    return dataclasses.replace(
+        sources,
+        milestones=tuple(
+            dataclasses.replace(
+                m,
+                status="done" if m.number in releases else "planned",
+                release=releases.get(m.number),
+            )
+            for m in sources.milestones
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("releases", "expected"),
+    [
+        ({1: "v0.1.0"}, "Milestone 1 is released (`v0.1.0`)."),
+        (
+            {1: "v0.1.0", 2: "v0.2.0"},
+            "Milestones 1 and 2 are released (`v0.1.0`, `v0.2.0`).",
+        ),
+        (
+            {1: "v0.1.0", 2: "v0.2.0", 3: "v0.3.0", 7: "v0.4.0"},
+            "Milestones 1 to 3 and 7 are released "
+            "(`v0.1.0`, `v0.2.0`, `v0.3.0`, `v0.4.0`).",
+        ),
+    ],
+)
+def test_the_status_line_names_only_the_released_milestones(
+    sources: readme_assets.Sources, releases: dict[int, str], expected: str
+) -> None:
+    # The tracks close their milestones out of numerical order.
+    block = readme_assets.status_block(with_releases(sources, releases))
+    assert block.endswith(expected), block
+
+
+def test_releases_are_in_version_order_not_milestone_order(
+    sources: readme_assets.Sources,
+) -> None:
+    given = with_releases(sources, {3: "v0.9.0", 4: "v0.11.0", 7: "v0.10.0"})
+    assert given.releases == ("v0.9.0", "v0.10.0", "v0.11.0")
+
+
 def test_a_deviation_row_says_what_is_in_place_and_what_is_planned(
     repository: Path,
 ) -> None:

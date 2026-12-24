@@ -455,7 +455,10 @@ class Sources:
 
     @property
     def releases(self) -> tuple[str, ...]:
-        return tuple(m.release for m in self.milestones if m.release)
+        """The release tags, oldest first: the tracks close their milestones
+        out of numerical order."""
+        tags = (m.release for m in self.milestones if m.release)
+        return tuple(sorted(tags, key=lambda tag: tuple(map(int, tag[1:].split(".")))))
 
 
 _DEFECT_ID = r"[RAPSQ]\d+"
@@ -666,6 +669,24 @@ def listed(items: Sequence[str]) -> str:
     return f"{', '.join(items[:-1])} and {items[-1]}"
 
 
+def numbered(numbers_: Sequence[int]) -> str:
+    """Ascending numbers as English, runs of three or more as ranges: "1 to 3
+    and 7"."""
+    runs: list[list[int]] = []
+    for number in numbers_:
+        if runs and number == runs[-1][-1] + 1:
+            runs[-1].append(number)
+        else:
+            runs.append([number])
+    items: list[str] = []
+    for run in runs:
+        if len(run) > 2:
+            items.append(f"{run[0]} to {run[-1]}")
+        else:
+            items.extend(map(str, run))
+    return listed(items)
+
+
 # What the words for a milestone's status are.
 MILESTONE_WORDS = {"done": "done", "current": "current", "planned": "planned"}
 
@@ -786,7 +807,7 @@ def hero(sources: Sources, p: Palette) -> Figure:
             60,
             398,
             f"{sources.releases[-1]} released"
-            + (" · current milestones: " if sources.current else "")
+            + (" · current: " if sources.current else "")
             + " · ".join(f"{m.number}, {m.name}" for m in sources.current),
             "sans muted",
             extra='font-size="16"',
@@ -1417,7 +1438,7 @@ def output(sources: Sources, p: Palette) -> Figure:
 KUBERNETES_ROWS: tuple[tuple[str | None, str, int], ...] = (
     ("envoyproxy", "Envoy Gateway: keys, rate limits", 12),
     ("rust", "Rust API on Axum", 7),
-    ("redis", "Redis Streams, acknowledged", 7),
+    ("redis", "Redis Streams, on Valkey", 7),
     ("python", "Worker running the pipeline", 8),
     ("vllm", "Engine; the simulator on kind", 9),
 )
@@ -2594,8 +2615,9 @@ THEMED: dict[str, Callable[[Sources, Palette], Figure]] = {
 
 def status_block(sources: Sources) -> str:
     done = sources.done
+    noun, verb = ("Milestone", "is") if len(done) == 1 else ("Milestones", "are")
     released = (
-        f"Milestones {done[0].number} to {done[-1].number} are released "
+        f"{noun} {numbered([m.number for m in done])} {verb} released "
         f"({', '.join(f'`{release}`' for release in sources.releases)})"
     )
     names = [f"{m.number}, {m.name}" for m in sources.current]
