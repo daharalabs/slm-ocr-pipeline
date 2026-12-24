@@ -225,6 +225,10 @@ impl Problem {
                 Self::internal_error()
             }
             StoreError::DocumentTooLarge { .. } => Self::document_too_large(),
+            StoreError::TooManyUnfinished { .. } => {
+                tracing::warn!(job_id = %job_id, error = %error, "too many jobs are unfinished");
+                Self::service_unavailable("Too many jobs are unfinished. Try again later.")
+            }
             StoreError::MemoryShort { .. } => {
                 tracing::warn!(job_id = %job_id, error = %error, "the job store is full");
                 Self::service_unavailable("Job storage is full. Try again later.")

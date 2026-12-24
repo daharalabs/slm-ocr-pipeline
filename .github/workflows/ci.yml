@@ -338,6 +338,12 @@ jobs:
       - name: Start the API and the stand-in worker, twice for each outcome
         env:
           API_CHECKER: ${{ github.workspace }}/.venv/bin/slm-ocr-check-document
+          # The six APIs share one server of 512 MiB, whose margin of 102.4 MiB
+          # has to hold their results (docs/job-store.md, Memory). The stand-in
+          # worker's are the examples, under 8 KiB each, so at the 32
+          # submissions of the default: 6 x (100 + 32) x 8 KiB x 1.25 is under
+          # 8 MiB. The limit is far above what the suite leaves unfinished.
+          API_MAX_UNFINISHED: "100"
         run: |
           for pair in 1:succeeded 2:partial 3:failed 4:succeeded 5:partial 6:failed; do
             database=${pair%:*} outcome=${pair#*:}

@@ -28,6 +28,9 @@ pub struct Config {
     /// `API_REDIS_HIGH_WATER`: the share of the job store's `maxmemory` at
     /// which new documents are refused, over 0 and at most 1.
     pub redis_high_water: f64,
+    /// `API_MAX_UNFINISHED`: the number of unfinished jobs at which new
+    /// documents are refused.
+    pub max_unfinished: u32,
     /// `API_MAX_SUBMISSIONS`: the most submissions read at once.
     pub max_submissions: usize,
     /// `API_BODY_TIMEOUT`: the longest a submission's body may take to arrive.
@@ -111,6 +114,7 @@ impl Config {
             redis_pool_timeout: vars
                 .read("API_REDIS_POOL_TIMEOUT", seconds, || Duration::from_secs(5))?,
             redis_high_water: vars.read("API_REDIS_HIGH_WATER", share, || 0.8)?,
+            max_unfinished: vars.read("API_MAX_UNFINISHED", positive, || 100)?,
             max_submissions: vars.read("API_MAX_SUBMISSIONS", at_once, || 32)?,
             body_timeout: vars.read("API_BODY_TIMEOUT", seconds, || Duration::from_secs(60))?,
             body_idle_timeout: vars
