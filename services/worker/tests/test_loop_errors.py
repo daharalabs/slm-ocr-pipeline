@@ -394,6 +394,28 @@ def test_a_failure_of_one_of_the_workers_own_tasks_stops_it(
     play(scenario())
 
 
+def test_a_fault_of_the_workers_own_in_an_attempt_leaves_the_job_counted(
+    valkey: Server,
+    valkey_url: str,
+    engine: Engine,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    submit(valkey)
+
+    async def scenario() -> None:
+        config = settings(valkey_url, engine, WORKER_CLAIM_IDLE="60")
+        async with working(config, ScriptedParser(), store_class=Rigged) as running:
+            rigged(running).failing["start"] = RuntimeError("the text of a reply")
+            await until(
+                lambda: "the attempt failed within the worker" in caplog.messages
+            )
+
+    play(scenario())
+
+    assert (status(valkey), deliveries(valkey)) == ("queued", [1])
+    assert "the text of a reply" not in caplog.text
+
+
 def test_a_job_is_handed_back_once_an_outage_is_over(
     valkey: Server, valkey_url: str, engine: Engine
 ) -> None:
