@@ -78,7 +78,7 @@ The `info.version` of [`openapi.yaml`](openapi.yaml) is a semantic version too, 
 - **Additive**, raising the minor version: a new optional response member, a new optional request field or header, a new operation, and a new error `code`. A client treats a `code` it does not know by its HTTP status, and ignores a member it does not know.
 - **Breaking**, needing a new `/vN` prefix: removing or renaming anything, a new job `status`, or a new major version of the result (`result.v2`).
 - A new minor version of `result.v1` raises the minor `info.version`.
-- **A new limit** on documents, or **a new permission to refuse a request that is not well formed**, raises the minor `info.version`, as 1.1.0 did with its limits on pixels and pages, and 1.2.0 with part headers that HTTP does not allow.
+- **A new limit** on documents or on the number and length of a part's headers, or **a new permission to refuse a request that is not well formed**, raises the minor `info.version`, as 1.1.0 did with its limits on pixels and pages, and 1.2.0 with part headers that HTTP does not allow or that pass the target's limits on them.
 
 ## Element types
 

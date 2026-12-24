@@ -28,8 +28,9 @@ info:
     **Versioning.** `info.version` is a semantic version, and its major version
     is the `/v1` path prefix. A new optional response member, a new optional
     request field or header, a new operation and a new error `code` are
-    additive: each raises the minor version. So does a new limit on documents,
-    or a new permission to refuse a request that is not well formed. Removing
+    additive: each raises the minor version. So does a new limit on documents
+    or on the number and length of a part's headers, or a new permission to
+    refuse a request that is not well formed. Removing
     or renaming anything, a new job `status` and a new major version of the
     result (`result.v2`) are breaking: they need a new `/vN` prefix. A new
     minor version of `result.v1` raises the minor version here.
