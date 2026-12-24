@@ -95,7 +95,7 @@ For the `partial` and `failed` outcomes, start the stand-in worker with `--outco
 
 It works one job at a time, so with delays a job also waits behind those submitted before it. A job that it is working when it is stopped stays as it is until it expires, as nothing takes it back yet.
 
-CI's `contract-api` job runs the suite and Schemathesis this way, with a release build of the API, and an API and a stand-in worker for each outcome, each pair on a logical database of its own.
+CI's `contract-api` job runs the suite and Schemathesis this way, with a release build of the API, and an API and a stand-in worker for each outcome, each pair on a logical database of its own. A Schemathesis run passes even with no worker, so after each one the job also requires the stand-in worker to have taken every job from the stream and to have ended one with its outcome.
 
 ## Schemathesis
 
@@ -119,10 +119,10 @@ Its settings are in [`contract-suite/schemathesis.toml`](../contract-suite/schem
 
 - **Submissions carry documents.** The schema of the `document` part has no type, so Schemathesis would send a plain field, which is always refused, and it cannot make a PDF, PNG or JPEG: no job would be created, and no job read. [`contract-suite/schemathesis_hooks.py`](../contract-suite/schemathesis_hooks.py) marks the part as a file in the copy of the document that Schemathesis loads, and fills it with fixture documents, some accepted and some refused, or with random bytes. `openapi.yaml` itself is unchanged.
 - **The reads follow the submission.** `openapi.yaml` declares no links, so Schemathesis would work out which job to read from `Location`, which it follows only as a path from the root; the API answers with a relative reference, and no accepted job was ever read. The hook adds two links, from `job_id` in the 202 body to the two reads, to its copy of the document.
-- **Field names that a header can hold.** Schemathesis makes up extra fields with any name, and a name goes into its part's header, where HTTP allows no control character but the tab. A body with one is not well-formed: the API answers it 400, as a body it cannot read. The hook puts `_` for each before a request is sent.
+- **Field names that a header can hold.** Schemathesis makes up extra fields with any name, and a name goes into its part's header, where HTTP allows no control character but the tab. The API answers a body with one 400, which the contract does not settle ([#101](https://github.com/daharalabs/slm-ocr-pipeline/issues/101)), so the hook puts `_` for each before a request is sent.
 - **No undocumented methods.** Schemathesis would also send each path the methods it does not document and expect 405. The contract says such a request is outside it, and so is its answer, so none is generated. Every request is for a documented operation.
 - **A valid submission may be refused.** The schema cannot say that `document` has to be a file part, of at most 10 MiB, holding a PDF, PNG or JPEG that opens. For that operation alone, the check that valid requests are accepted (`positive_data_acceptance`) expects a 2xx, 415 or 422. A 400 or a 413 fails the run: the document is always sent as a small file.
 - **A run that gets no job fails.** If most generated submissions are refused, there is little or nothing to read. Schemathesis calls that a validation mismatch, a warning by default, which here fails the run. Its warning about missing test data stays a warning.
 - **Repeatable.** The seed is fixed, and nothing is kept between runs.
 
-Against a failed job's instance, Schemathesis warns that reading a result mostly answered 404: a failed job has no result to reach.
+Against a failed job's instance, Schemathesis warns of missing test data, because reading a result repeatedly answered 404: a failed job has no result to reach, so those reads are answered 409, or 404 where the job is unknown.

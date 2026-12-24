@@ -371,11 +371,29 @@ jobs:
           just contract http://127.0.0.1:18103 --expect-outcome failed
           --poll-interval 0.2 --require-unfinished --page-limit 500
 
+      # A run passes with no worker at all: every read is then of a queued job.
+      # So after each, the stand-in worker must have emptied its stream and ended
+      # a job with the outcome it was started with.
       - name: just schemathesis, once for each outcome
         run: |
-          for instance in succeeded:18104 partial:18105 failed:18106; do
-            echo "== outcome ${instance%:*}"
-            just schemathesis "http://127.0.0.1:${instance#*:}"
+          worked() {
+            left=$(docker compose --profile valkey exec -T valkey \
+              valkey-cli -n "$1" xlen slm-ocr:jobs)
+            [ "$left" = 0 ] && grep -q ": $2\$" "$RUNNER_TEMP/standin-$1-$2.log"
+          }
+          for pair in 4:succeeded 5:partial 6:failed; do
+            database=${pair%:*} outcome=${pair#*:}
+            echo "== outcome $outcome"
+            just schemathesis "http://127.0.0.1:1810$database"
+            # The last jobs may still be being worked.
+            for _ in $(seq 30); do
+              if worked "$database" "$outcome"; then break; fi
+              sleep 1
+            done
+            if ! worked "$database" "$outcome"; then
+              echo "::error::the stand-in worker did not see the jobs through as $outcome ($left left)"
+              exit 1
+            fi
           done
 
       - name: Show the logs of the API and the stand-in worker
