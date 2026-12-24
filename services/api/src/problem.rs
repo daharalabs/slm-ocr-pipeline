@@ -18,6 +18,12 @@ pub enum ErrorCode {
     DocumentTooLarge,
     /// The API failed while answering.
     InternalError,
+    /// No job has this ID, or it has expired.
+    JobNotFound,
+    /// The job is queued or running, so it has no result yet.
+    JobNotFinished,
+    /// The job failed, so it will never have a result.
+    JobFailed,
     /// The API cannot answer now; the request can be repeated later.
     ServiceUnavailable,
 }
@@ -29,6 +35,9 @@ impl ErrorCode {
         match self {
             Self::DocumentTooLarge => "document_too_large",
             Self::InternalError => "internal_error",
+            Self::JobNotFound => "job_not_found",
+            Self::JobNotFinished => "job_not_finished",
+            Self::JobFailed => "job_failed",
             Self::ServiceUnavailable => "service_unavailable",
         }
     }
@@ -102,6 +111,36 @@ impl Problem {
         )
     }
 
+    /// 404 `job_not_found`.
+    #[must_use]
+    pub fn job_not_found() -> Self {
+        Self::new(
+            StatusCode::NOT_FOUND,
+            Some(ErrorCode::JobNotFound),
+            "No job has this ID, or it has expired.",
+        )
+    }
+
+    /// 409 `job_not_finished`.
+    #[must_use]
+    pub fn job_not_finished(detail: &'static str) -> Self {
+        Self::new(
+            StatusCode::CONFLICT,
+            Some(ErrorCode::JobNotFinished),
+            detail,
+        )
+    }
+
+    /// 409 `job_failed`.
+    #[must_use]
+    pub fn job_failed() -> Self {
+        Self::new(
+            StatusCode::CONFLICT,
+            Some(ErrorCode::JobFailed),
+            "The job failed and has no result. Its status read carries the error.",
+        )
+    }
+
     /// What the client is told when the job store fails on job `job_id`. The
     /// cause goes to the log only, on a line that names the job. There is no
     /// conversion without the job, so that none can be left out.
@@ -110,6 +149,10 @@ impl Problem {
         match error {
             StoreError::CorruptRecord { .. } => {
                 tracing::error!(job_id = %job_id, error = %error, "the job record cannot be read");
+                Self::internal_error()
+            }
+            StoreError::CorruptResult { .. } => {
+                tracing::error!(job_id = %job_id, error = %error, "the job's result cannot be read");
                 Self::internal_error()
             }
             StoreError::DocumentTooLarge { .. } => Self::document_too_large(),
