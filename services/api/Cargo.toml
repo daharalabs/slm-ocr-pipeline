@@ -21,7 +21,9 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 uuid = { version = "1.30", features = ["v4"] }
 
 [dev-dependencies]
+jsonschema = { version = "0.67.0", default-features = false }
 tower = { version = "0.5.3", features = ["util"] }
+yaml_serde = "0.10.7"
 
 [lints]
 workspace = true

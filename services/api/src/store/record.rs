@@ -4,10 +4,11 @@ use std::collections::HashMap;
 use std::fmt;
 
 use jiff::Timestamp;
+use serde::{Serialize, Serializer};
 use uuid::Uuid;
 
 /// The only error code a failed job carries.
-const PROCESSING_FAILED: &str = "processing_failed";
+pub(crate) const PROCESSING_FAILED: &str = "processing_failed";
 
 /// A job's ID: one or more of the letters A to Z, digits, `_` and `-`, as the
 /// contract's pattern has it, so that it cannot reach another job's keys.
@@ -66,6 +67,12 @@ impl RecordTime {
     fn to_the_millisecond(time: Timestamp) -> Self {
         // A time's own millisecond is always in range.
         Self(Timestamp::from_millisecond(time.as_millisecond()).unwrap_or(time))
+    }
+}
+
+impl Serialize for RecordTime {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
     }
 }
 

@@ -17,6 +17,7 @@ use redis::streams::StreamInfoGroupsReply;
 use admission::Admission;
 pub use documents::{DocumentStore, MAX_DOCUMENT_BYTES, RedisDocuments};
 use keys::{GROUP, Keys};
+pub(crate) use record::PROCESSING_FAILED;
 pub use record::{JobId, JobRecord, JobState, RecordTime};
 
 use crate::config::Config;
@@ -67,6 +68,14 @@ pub enum StoreError {
         /// What is wrong with the record.
         reason: String,
     },
+    /// What is under a job's result key is not a result the layout allows.
+    #[error("the result of job {job_id} cannot be read: {reason}")]
+    CorruptResult {
+        /// The job.
+        job_id: JobId,
+        /// What is wrong with the result.
+        reason: String,
+    },
     /// A document is over [`MAX_DOCUMENT_BYTES`].
     #[error("the document is {size} bytes, over the limit of {MAX_DOCUMENT_BYTES}")]
     DocumentTooLarge {
@@ -101,6 +110,24 @@ impl Connections {
             Ok(connection) => Ok(connection?),
             Err(_) => Err(StoreError::PoolTimeout),
         }
+    }
+}
+
+/// What a failed read of one of the job's keys means: a key of the wrong type
+/// is stored data that cannot be read, which no retry will change. `corrupt`
+/// says which data that is.
+fn unreadable(error: redis::RedisError, corrupt: impl FnOnce() -> StoreError) -> StoreError {
+    if error.code() == Some("WRONGTYPE") {
+        corrupt()
+    } else {
+        StoreError::Server(error)
+    }
+}
+
+fn corrupt(job_id: &JobId, reason: String) -> StoreError {
+    StoreError::CorruptRecord {
+        job_id: job_id.clone(),
+        reason,
     }
 }
 
@@ -219,26 +246,42 @@ impl JobStore {
     ///
     /// The server could not be reached, or what is there is not a job record.
     pub async fn record(&self, job_id: &JobId) -> Result<Option<JobRecord>, StoreError> {
-        let corrupt = |reason| StoreError::CorruptRecord {
-            job_id: job_id.clone(),
-            reason,
-        };
         let mut connection = self.connections.get().await?;
         let fields: HashMap<Vec<u8>, Vec<u8>> = redis::cmd("HGETALL")
             .arg(self.keys.record(job_id))
             .query_async(&mut connection)
             .await
             .map_err(|error| {
-                if error.code() == Some("WRONGTYPE") {
-                    corrupt("the key does not hold a hash".to_owned())
-                } else {
-                    StoreError::Server(error)
-                }
+                unreadable(error, || {
+                    corrupt(job_id, "the key does not hold a hash".to_owned())
+                })
             })?;
         if fields.is_empty() {
             return Ok(None);
         }
-        JobRecord::from_fields(&fields).map(Some).map_err(corrupt)
+        JobRecord::from_fields(&fields)
+            .map(Some)
+            .map_err(|reason| corrupt(job_id, reason))
+    }
+
+    /// The job's result, as the worker wrote it, or `None` if there is none or
+    /// it has expired.
+    ///
+    /// # Errors
+    ///
+    /// The server could not be reached, or what is there is not a string.
+    pub async fn result(&self, job_id: &JobId) -> Result<Option<Vec<u8>>, StoreError> {
+        let mut connection = self.connections.get().await?;
+        redis::cmd("GET")
+            .arg(self.keys.result(job_id))
+            .query_async(&mut connection)
+            .await
+            .map_err(|error| {
+                unreadable(error, || StoreError::CorruptResult {
+                    job_id: job_id.clone(),
+                    reason: "the result key does not hold a string".to_owned(),
+                })
+            })
     }
 
     /// Ask the server to answer.

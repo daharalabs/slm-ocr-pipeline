@@ -2,7 +2,7 @@
 
 The Kubernetes **target**'s front door: a Rust service built on Axum, in [`services/api/`](../services/api/). It implements the [contract](../contracts/README.md), keeps **documents** and **jobs** in the [job store](job-store.md), and hands jobs to workers through a stream there. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
-It is being built in [milestone 7](../plans/milestone-07-rust-api.md). Today it has its configuration, its connection to the job store, its [document check](#document-checks), its health endpoints and its logs. The contract's three operations are not served yet.
+It is being built in [milestone 7](../plans/milestone-07-rust-api.md). Today it has its configuration, its connection to the job store, its [document check](#document-checks), its health endpoints and its logs, and it serves the contract's two [reads of a job](#reading-a-job). Submitting a document, `POST /v1/jobs`, is not served yet (task 7.5), so nothing outside the tests puts a job in the store.
 
 ## Running it
 
@@ -17,6 +17,17 @@ curl -i http://127.0.0.1:8080/readyz
 `just valkey` runs the `valkey` service of [`compose.yaml`](../compose.yaml) on `127.0.0.1:16379`, which is where the API looks by default. `SLM_OCR_VALKEY_PORT` changes the port and `SLM_OCR_VALKEY_MAXMEMORY` the memory limit (512 MiB). The server has no password. Its port is published on the loopback interface only, but other containers on Docker's default bridge can reach it too. Ctrl-C stops it, and `docker compose --profile valkey rm --stop --force --volumes valkey` removes it and its data, and nothing else of the Compose project.
 
 On SIGTERM the API takes no more connections, finishes the requests in flight and exits with status 0. It waits for them `API_SHUTDOWN_TIMEOUT` seconds at most, 25 by default: what is still open then is dropped, the log says so, and the status is still 0. While it serves, no time limit applies to the head of a request, so a client that never ends one keeps its connection open. Windows, a development platform only, has no SIGTERM, and there Ctrl-C does the same.
+
+## Reading a job
+
+The bodies, statuses and codes are the [contract](../contracts/openapi.yaml)'s.
+
+| Request | Answer | What it reads in the [job store](job-store.md) |
+|---|---|---|
+| `GET /v1/jobs/{job_id}` | 200 with the job: its status, its times and, for a failed job, its error | The job record, and nothing else, so polling never moves a document or a result |
+| `GET /v1/jobs/{job_id}/result` | For a `succeeded` or `partial` job, 200 with the result's bytes as the worker stored them. 409 `job_not_finished` while it is `queued` or `running`, and 409 `job_failed` once it has failed. | The job record, then the result of a job that has one |
+
+Both answer 404 `job_not_found` for an ID that names no job: one never made, one that has expired, or one that does not match the contract's pattern, for which the store is not asked. The result read answers it too for a finished job whose result is gone, and logs a warning.
 
 ## Health
 
@@ -102,7 +113,7 @@ Before it listens, the API checks a PDF of one page that is built into it. If th
 
 ## Errors
 
-Errors are Problem Details (RFC 9457) with the contract's `code`. A job store that cannot be reached, a connection that is not ready in time, a server too short of memory for a new document, a write the server refuses and a [check](#document-checks) that gives no verdict are 503 `service_unavailable`. A job record the API cannot read is 500 `internal_error`. A path or method that does not exist is 404 or 405 with no `code`. The cause goes to the log, not to the client.
+Errors are Problem Details (RFC 9457) with the contract's `code`. A job store that cannot be reached, a connection that is not ready in time, a server too short of memory for a new document, a write the server refuses and a [check](#document-checks) that gives no verdict are 503 `service_unavailable`. A job record the API cannot read, or a result that is not stored as a string, is 500 `internal_error`. A path or method that does not exist is 404 or 405 with no `code`. The cause goes to the log, not to the client.
 
 ## Logs
 
@@ -114,6 +125,6 @@ The contract does not fix how long a job is kept. Here its record and document a
 
 ## Tests
 
-`just test-rust`, which runs `cargo test` through `uv run`, so that the checker is on `PATH`. A bare `cargo test` returns early from the tests that need the checker and says why on standard error; with `SLM_OCR_REQUIRE_CHECKER=1`, as in CI, they fail instead. The tests of the job store start their own Valkey from `compose.yaml`, on a free port and in a Compose project of their own, and remove it afterwards. Without Docker they return early and say why on standard error; with `SLM_OCR_REQUIRE_VALKEY=1`, as in CI, they fail instead.
+`just test-rust`, which runs `cargo test` through `uv run`, so that the checker is on `PATH`. A bare `cargo test` returns early from the tests that need the checker and says why on standard error; with `SLM_OCR_REQUIRE_CHECKER=1`, as in CI, they fail instead. The tests that need the job store start their own Valkey from `compose.yaml`, on a free port and in a Compose project of their own, and remove it afterwards. Without Docker they return early and say why on standard error; with `SLM_OCR_REQUIRE_VALKEY=1`, as in CI, they fail instead.
 
 A test run that is killed removes nothing and can leave a project named `slm-ocr-valkey-test-<id>`. `docker compose ls --all` lists it, and `docker compose -p <name> down --volumes` removes it.
