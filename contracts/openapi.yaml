@@ -28,9 +28,9 @@ info:
     **Versioning.** `info.version` is a semantic version, and its major version
     is the `/v1` path prefix. A new optional response member, a new optional
     request field or header, a new operation and a new error `code` are
-    additive: each raises the minor version. So does a new refusal of requests
-    an earlier version accepted, such as a new limit on documents. Removing or
-    renaming anything, a new job `status` and a new major version of the
+    additive: each raises the minor version. So does a new limit on documents,
+    or a new permission to refuse a request that is not well formed. Removing
+    or renaming anything, a new job `status` and a new major version of the
     result (`result.v2`) are breaking: they need a new `/vN` prefix. A new
     minor version of `result.v1` raises the minor version here.
 
@@ -88,7 +88,7 @@ paths:
                     `Content-Disposition`. Any name will do, because it is never
                     used, and so will any declared media type. Other fields are
                     ignored. The one exception, for this part and the others, is
-                    a part header that a target cannot parse: see the 400
+                    a part header that a target may refuse: see the 400
                     response.
       responses:
         "202":
@@ -197,10 +197,11 @@ components:
         The request does not carry exactly one document. `missing_document`:
         it has no `document` file part, which includes a request that is not
         `multipart/form-data` or cannot be parsed as it. A target may also
-        answer it to a request with a part header it cannot parse, such as one
-        holding a control character other than the tab, whichever part that
-        header is of. `multiple_documents`: it has more than one part named
-        `document`, whatever each of them holds.
+        answer it to a request with a part header that HTTP does not allow,
+        such as one holding a control character (U+0000 to U+001F, other than
+        the tab, or U+007F), or with a part whose headers are more or longer
+        than it accepts, whichever part that is. `multiple_documents`: it has
+        more than one part named `document`, whatever each of them holds.
       content:
         application/problem+json:
           schema:

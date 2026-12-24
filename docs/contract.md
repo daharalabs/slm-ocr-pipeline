@@ -32,7 +32,7 @@ $ just contract https://example.test "--header 'Authorization: Bearer <token>'" 
 
 ## What it does to a target
 
-The suite submits documents, so a target works on every one that it accepts: eighteen jobs in a run at present, two of them for a document of 10 MiB and one for an image of 89,478,485 pixels, the most the contract allows. `--page-limit N` adds a nineteenth, for a PDF of N blank pages. On a target that is paid by use, a run costs what those jobs cost. The image and the PDFs for the limits are made as the suite runs, so no file in the repository is that large.
+The suite submits documents, so a target works on every one that it accepts: nineteen jobs in a run at present, two of them for a document of 10 MiB and one for an image of 89,478,485 pixels, the most the contract allows. `--page-limit N` adds a twentieth, for a PDF of N blank pages. On a target that is paid by use, a run costs what those jobs cost. The image and the PDFs for the limits are made as the suite runs, so no file in the repository is that large.
 
 The tests of reading a job watch one job. The suite asks for its result and reads its status until it has finished, then a few times more.
 
@@ -60,6 +60,8 @@ Two things depend on time:
 ## The in-memory implementation
 
 No document is worked on: every job ends with the outcome given at startup, after the delays given there, and a result is one of the [example results](../contracts/examples/valid/). A document is still checked: an image over the pixel limit is refused from its header, before it is decoded, and a PDF with more pages than the page limit is refused.
+
+Its multipart parser, `python-multipart`, refuses a part with more than 8 headers, or with a header line of more than 4,224 bytes, and the request is 400 `missing_document`, as the contract permits.
 
 | Option of `just serve-memory` | Default |
 | --- | --- |
@@ -113,14 +115,14 @@ $ just schemathesis https://example.test "--header 'Authorization: Bearer <token
 
 The recipe does not print the command it runs, but Schemathesis prints each failing request as a `curl` command. It hides the value of a header only if it takes the name for a secret one: a few common names, such as `Authorization` and `Cookie`, and any name that contains `token`, `key`, `secret`, `password`, `passwd`, `auth`, `session` or `credential`. A perimeter header with another name, such as `CF-Access-Client-Id`, is printed as given, so the output of a failing run may hold it.
 
-**Cost.** One run creates about 85 jobs on the target, against the suite's eighteen or nineteen, so on a target that is paid by use it is the larger bill. `--max-examples N`, the number of cases for each operation, bounds it: `just schemathesis <base-url> --max-examples 10` created 12 jobs, and still read jobs and results, with fewer cases tried. (Counted as accepted submissions against the in-memory implementation, with Schemathesis 4.36.5.) On a paid target, run the suite, and Schemathesis where its cost can be borne.
+**Cost.** One run creates about 85 jobs on the target, against the suite's nineteen or twenty, so on a target that is paid by use it is the larger bill. `--max-examples N`, the number of cases for each operation, bounds it: `just schemathesis <base-url> --max-examples 10` created 12 jobs, and still read jobs and results, with fewer cases tried. (Counted as accepted submissions against the in-memory implementation, with Schemathesis 4.36.5.) On a paid target, run the suite, and Schemathesis where its cost can be borne.
 
 It learns which job to read after a submission from the links that `openapi.yaml` declares on the 202 response, from `job_id` in the body to the two reads. Without them it would go by `Location`, which it follows only as a path from the root, so no accepted job of a target that answers with a relative reference, as the API does, would be read.
 
 Its settings are in [`contract-suite/schemathesis.toml`](../contract-suite/schemathesis.toml). No check that is on by default is switched off, and no status is excused from the checks of the answers. What is changed:
 
 - **Submissions carry documents.** The schema of the `document` part has no type, so Schemathesis would send a plain field, which is always refused, and it cannot make a PDF, PNG or JPEG: no job would be created, and no job read. [`contract-suite/schemathesis_hooks.py`](../contract-suite/schemathesis_hooks.py) marks the part as a file in the copy of the document that Schemathesis loads, and fills it with fixture documents, some accepted and some refused, or with random bytes. `openapi.yaml` itself is unchanged.
-- **Field names that a header can hold.** Schemathesis makes up extra fields with any name, and a name goes into its part's header, where HTTP allows no control character but the tab. The contract lets a target answer 400 `missing_document` to a part header it cannot parse, as the API does to one holding such a character, and that would fail the check on valid submissions below, so the hook puts `_` for each before a request is sent.
+- **Field names that a header can hold.** Schemathesis makes up extra fields with any name, and a name goes into its part's header, where HTTP allows no control character but the tab. The contract lets a target answer 400 `missing_document` to a part header that HTTP does not allow, as the API does to one holding such a character, and that would fail the check on valid submissions below, so the hook puts `_` for each before a request is sent.
 - **No undocumented methods.** Schemathesis would also send each path the methods it does not document and expect 405. The contract says such a request is outside it, and so is its answer, so none is generated. Every request is for a documented operation.
 - **A valid submission may be refused.** The schema cannot say that `document` has to be a file part, of at most 10 MiB, holding a PDF, PNG or JPEG that opens. For that operation alone, the check that valid requests are accepted (`positive_data_acceptance`) expects a 2xx, 415 or 422. A 400 or a 413 fails the run: the document is always sent as a small file.
 - **A run that gets no job fails.** If most generated submissions are refused, there is little or nothing to read. Schemathesis calls that a validation mismatch, a warning by default, which here fails the run. Its warning about missing test data stays a warning.
