@@ -65,7 +65,7 @@ Terms in **bold** are defined in `GLOSSARY.md`. "Ref. week" is the reference cou
 
 **Goal.** Real recognisers behind real engines, at zero cost when idle.
 
-**Scope.** vLLM serving GLM-OCR and Qwen 3.5 4B on Modal; SGLang serving GLM-OCR; weights on a Modal Volume, downloaded once at pinned revisions with checksums; scale to zero; proxy authentication; a budget guard that refuses to start when the month's spend is near the cap.
+**Scope.** vLLM serving GLM-OCR and Qwen 3.5 4B on Modal; SGLang serving GLM-OCR; weights on a Modal Volume, downloaded once at pinned revisions with checksums; scale to zero; proxy authentication; a budget guard that refuses to start when the month's spend is near the cap. Optional, and spending nothing: a smoke test of the pipeline on an Apple-silicon Mac through a local engine, which is never a measurement and not part of the exit evidence.
 
 **Exit evidence.** The pipeline's command line returns real Markdown through Modal; a recorded cold-start timeline (container start, weights load, first token) for each engine.
 
