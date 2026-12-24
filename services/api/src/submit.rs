@@ -254,7 +254,8 @@ fn disposition_parameters(headers: &HeaderMap) -> impl Iterator<Item = (&[u8], &
         }
         byte == b';' && !quoted
     });
-    parameters.filter_map(|parameter| {
+    // The first piece is the disposition type (`form-data`), never a parameter.
+    parameters.skip(1).filter_map(|parameter| {
         let mut halves = parameter.splitn(2, |&byte| byte == b'=');
         Some((halves.next()?.trim_ascii(), halves.next()?.trim_ascii()))
     })

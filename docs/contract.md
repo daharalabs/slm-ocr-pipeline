@@ -63,6 +63,8 @@ No document is worked on: every job ends with the outcome given at startup, afte
 
 Its multipart parser, `python-multipart`, refuses a part with more than 8 headers, or with a header line of more than 4,224 bytes, and the request is 400 `missing_document`, as the contract permits.
 
+It also differs from the API in two corners that no ordinary client reaches. It undoes only `\"` and `\\` in a quoted parameter, where the API decodes every quoted pair as HTTP requires (RFC 9110, section 5.6.4), so `name="docu\ment"` names the document to the API only. And it refuses the whole request, as 400 `missing_document`, when another part has no `name` (or no `Content-Disposition`), which RFC 7578 requires; the API ignores such a part. Neither is a case of the suite.
+
 | Option of `just serve-memory` | Default |
 | --- | --- |
 | `--outcome {succeeded,partial,failed}` | `succeeded` |

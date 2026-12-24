@@ -541,6 +541,10 @@ async fn a_part_whose_name_parameter_says_something_else_is_not_the_document() {
         b"; name=\"document\\\"",
         b"; name=\"document\" x",
         b"; name=\"docu\"ment\"",
+        // The last name counts even when it cannot be read.
+        b"; name=\"document\"; name=\"other",
+        // `name*` is another parameter, whatever its value.
+        b"; name*=document",
     ] {
         let part =
             disposed(b"; filename=\"a.pdf\"", fixture("one-page.pdf")).with_parameters(parameters);
