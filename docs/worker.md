@@ -101,22 +101,25 @@ Before it takes a job, the worker runs `WORKER_PARSER --check-config` under the 
 
 `just parse-limits` parses the worst documents under the default time limit, memory cap and result cap, against the simulator, and prints what each took; CI runs it as the `parse-limits` job. The documents are the images at the pixel limit that are the [checker](api.md#document-checks)'s worst cases, and a PDF of 500 blank pages, which tests the page count and layout detection, not recognition or a result's size.
 
-Measured on 2026-12-24 with `just parse-limits` in a `python:3.12-slim` container (Linux aarch64, Docker 29.9.3 on an Apple M6, 12 CPUs), Python 3.12.16, onnxruntime 1.32.0, Pillow 13.0.0, pypdfium2 5.16.0, NumPy 2.5.5:
+Measured on 2026-12-24 with `just parse-limits`, with onnxruntime 1.32.0, Pillow 13.0.0, pypdfium2 5.16.0 and NumPy 2.5.5, on two machines:
 
-| Document | Time | Peak address space (`VmPeak`) | Peak resident (`VmHWM`) |
-|---|---|---|---|
-| 16-bit RGBA PNG, 9,459 × 9,459 | 2.5 s | 2,513 MiB | 1,636 MiB |
-| 16-bit RGBA PNG, 11,184,810 × 8 | 2.3 s | 2,545 MiB | 1,669 MiB |
-| 16-bit RGBA PNG, 8 × 11,184,810 | 2.7 s | 2,854 MiB | 1,978 MiB |
-| Progressive CMYK JPEG, 9,459 × 9,459 | 2.5 s | 2,173 MiB | 1,298 MiB |
-| PDF of 500 blank pages | 241 s | 3,600 MiB | 1,851 MiB |
+- **CI's runner:** GitHub's `ubuntu-24.04`, Linux x86_64, 4 CPUs, Python 3.12.3 ([run](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51591222586)).
+- **A container on a Mac:** `python:3.12-slim`, Linux aarch64, Docker 29.9.3 on an Apple M6, 12 CPUs, Python 3.12.16.
 
-**Address space, not memory, sets the cap.** It grows with the CPUs, as threads bring stacks and glibc's allocation arenas with them, and is well above what is resident. With glibc's default arenas the 500 pages took 5,189 MiB of address space there, and 3,593 MiB with `MALLOC_ARENA_MAX=2`, which the worker therefore sets. `WORKER_JOB_MEMORY`'s default of 6 GiB leaves about 1.7 times the 3,593 MiB, and would hold the default arenas too. A host with many more CPUs, or documents with pages larger than these, may need more: a job given up on as `memory_limit` is the sign.
+| Document | Runner: time | Runner: peak address space (`VmPeak`) | Runner: peak resident (`VmHWM`) | Container: time | Container: `VmPeak` | Container: `VmHWM` |
+|---|---|---|---|---|---|---|
+| 16-bit RGBA PNG, 9,459 × 9,459 | 6.2 s | 2,040 MiB | 1,701 MiB | 2.5 s | 2,513 MiB | 1,636 MiB |
+| 16-bit RGBA PNG, 11,184,810 × 8 | 6.4 s | 2,058 MiB | 1,719 MiB | 2.3 s | 2,545 MiB | 1,669 MiB |
+| 16-bit RGBA PNG, 8 × 11,184,810 | 7.9 s | 2,389 MiB | 2,050 MiB | 2.7 s | 2,854 MiB | 1,978 MiB |
+| Progressive CMYK JPEG, 9,459 × 9,459 | 7.1 s | 1,713 MiB | 1,375 MiB | 2.5 s | 2,173 MiB | 1,298 MiB |
+| PDF of 500 blank pages | 462 s | 3,058 MiB | 1,861 MiB | 241 s | 3,600 MiB | 1,851 MiB |
+
+**Address space, not memory, sets the cap.** It grows with the CPUs, as threads bring stacks and glibc's allocation arenas with them, and is well above what is resident. In the container, with glibc's default arenas the 500 pages took 5,189 MiB of address space, and 3,593 MiB with `MALLOC_ARENA_MAX=2`, which the worker therefore sets ([how that was measured](https://github.com/daharalabs/slm-ocr-pipeline/pull/120)). `WORKER_JOB_MEMORY`'s default of 6 GiB leaves about 1.7 times the largest figure with that setting, and would hold the default arenas there too. A host with many more CPUs, or documents with pages larger than these, may need more: a job given up on as `memory_limit` is the sign.
 
 The start-up of a parse process, from spawn to exit, 20 times each after one to warm the caches:
 
-| Process | Median | p90 |
-|---|---|---|
-| `python -c pass` | 5 ms | 6 ms |
-| `import slm_ocr.pipeline.parsing` | 178 ms | 192 ms |
-| `slm-ocr-parse-job --check-config`: the caps, the imports, the pipeline and its model, one layout run | 1,002 ms | 1,467 ms |
+| Process | Runner: median | Runner: p90 | Container: median | Container: p90 |
+|---|---|---|---|---|
+| `python -c pass` | 10 ms | 13 ms | 5 ms | 6 ms |
+| `import slm_ocr.pipeline.parsing` | 387 ms | 390 ms | 178 ms | 192 ms |
+| `slm-ocr-parse-job --check-config`: the caps, the imports, the pipeline and its model, one layout run | 2,389 ms | 2,892 ms | 1,002 ms | 1,467 ms |

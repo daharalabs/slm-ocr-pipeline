@@ -165,13 +165,15 @@ def test_a_long_report_is_cut_to_stay_beside_a_result_at_the_limit(
     with engine_server(answer) as engine:
         monkeypatch.setenv("SLM_OCR_ENGINE_URL", engine.base_url)
         monkeypatch.setenv("SLM_OCR_CONCURRENCY", "1")
-        give(monkeypatch, pdf_of_pages(400))
+        # Small page images: the report is what is long here.
+        monkeypatch.setenv("SLM_OCR_DPI", "10")
+        give(monkeypatch, pdf_of_pages(200))
         assert parse_job.main(["--job-id=job-1"]) == 0
     written = capsysbinary.readouterr().out
     partial = json.loads(written)
 
     assert partial["outcome"] == "partial"
-    assert partial["report"]["pages"] == 400
+    assert partial["report"]["pages"] == 200
     assert partial["report"]["triage"] == []
     assert len(partial["report"]["failures"]) == 20
     result = json.dumps(partial["result"], ensure_ascii=False, separators=(",", ":"))

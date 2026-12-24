@@ -138,7 +138,13 @@ def test_an_error_inside_the_parse_process_is_logged_by_type_and_module_only(
     assert attempt == Unanswered(
         "the parse process exited with status 1, without an answer"
     )
-    [line] = [r for r in caplog.records if r.name == "parse_job.stderr"]
+    # ONNX Runtime may write a warning of its own, about the machine, beside it.
+    [line] = [
+        r
+        for r in caplog.records
+        if r.name == "parse_job.stderr"
+        and r.getMessage().startswith("slm-ocr-parse-job")
+    ]
     assert line.getMessage() == (
         "slm-ocr-parse-job: slm_ocr.pipeline.models.MissingWeightsError raised in "
         "slm_ocr.pipeline.models"
@@ -155,14 +161,18 @@ def test_the_check_says_what_is_missing(tmp_path: Path) -> None:
 
 
 def test_it_imports_the_pipeline_and_not_the_job_store_s_client() -> None:
+    # What the interpreter loaded by itself, a site's own modules, is not
+    # counted.
     code = (
         "import sys\n"
+        "bare = set(sys.modules)\n"
         "from slm_ocr_worker import parse_job\n"
-        "before = {n.partition('.')[0] for n in sys.modules}\n"
-        "print(*before - sys.stdlib_module_names, flush=True)\n"
+        "def new():\n"
+        "    names = {n.partition('.')[0] for n in set(sys.modules) - bare}\n"
+        "    return names - sys.stdlib_module_names\n"
+        "print(*new(), flush=True)\n"
         "parse_job.main(['--check-config'])\n"
-        "print(*{n.partition('.')[0] for n in sys.modules} "
-        "- sys.stdlib_module_names)\n"
+        "print(*new())\n"
     )
     ran = subprocess.run(  # noqa: S603 - this interpreter, on the code above
         [sys.executable, "-c", code],
