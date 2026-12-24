@@ -524,6 +524,12 @@ jobs:
             echo "::error::the worker of database $database did not start"
             exit 1
           done
+          # And each listens on its own address and is ready (docs/worker.md).
+          for database in 1 2 3 4 5 6; do
+            curl --silent --show-error --fail --retry 30 --retry-delay 1 \
+              --retry-connrefused --write-out "worker $database: %{http_code} %{url_effective}\n" \
+              --output /dev/null "http://127.0.0.1:1820$database/readyz"
+          done
 
       # With the engine slowed, so that a job of the `succeeded` and `partial`
       # outcomes stays unfinished long enough to be seen so. The `failed`
