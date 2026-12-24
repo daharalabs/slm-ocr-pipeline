@@ -10,7 +10,8 @@ A smoke test of the pipeline, never a measurement (C63 to C66 in
 Everything is kept under ``~/.cache/slm-ocr/mac-engine/`` and used only with the
 size and SHA-256 written here: a file already there is hashed again, and a
 download is written under a temporary name and renamed once it has been checked.
-The engine's archive is unpacked afresh on each run.
+What a stopped download left under a temporary name is removed before the file is
+downloaded again. The engine's archive is unpacked afresh on each run.
 """
 
 import argparse
@@ -255,6 +256,10 @@ def _fetch(client: httpx.Client, pinned: PinnedFile, directory: Path) -> Path:
         return path
     print(f"downloading {pinned.name}", flush=True)
     directory.mkdir(parents=True, exist_ok=True)
+    # A process that is terminated removes nothing, so what an earlier run had
+    # downloaded may still be there, under a name no later run would choose.
+    for left in directory.glob(f"{pinned.name}.*.partial"):
+        left.unlink(missing_ok=True)
     # A wrong file does not stay under the name, whatever comes of the download.
     path.unlink(missing_ok=True)
     _download(client, pinned, path)

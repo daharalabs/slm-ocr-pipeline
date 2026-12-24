@@ -233,6 +233,27 @@ def test_a_wrong_file_is_removed_even_if_it_cannot_be_replaced(
     assert not weights.exists()
 
 
+def test_what_a_stopped_download_left_is_removed_before_the_next_one(
+    tmp_path: Path, pins: mac_engine.Pins
+) -> None:
+    # A process that is terminated removes nothing, so a partial file stays, under
+    # a name no later run would choose.
+    weights_dir = tmp_path / "GLM-OCR-GGUF" / COMMIT
+    weights_dir.mkdir(parents=True)
+    left = [
+        tmp_path / "llama-b1-bin-macos-arm64.tar.gz.k3j9x1qa.partial",
+        weights_dir / "model.gguf.p0o9i8u7.partial",
+        weights_dir / "mmproj.gguf.a1s2d3f4.partial",
+    ]
+    for partial in left:
+        partial.write_bytes(b"the first bytes")
+
+    code, _ = run(tmp_path, pins)
+
+    assert code == 0
+    assert not [partial for partial in left if partial.exists()]
+
+
 def test_an_unpacked_file_that_was_changed_is_replaced_on_the_next_run(
     tmp_path: Path, pins: mac_engine.Pins
 ) -> None:
