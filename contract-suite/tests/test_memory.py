@@ -19,6 +19,7 @@ from starlette.applications import Starlette
 
 from slm_ocr_contract.memory import __main__ as serve
 from slm_ocr_contract.memory import app as memory
+from slm_ocr_contract.outcomes import Outcome
 from slm_ocr_contract.suite.checks import CONTRACTS, check_response
 from slm_ocr_contract.suite.documents import (
     BODY_ALLOWANCE,
@@ -283,7 +284,7 @@ def result_of(app: Starlette, job_id: str) -> tuple[int, Any]:
     ],
 )
 def test_a_finished_job_has_the_example_result_of_its_outcome(
-    outcome: memory.Outcome, example: str
+    outcome: Outcome, example: str
 ) -> None:
     app = memory.create_app(outcome=outcome)
     job_id = submitted(app)

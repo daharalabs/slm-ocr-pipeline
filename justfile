@@ -82,6 +82,10 @@ serve-api:
 serve-memory *options:
     uv run --locked python -m slm_ocr_contract.memory {{options}}
 
+# Run the stand-in worker in the foreground (its job store: just valkey)
+standin-worker *options:
+    @uv run --locked python -m slm_ocr_contract.standin {{options}}
+
 # Run the contract suite against the target at base-url
 contract base-url *options:
     @uv run --locked pytest contract-suite/src/slm_ocr_contract/suite --no-cov --base-url {{base-url}} {{options}}

@@ -2,7 +2,7 @@
 
 The **job store** is where the Kubernetes **target** keeps each **document** and **job**, and how it hands jobs to workers: a [Valkey](adr/0008-valkey-for-the-job-store.md) server, reached over the Redis protocol, and the layout on it that this page describes.
 
-Two programs follow this page: the [API](api.md), in Rust, and the worker, in Python (milestone 8). A change to the layout changes this page and both of them in the same pull request, as a change to the HTTP interface changes [`contracts/`](../contracts/) first. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
+Two programs follow this page: the [API](api.md), in Rust, and the worker, in Python (milestone 8). The [stand-in worker](contract.md#the-api-and-the-stand-in-worker), which tests the API before there is a worker, does the part of the worker's work that a job's life needs, with the same scripts. A change to the layout changes this page and all of them in the same pull request, as a change to the HTTP interface changes [`contracts/`](../contracts/) first. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
 The store is one server. Its transactions and scripts span several keys, which Redis Cluster would put in different slots.
 
