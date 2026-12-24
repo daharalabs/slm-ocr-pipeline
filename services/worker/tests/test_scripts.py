@@ -107,7 +107,9 @@ def test_a_touch_by_the_entrys_consumer_sets_its_idle_time_and_keeps_its_count(
     assert idle < 1000
 
 
-def test_a_touch_can_set_the_count_back_by_one(valkey: Server, config: Config) -> None:
+def test_a_touch_can_set_the_count_however_often_it_is_made(
+    valkey: Server, config: Config
+) -> None:
     submit(valkey)
 
     async def touch(store: JobStore) -> list[bool]:
@@ -116,9 +118,10 @@ def test_a_touch_can_set_the_count_back_by_one(valkey: Server, config: Config) -
         again = await store.reclaim("w1")
         assert again == entry
         assert pending(valkey)[0][3] == 2
-        return [await store.touch("w1", entry.id, set_back=True)]
+        # Twice, as when the first reply is lost.
+        return [await store.touch("w1", entry.id, count=1) for _ in range(2)]
 
-    assert run(config, touch) == [True]
+    assert run(config, touch) == [True, True]
 
     [(_, consumer, idle, count)] = pending(valkey)
     assert (consumer, count) == ("w1", 1)
@@ -136,7 +139,7 @@ def test_a_touch_of_an_entry_that_is_not_the_consumers_changes_nothing(
         before = snapshot(valkey)
         answers = [
             await store.touch("w2", entry.id),
-            await store.touch("w2", entry.id, set_back=True),
+            await store.touch("w2", entry.id, count=0),
         ]
         assert snapshot(valkey) == before
         assert pending(valkey)[0][2] >= 50_000
@@ -168,7 +171,9 @@ def test_a_hand_back_is_taken_at_once_and_is_not_counted(
 
     async def release(store: JobStore) -> tuple[bool, Entry | None]:
         entry = await taken(store)
-        released = await store.release("w1", entry.id)
+        released = await store.release("w1", entry.id, 0)
+        # Made again, as when the first reply is lost.
+        assert await store.release("w1", entry.id, 0)
         [(_, consumer, idle, count)] = pending(valkey)
         assert (consumer, count) == ("w1", 0)
         assert idle >= 60_000
@@ -192,11 +197,11 @@ def test_a_hand_back_by_a_consumer_without_the_entry_changes_nothing(
     async def release(store: JobStore) -> list[bool]:
         entry = await taken(store)
         before = snapshot(valkey)
-        answers = [await store.release("w2", entry.id)]
+        answers = [await store.release("w2", entry.id, 0)]
         assert snapshot(valkey) == before
         assert pending(valkey)[0][2] < 60_000
         await store.finish("job-1", entry.id, "failed", "done")
-        answers.append(await store.release("w1", entry.id))
+        answers.append(await store.release("w1", entry.id, 0))
         return answers
 
     assert run(config, release) == [False, False]
@@ -431,7 +436,7 @@ def test_after_a_server_came_back_empty_no_entry_is_held(
         valkey.flushall()
         return (
             await store.touch("w1", entry.id),
-            await store.release("w1", entry.id),
+            await store.release("w1", entry.id, 0),
             await store.dead_letter(
                 "w1", entry, DeadLetterReason.CRASHED, "after a flush"
             ),
@@ -532,8 +537,8 @@ def test_every_script_runs_on_a_server_over_its_memory_limit(
         answers: list[object] = [
             await store.start("job-1", first.id),
             await store.touch("w1", first.id),
-            await store.touch("w1", first.id, set_back=True),
-            await store.release("w1", first.id),
+            await store.touch("w1", first.id, count=1),
+            await store.release("w1", first.id, 0),
             await store.dead_letter(
                 "w1", first, DeadLetterReason.CRASHED, "on a full server"
             ),

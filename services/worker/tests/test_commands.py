@@ -10,7 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from loop_support import Engine
 from slm_ocr_worker import cli, parse_job
+from worker_support import Server, deliveries, submit
 
 PIPELINE = {
     "SLM_OCR_ENGINE_URL": "http://127.0.0.1:18000",
@@ -60,13 +62,24 @@ def test_the_worker_stops_on_a_bad_value_with_a_line_naming_it(
     assert logged["message"].startswith("WORKER_MAX_JOBS: ")
 
 
-def test_the_worker_takes_no_job_yet_and_says_so(
-    variables: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_without_a_parse_process_the_first_job_is_handed_back_and_the_worker_stops(
+    variables: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    valkey: Server,
+    valkey_url: str,
+    engine: Engine,
 ) -> None:
+    variables.setenv("SLM_OCR_ENGINE_URL", engine.url)
+    variables.setenv("WORKER_REDIS_URL", valkey_url)
+    submit(valkey)
+
     assert cli.main() == 1
 
-    [line] = capsys.readouterr().out.splitlines()
-    assert "takes no job" in json.loads(line)["message"]
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    [fault] = [line for line in lines if line["level"] == "ERROR"]
+    assert fault["message"].startswith("WORKER_PARSER: ")
+    assert "not built yet" in fault["message"]
+    assert deliveries(valkey) == [0]
 
 
 def test_the_parse_process_answers_nothing_yet_and_exits_1(

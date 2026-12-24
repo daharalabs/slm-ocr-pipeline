@@ -2,7 +2,7 @@
 
 The **job store** is where the Kubernetes **target** keeps each **document** and **job**, and how it hands jobs to workers: a [Valkey](adr/0008-valkey-for-the-job-store.md) server, reached over the Redis protocol, and the layout on it that this page describes.
 
-Two programs follow this page: the [API](api.md), in Rust, and the [worker](worker.md), in Python. The worker's side of the layout, its scripts and the module that runs them, is in place; the loop that takes jobs with them is milestone 8's next task. The [stand-in worker](contract.md#the-api-and-the-stand-in-worker), which tests the API before there is a worker, does the part of the worker's work that a job's life needs, with the same scripts. A change to the layout changes this page and all of them in the same pull request, as a change to the HTTP interface changes [`contracts/`](../contracts/) first. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
+Two programs follow this page: the [API](api.md), in Rust, and the [worker](worker.md), in Python. The worker's side of the layout is in place: its scripts, the module that runs them and [the loop](worker.md#how-a-job-moves-through-the-worker) that takes jobs with them. Its parse process is milestone 8's next task. The [stand-in worker](contract.md#the-api-and-the-stand-in-worker), which tests the API before there is a worker, does the part of the worker's work that a job's life needs, with the same scripts. A change to the layout changes this page and all of them in the same pull request, as a change to the HTTP interface changes [`contracts/`](../contracts/) first. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
 The store is one server. Its transactions and scripts span several keys, which Redis Cluster would put in different slots.
 
@@ -83,8 +83,8 @@ A worker writes a job's record, and changes an entry it holds, only through Lua 
 |---|---|---|---|
 | [`start_job.lua`](../services/worker/src/slm_ocr_worker/lua/start_job.lua) | It has been handed an entry | record, job stream | group, entry ID, `started_at` |
 | [`finish_job.lua`](../services/worker/src/slm_ocr_worker/lua/finish_job.lua) | It has an outcome | record, document, result, job stream | group, entry ID, job TTL in seconds, status, `finished_at`, and the result's JSON or, for `failed`, the error message |
-| [`touch_job.lua`](../services/worker/src/slm_ocr_worker/lua/touch_job.lua) | An attempt is running: the [heartbeat](#heartbeats-and-taking-back) | job stream | group, entry ID, consumer, `1` to set the delivery count back by one, else `0` |
-| [`release_job.lua`](../services/worker/src/slm_ocr_worker/lua/release_job.lua) | It [hands a job back](#handing-a-job-back) | job stream | group, entry ID, consumer, `WORKER_CLAIM_IDLE` in milliseconds |
+| [`touch_job.lua`](../services/worker/src/slm_ocr_worker/lua/touch_job.lua) | An attempt is running: the [heartbeat](#heartbeats-and-taking-back) | job stream | group, entry ID, consumer, the delivery count to set, or empty to leave it |
+| [`release_job.lua`](../services/worker/src/slm_ocr_worker/lua/release_job.lua) | It [hands a job back](#handing-a-job-back) | job stream | group, entry ID, consumer, `WORKER_CLAIM_IDLE` in milliseconds, the delivery count to leave |
 | [`dead_letter_job.lua`](../services/worker/src/slm_ocr_worker/lua/dead_letter_job.lua) | It [gives a job up](#giving-a-job-up) | job stream, dead-letter stream, then, unless the entry names no job, record and document | group, entry ID, consumer, job TTL in seconds, the time now, reason, the record's error message, the dead-letter entry's message, `WORKER_DEAD_LETTER_MAXLEN` |
 | [`delete_idle_consumers.lua`](../services/worker/src/slm_ocr_worker/lua/delete_idle_consumers.lua) | At startup and hourly, [to tidy the group](#idle-consumers) | job stream | group, idle time in milliseconds |
 
@@ -121,6 +121,8 @@ A finished job (`succeeded`, `partial` or `failed`) never changes: handed one, e
 
 It answers with the status the job now has, or `gone`. A transition it does not allow is an error reply, and then nothing is written.
 
+**The entry goes last.** A script that is refused part way, as for a permission the user lacks, keeps what it has written. So every script deletes the entry and then acknowledges it, as its last two steps: refused before them, or at `XDEL`, the entry is still pending, and a worker takes it back and ends what was left. Acknowledged first, an entry would stay in the stream for good and count against the [limit on unfinished jobs](#unfinished-jobs-are-limited).
+
 **Finishing twice is harmless.** The first script to finish a job wins: any later finish, dead-letter or start of a finished job only acknowledges and deletes the entry. A job run by two workers at once, as when heartbeats are lost to a partition longer than `WORKER_CLAIM_IDLE`, ends with whichever finishes first. That is at-least-once delivery ([ADR 0003](adr/0003-redis-streams-for-job-delivery.md)).
 
 ### When a job's keys have expired
@@ -136,7 +138,7 @@ A job whose worker died is taken back by another. It is not a long idle time tha
 
 - While an attempt runs, the worker runs `touch_job.lua` on its entry every `WORKER_HEARTBEAT` (10 seconds by default). The script checks that the entry is still pending for this consumer and claims it again for the same consumer with `XCLAIM … JUSTID`, which sets its idle time to zero and leaves its delivery count as it is. When the entry is no longer this consumer's it answers 0, and the worker ends the attempt and finishes nothing.
 - Before it reads a new entry, a worker with a free slot looks for one entry idle longer than `WORKER_CLAIM_IDLE` (60 seconds by default, at least three heartbeats) with `XAUTOCLAIM slm-ocr:jobs workers <consumer> <idle> <cursor> COUNT 1`. One call examines at most ten pending entries, ten times `COUNT`, so it **follows the cursor** the reply holds until an entry comes back or the cursor returns to `0-0`. Taking an entry back moves it to this consumer and counts a delivery.
-- After a heartbeat has failed, as in an outage, the worker touches every entry it holds before it takes any back. If one it holds comes back to it all the same, it starts no second attempt and touches the entry with the delivery count set back by one, so that the outage adds no attempt.
+- After a heartbeat has failed, as in an outage, the worker touches every entry it holds before it takes any back. If one it holds comes back to it all the same, it starts no second attempt and touches the entry with the delivery count set to what it was when the entry was taken, so that the outage adds no attempt. If what comes back is an entry it is still trying to hand back, it first ends those tries, so that none releases the entry under the attempt to come, and then takes the job on again with the count set in the same way.
 
 So a dead worker's job is taken back about a minute after its last heartbeat, however long the job, and a slow job whose worker is alive is not taken from it while its heartbeats reach the server. A job taken back while `running` stays `running` with its `started_at`.
 
@@ -158,13 +160,15 @@ How an attempt ends decides what follows:
 
 ### Handing a job back
 
-`release_job.lua` claims the entry again for the same consumer, if it is still that consumer's, with its idle time set to `WORKER_CLAIM_IDLE` and its delivery count one lower. The next `XAUTOCLAIM` of any worker takes it at once and raises the count to what it was, so the interrupted attempt is not counted. A worker hands back what it holds when it stops with jobs still running, when the engine is not ready after an attempt, when the engine refuses its configuration and when its parse process cannot be started. So a job is never given up on because its workers were scaled down; but a handed-back entry is still pending, so only a running worker takes it.
+`release_job.lua` claims the entry again for the same consumer, if it is still that consumer's, with its idle time set to `WORKER_CLAIM_IDLE` and its delivery count set to the one the worker gives, one lower than it was. The next `XAUTOCLAIM` of any worker takes it at once and raises the count to what it was, so the interrupted attempt is not counted. A worker hands back what it holds when it stops with jobs still running, when the engine is not ready after an attempt, when the engine refuses its configuration and when its parse process cannot be started. So a job is never given up on because its workers were scaled down; but a handed-back entry is still pending, so only a running worker takes it.
 
-Handing back, like touching with the count set back, takes one off each time it runs. Repeating one whose reply was lost can give a job one attempt more, and never takes the job from the queue.
+The worker gives the count, to a hand-back as to a touch, and the script takes nothing off itself. So a call whose reply was lost can be made again: it sets the same count.
 
 ### Giving a job up
 
 `dead_letter_job.lua` does it in one step, and only if the entry is still pending for the consumer that calls it, so that a worker that has lost its entry cannot fail the job its successor is running. Otherwise it answers `lost` and writes nothing.
+
+The script writes the dead-letter entry first, so a key `slm-ocr:jobs:dead` that holds something other than a stream leaves the job as it was. That is a fault of the deployment, not of the job: a worker does not start over such a key, and one that meets it while running hands the job back and stops, naming the key.
 
 | The job's record | What happens | Answer |
 |---|---|---|
@@ -195,6 +199,7 @@ The group keeps a consumer for every worker ever started. `delete_idle_consumers
 |---|---|
 | No connection, a time-out, or an error reply that is a server state: `LOADING`, `BUSY`, `READONLY`, `MASTERDOWN`, `TRYAGAIN` or `OOM` (a server over its `maxmemory`) | Retries with a bounded backoff while it holds the entry. If the entry is taken back meanwhile, that delivery counts as an attempt. |
 | A missing or wrong password | Does not retry: the same URL would be refused again |
+| A refused permission: `NOPERM`, or `ERR ACL failure in script` from inside a script | Stops, naming `WORKER_REDIS_URL`, and hands back what it holds: the worker's user may not do it for any job |
 | Any other error reply about one job: an unknown status, `WRONGTYPE` from a record or document key, a refused transition | Gives the job up at once as `store_refused`, with the reply as its dead-letter message, so that it neither holds a slot nor comes back |
 | `NOGROUP`, as after a server that came back empty | Makes the group again. A touch, a hand-back or a dead-letter answers that the entry is not held. |
 

@@ -25,7 +25,7 @@ from redis.asyncio import BlockingConnectionPool, Redis
 from redis.asyncio.connection import Connection, UnixDomainSocketConnection
 from redis.asyncio.retry import Retry
 from redis.backoff import NoBackoff
-from redis.exceptions import NoScriptError
+from redis.exceptions import NoPermissionError, NoScriptError
 
 from slm_ocr_worker.config import Config, RedisServer
 
@@ -79,6 +79,15 @@ def is_transient(error: redis.RedisError) -> bool:
     if isinstance(error, redis.ConnectionError | redis.TimeoutError):
         return True
     return getattr(error, "status_code", None) in _SERVER_STATES
+
+
+def is_not_permitted(error: redis.RedisError) -> bool:
+    """Whether ``error`` says that the worker's user may not do what was asked,
+    which is so of every job alike (C74 g). A command refused inside a script
+    does not answer ``NOPERM`` but an ``ERR`` reply that says so."""
+    return isinstance(error, NoPermissionError) or str(error).startswith(
+        "ACL failure in script"
+    )
 
 
 @dataclass(frozen=True)
@@ -267,6 +276,33 @@ class JobStore:
             if cursor == b"0-0":
                 return None
 
+    async def deliveries(self, consumer: str, entry_id: str) -> int | None:
+        """How often the entry has been delivered, which counts its attempts
+        (C76), or ``None`` when ``consumer`` does not hold it, as on a server
+        that came back empty."""
+        try:
+            pending = cast(
+                "list[dict[str, int]]",
+                await self._client.xpending_range(
+                    self.keys.jobs,
+                    GROUP,
+                    min=entry_id,
+                    max=entry_id,
+                    count=1,
+                    consumername=consumer,
+                ),
+            )
+        except redis.ResponseError as error:
+            if not str(error).startswith("NOGROUP"):
+                raise
+            return None
+        return pending[0]["times_delivered"] if pending else None
+
+    async def dead_letter_type(self) -> str:
+        """The type of the dead-letter stream's key, ``none`` when there is no
+        such key."""
+        return cast("bytes", await self._client.type(self.keys.dead_letters)).decode()
+
     def _script(self, name: str) -> "Callable[..., Awaitable[object]]":
         """The script of ``lua/`` named ``name``, to be called with its ``keys``
         and ``args``. ``register_script`` is not used: it answers a script the
@@ -319,29 +355,30 @@ class JobStore:
         return cast("bytes", reply).decode()
 
     async def touch(
-        self, consumer: str, entry_id: str, *, set_back: bool = False
+        self, consumer: str, entry_id: str, *, count: int | None = None
     ) -> bool:
         """Set the idle time of an entry ``consumer`` holds back to zero and,
-        with ``set_back``, its delivery count back by one. ``False``, and nothing
-        is written, when it holds it no longer (``touch_job.lua``). Not to be
-        repeated blindly with ``set_back``: each call takes one off."""
+        with ``count``, its delivery count to that. ``False``, and nothing is
+        written, when it holds it no longer (``touch_job.lua``). Repeating it,
+        as after a reply that was lost, changes nothing more."""
         reply = await self._on_held(
             self._touch,
             [self.keys.jobs],
-            [GROUP, entry_id, consumer, int(set_back)],
+            [GROUP, entry_id, consumer, "" if count is None else count],
             not_held=0,
         )
         return bool(reply)
 
-    async def release(self, consumer: str, entry_id: str) -> bool:
+    async def release(self, consumer: str, entry_id: str, count: int) -> bool:
         """Hand back an entry ``consumer`` holds, for any worker to take at once,
-        with its last delivery not counted. ``False``, and nothing is written,
-        when it holds it no longer (``release_job.lua``). Not to be repeated
-        blindly: each call takes one off the delivery count."""
+        leaving its delivery count at ``count``: one less than it is, for the
+        delivery handed back not to be counted. ``False``, and nothing is
+        written, when it holds it no longer (``release_job.lua``). Repeating it,
+        as after a reply that was lost, changes nothing more."""
         reply = await self._on_held(
             self._release,
             [self.keys.jobs],
-            [GROUP, entry_id, consumer, self._claim_idle_ms],
+            [GROUP, entry_id, consumer, self._claim_idle_ms, count],
             not_held=0,
         )
         return bool(reply)

@@ -112,3 +112,33 @@ def calls_of(valkey: Server, command: str) -> int:
         f"cmdstat_{command}"
     )
     return 0 if stats is None else stats["calls"] + stats["rejected_calls"]
+
+
+def status(valkey: Server, job_id: str = "job-1") -> str | None:
+    return cast("str | None", valkey.hget(record(job_id), "status"))
+
+
+def drained(valkey: Server) -> bool:
+    """Whether no job is left in the stream, waiting or pending."""
+    return valkey.xlen(STREAM) == 0 and not pending(valkey)
+
+
+def dead_letters(valkey: Server) -> list[dict[str, str]]:
+    """The entries of the dead-letter stream, the oldest first."""
+    return [fields for _, fields in valkey.xrange(DEAD)]
+
+
+def holders(valkey: Server) -> list[str]:
+    """The consumer of each pending entry."""
+    return [consumer for _, consumer, _, _ in pending(valkey)]
+
+
+def deliveries(valkey: Server) -> list[int]:
+    """The delivery count of each pending entry."""
+    return [count for _, _, _, count in pending(valkey)]
+
+
+def taken_by(valkey: Server, consumer: str) -> None:
+    """Have ``consumer`` read the next entry of the stream, as a worker that will
+    do nothing more with it."""
+    valkey.xreadgroup("workers", consumer, {STREAM: ">"}, count=1)

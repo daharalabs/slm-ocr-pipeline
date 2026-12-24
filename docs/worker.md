@@ -2,7 +2,7 @@
 
 The **worker** is the Kubernetes **target**'s service that takes **jobs** from the [job store](job-store.md), runs the **pipeline** on each and finishes it. It is a Python package of its own, `slm-ocr-worker` in [`services/worker/`](../services/worker/), which depends on the pipeline (`slm-ocr`), the job store's client and the metrics library. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
-It is being built in milestone 8. What is in place: its [configuration](#configuration), its [logs](#logs), the job store's scripts and the module that runs them ([`store.py`](../services/worker/src/slm_ocr_worker/store.py)), and the interface between its loop and a **parse process** ([`parsing.py`](../services/worker/src/slm_ocr_worker/parsing.py)). The loop that takes jobs and the parse process come next, so `slm-ocr-worker` checks its configuration and stops, and `slm-ocr-parse-job` answers nothing.
+It is being built in milestone 8. What is in place: its [configuration](#configuration), its [logs](#logs), the job store's scripts and the module that runs them ([`store.py`](../services/worker/src/slm_ocr_worker/store.py)), the interface between its loop and a **parse process** ([`parsing.py`](../services/worker/src/slm_ocr_worker/parsing.py)), and [the loop](#how-a-job-moves-through-the-worker) ([`loop.py`](../services/worker/src/slm_ocr_worker/loop.py)). The parse process comes next. Until it does, `slm-ocr-worker` hands the first job it takes back and stops, naming `WORKER_PARSER`, and `slm-ocr-parse-job` answers nothing.
 
 ## Two programs
 
@@ -10,6 +10,60 @@ It is being built in milestone 8. What is in place: its [configuration](#configu
 |---|---|
 | `slm-ocr-worker` | The service. Its own process only does I/O, on one event loop. |
 | `slm-ocr-parse-job` | The **parse process**: one **attempt** at one job, in a process started for it, so that the work on a document is bounded in time and a crash takes no other job with it. |
+
+## Running it
+
+The worker needs the job store and an engine. For local work those are Valkey and the [simulator](simulator.md), each started in a terminal of its own, then the worker in a third:
+
+```sh
+just valkey
+just sim
+just worker
+```
+
+`just worker` sets the pipeline's three required variables for the simulator, and `WORKER_MAX_RESULT_BYTES` to 2 MiB, which [fits the memory of that Valkey](job-store.md#unfinished-jobs-are-limited) with the limits `just serve-api` sets. A variable that is already set is kept.
+
+## How a job moves through the worker
+
+One event loop does the worker's own input and output: a coroutine that reads the job stream, one for each job in hand, and one each for the heartbeats, the engine's readiness and the tidying of the consumer group. The document is parsed outside it.
+
+**At startup** the worker makes sure the job stream has its [consumer group](job-store.md#the-job-stream), looking before it creates, refuses to start if the [dead-letter stream's](job-store.md#giving-a-job-up) key holds something else, and [deletes idle consumers](job-store.md#idle-consumers), which it then does hourly. Its consumer name, `<hostname>-<pid>-<8 random hex digits>`, is new for every process.
+
+**The engine's readiness.** The worker asks the engine `GET /health` once a second, each question limited to 1 s. While the answer is not a success it reads no entry, so jobs wait in the stream instead of failing on an engine that has not started, which is a **cold start**. It logs once when the engine becomes unready and then once a minute. An answer that waiting cannot mend (a 4xx other than 408 and 429, a redirect it does not follow) stops the worker with an error naming `SLM_OCR_ENGINE_URL`.
+
+**Taking a job.** At most `WORKER_MAX_JOBS` jobs are in hand at once, and an entry is read only when a slot is free, so a worker never holds a job it is not working on. It first looks for an entry whose worker stopped [touching it](job-store.md#heartbeats-and-taking-back), and only then waits, for 1 s, for a new one. Then, for the entry:
+
+1. An entry that names no job is dead-lettered as `malformed_entry`.
+2. An entry delivered more than `WORKER_MAX_ATTEMPTS` times is dead-lettered without being run.
+3. [`start_job.lua`](job-store.md#what-a-worker-does) marks the job `running`; a job that is gone or finished is only dropped.
+4. The document is read. A job whose document has expired ends `failed`.
+5. The attempt runs, the entry touched every `WORKER_HEARTBEAT`.
+6. What follows depends on [how it ended](job-store.md#attempts).
+
+## How it fails and recovers
+
+| What happens | What the worker does |
+|---|---|
+| A worker dies holding a job | Another takes the entry back once it has gone `WORKER_CLAIM_IDLE` without a touch, and finishes it. The delivery counts as an attempt. |
+| A touch finds the entry is another consumer's | It ends the attempt and finishes nothing |
+| An attempt fails for no known fault of the document | It leaves the entry pending, to be taken back, or gives the job up at its last attempt |
+| An attempt crashes, or is refused memory | It gives the job up at once |
+| The engine is not ready after an attempt that answered `failed` or `partial`, or ran out of time | It hands the job back, not counted, and reads nothing until the engine is ready |
+| The job store does not answer, or says it cannot now | It asks again, waiting from 0.1 s, doubling, to 5 s, for as long as it holds the entry. It never takes this for the job's failure. |
+| Heartbeats were held up and the worker takes back its own entry | It starts no second attempt and sets the delivery count back by one |
+| The server comes back empty | It makes the consumer group again and goes on |
+| The job store refuses a step of one job | It gives that job up as `store_refused` |
+| The job store's user lacks a permission (`NOPERM`, or `ACL failure in script`) | It stops, naming `WORKER_REDIS_URL`, and hands back what it holds |
+
+The worker **stops with exit status 1** and a log line naming what to look at when the fault is not a job's: the engine refuses its readiness question (`SLM_OCR_ENGINE_URL`), the parse process cannot be started (`WORKER_PARSER`), the job store refuses what every job needs, a missing or wrong password and a missing permission among them (`WORKER_REDIS_URL`), or the dead-letter stream cannot be written to (its key). It hands back the jobs it holds, not counted, so none is used up by a broken deployment. A hand-back is itself a script (`XPENDING` and `XCLAIM`): a user who may not run it leaves the deliveries counted. [ADR 0010](adr/0010-how-the-worker-retries-and-gives-up.md) says why the worker retries and gives up as it does.
+
+## Shutting down
+
+On `SIGTERM` or `SIGINT` the worker starts no more reads. The read under way, at most 1 s long, is let return, and an entry it brings is handed back at once. The attempts running have `WORKER_SHUTDOWN_TIMEOUT`, 25 s by default, to finish; then they are ended and their entries [handed back](job-store.md#handing-a-job-back), so that another worker takes them at once and no attempt is counted. It exits with status 0. A second signal ends the wait at once.
+
+Everything after that wait has one deadline, 3 s: the read under way, the hand-backs under way and those of the attempts it ends. The heartbeats stop first, so that a touch waiting on the job store holds up no hand-back. With the defaults the worker is gone within 28 s of the signal, inside Kubernetes' grace period of 30 s, however slow the job store is.
+
+If the job store cannot be reached, or does not answer by the deadline, the entry stays pending, and is taken back after `WORKER_CLAIM_IDLE` and counted.
 
 ## Configuration
 
