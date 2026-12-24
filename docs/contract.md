@@ -32,7 +32,7 @@ $ just contract https://example.test "--header 'Authorization: Bearer <token>'" 
 
 ## What it does to a target
 
-The suite submits documents, so a target works on every one that it accepts: nineteen jobs in a run at present, two of them for a document of 10 MiB and one for an image of 89,478,485 pixels, the most the contract allows. `--page-limit N` adds a twentieth, for a PDF of N blank pages. On a target that is paid by use, a run costs what those jobs cost. The image and the PDFs for the limits are made as the suite runs, so no file in the repository is that large.
+The suite submits documents, so a target works on every one that it accepts: twenty-one jobs in a run at present, two of them for a document of 10 MiB and one for an image of 89,478,485 pixels, the most the contract allows. `--page-limit N` adds a twenty-second, for a PDF of N blank pages. On a target that is paid by use, a run costs what those jobs cost. The image and the PDFs for the limits are made as the suite runs, so no file in the repository is that large.
 
 The tests of reading a job watch one job. The suite asks for its result and reads its status until it has finished, then a few times more.
 
@@ -62,6 +62,8 @@ Two things depend on time:
 No document is worked on: every job ends with the outcome given at startup, after the delays given there, and a result is one of the [example results](../contracts/examples/valid/). A document is still checked: an image over the pixel limit is refused from its header, before it is decoded, and a PDF with more pages than the page limit is refused.
 
 Its multipart parser, `python-multipart`, refuses a part with more than 8 headers, or with a header line of more than 4,224 bytes, and the request is 400 `missing_document`, as the contract permits.
+
+It also differs from the API in two corners that no ordinary client reaches. It undoes only `\"` and `\\` in a quoted parameter, where the API decodes every quoted pair as HTTP requires (RFC 9110, section 5.6.4), so `name="docu\ment"` names the document to the API only. And it refuses the whole request, as 400 `missing_document`, when another part has no `name` (or no `Content-Disposition`), which RFC 7578 requires; the API ignores such a part. Neither is a case of the suite.
 
 | Option of `just serve-memory` | Default |
 | --- | --- |
@@ -117,7 +119,7 @@ $ just schemathesis https://example.test "--header 'Authorization: Bearer <token
 
 The recipe does not print the command it runs, but Schemathesis prints each failing request as a `curl` command. It hides the value of a header only if it takes the name for a secret one: a few common names, such as `Authorization` and `Cookie`, and any name that contains `token`, `key`, `secret`, `password`, `passwd`, `auth`, `session` or `credential`. A perimeter header with another name, such as `CF-Access-Client-Id`, is printed as given, so the output of a failing run may hold it.
 
-**Cost.** One run creates about 85 jobs on the target, against the suite's nineteen or twenty, so on a target that is paid by use it is the larger bill. `--max-examples N`, the number of cases for each operation, bounds it: `just schemathesis <base-url> --max-examples 10` created 12 jobs, and still read jobs and results, with fewer cases tried. (Counted as accepted submissions against the in-memory implementation, with Schemathesis 4.36.5.) On a paid target, run the suite, and Schemathesis where its cost can be borne.
+**Cost.** One run creates about 85 jobs on the target, against the suite's twenty-one or twenty-two, so on a target that is paid by use it is the larger bill. `--max-examples N`, the number of cases for each operation, bounds it: `just schemathesis <base-url> --max-examples 10` created 12 jobs, and still read jobs and results, with fewer cases tried. (Counted as accepted submissions against the in-memory implementation, with Schemathesis 4.36.5.) On a paid target, run the suite, and Schemathesis where its cost can be borne.
 
 It learns which job to read after a submission from the links that `openapi.yaml` declares on the 202 response, from `job_id` in the body to the two reads. Without them it would go by `Location`, which it follows only as a path from the root, so no accepted job of a target that answers with a relative reference, as the API does, would be read.
 
