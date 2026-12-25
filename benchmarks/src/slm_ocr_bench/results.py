@@ -8,7 +8,7 @@ key that names a header, a key, a token or a URL out of a recorded
 configuration, and refuses to write a file in which a secret still appears.
 
 Nothing that says whose machine it was is written either: the home directory
-becomes ``~``, and a file that still holds another home directory's path or the
+becomes ``~``, and a file that still holds another home directory's path or a
 machine's name is refused.
 """
 
@@ -580,6 +580,12 @@ _HOME_PATH = re.compile(
     r"""|(?:/Users/|/home/)[^\\/"'<>:\s]+"""
 )
 
+# A name a machine gives itself on its local network, which the host name the
+# system reports need not be. "config.local.yaml" is a file, and not one.
+_LOCAL_NETWORK_NAME = re.compile(
+    r"(?<![\w.-])[A-Za-z0-9-]+\.local(?![\w-]|\.\w)", re.IGNORECASE
+)
+
 # Names a machine can have that name no one, and that are ordinary words.
 _NAMES_OF_NO_ONE = frozenset({"localhost", "mac"})
 
@@ -618,7 +624,7 @@ class _Machine:
 
     def redact(self, text: str) -> str:
         """``text`` without another home directory's path or the machine's name."""
-        text = _HOME_PATH.sub(_REDACTED, text)
+        text = _LOCAL_NETWORK_NAME.sub(_REDACTED, _HOME_PATH.sub(_REDACTED, text))
         return self._names.sub(_REDACTED, text) if self._names else text
 
     def appears_in(self, text: str) -> bool:

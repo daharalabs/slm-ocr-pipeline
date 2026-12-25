@@ -54,7 +54,7 @@ The engine's URL, which names the Modal workspace, and every request header's na
 
 ## Whose machine it was
 
-A result file is public, so nothing in it, or in a log, says whose machine the run was on. The writer writes the home directory as `~`. It refuses a result file that still holds a path into another home directory (`/Users/…`, `/home/…` or `C:\Users\…`) or the machine's host name, and in a log it replaces each with `<redacted>`.
+A result file is public, so nothing in it, or in a log, says whose machine the run was on. The writer writes the home directory as `~`. It refuses a result file that still holds a path into another home directory (`/Users/…`, `/home/…` or `C:\Users\…`) the machine's host name, or any `<name>.local` network name, and in a log it replaces each with `<redacted>`.
 
 ## Cold starts and smoke output
 

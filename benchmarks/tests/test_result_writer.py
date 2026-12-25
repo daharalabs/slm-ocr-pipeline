@@ -463,3 +463,23 @@ def test_a_write_that_fails_leaves_the_earlier_file_and_nothing_else(
 
     assert path.read_bytes() == earlier
     assert written_files(tmp_path) == [path]
+
+
+def test_a_local_network_name_is_refused_when_the_host_name_is_an_address(
+    accuracy_run: Run, tmp_path: Path
+) -> None:
+    # A network can name a machine by its address, while the machine still calls
+    # itself "<name>.local".
+    writer = Writer(Secrets(), home=Path(HOME), host_name="192.0.2.10")
+    accuracy_run["run"]["commands"] = ["ping Janes-MacBook-Pro.local."]
+
+    with pytest.raises(SecretFoundError):
+        writer.write_result(result_of(accuracy_run), tmp_path / "results")
+    writer.write_log(
+        "Janes-MacBook-Pro.local. at 192.0.2.10, see ~/.local/share/x.local.yaml",
+        tmp_path / "log",
+    )
+
+    assert (tmp_path / "log").read_text(encoding="utf-8") == (
+        "<redacted>. at <redacted>, see ~/.local/share/x.local.yaml"
+    )
