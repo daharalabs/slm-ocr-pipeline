@@ -79,8 +79,8 @@ mac-engine profile:
 modal-spend *options:
     @uv run --locked python -m slm_ocr_modal.spend {{options}}
 
-# Build the API's and the worker's images for this machine, tagged with the
-# commit; none is pushed (needs Docker with Buildx)
+# Build the API's and the worker's images for this machine from docker-bake.hcl,
+# tagged with the commit; none is pushed (needs Docker with Buildx)
 images *options:
     @uv run --locked python scripts/images.py build {{options}}
 

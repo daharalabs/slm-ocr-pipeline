@@ -7,17 +7,20 @@ and the pull requests state of them.
     python scripts/images.py check-cost   what one check of a document costs in
                                           the API's image
 
-No image is pushed anywhere (C93 of the milestone 9 breakdown): `build` loads
-them into Docker's own store.
+How the images are built is `docker-bake.hcl`'s, which CI builds from too; this
+names them after the tree. No image is pushed anywhere (C93 of the milestone 9
+breakdown): `build` loads them into Docker's own store.
 """
 
 import argparse
+import os
 import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+BAKE_FILE = "docker-bake.hcl"
 
 # Each image's name and its Dockerfile. Both are built from the repository's root.
 API = "slm-ocr-api"
@@ -63,31 +66,23 @@ def reference(name: str) -> str:
     return f"{name}:{tag()}"
 
 
-def _docker(*arguments: str) -> None:
+def _docker(*arguments: str, environment: dict[str, str] | None = None) -> None:
+    """``docker`` with ``environment`` added to this process's own."""
     print("+ docker", *arguments, flush=True)
-    subprocess.run(["docker", *arguments], cwd=ROOT, check=True)  # noqa: S603, S607
+    subprocess.run(  # noqa: S603 - docker, on arguments from this file
+        ["docker", *arguments],  # noqa: S607 - whichever docker is installed
+        cwd=ROOT,
+        env={**os.environ, **(environment or {})},
+        check=True,
+    )
 
 
 def _build(options: argparse.Namespace) -> None:
-    for name, dockerfile in DOCKERFILES.items():
-        command = [
-            "buildx",
-            "build",
-            "--load",
-            # No attestation beside the image, which would make a list of it.
-            "--provenance=false",
-            "--file",
-            dockerfile,
-            "--tag",
-            reference(name),
-        ]
-        if options.platform:
-            command += ["--platform", options.platform]
-        if options.gha_cache:
-            command += ["--cache-from", f"type=gha,scope={name}"]
-        if options.save_cache:
-            command += ["--cache-to", f"type=gha,scope={name},mode=max"]
-        _docker(*command, ".")
+    # Named, so that compose.yaml is not read as a second definition.
+    command = ["buildx", "bake", "--file", BAKE_FILE]
+    if options.platform:
+        command += ["--set", f"*.platform={options.platform}"]
+    _docker(*command, environment={"IMAGE_TAG": tag()})
 
 
 def _filesystem_bytes(image: str) -> int:
@@ -166,16 +161,6 @@ def main(argv: Sequence[str] | None = None) -> None:
     build = commands.add_parser("build", help="build both images")
     build.add_argument(
         "--platform", help="the platform to build for (default: this machine's)"
-    )
-    build.add_argument(
-        "--gha-cache",
-        action="store_true",
-        help="read the layer cache kept in GitHub's Actions cache",
-    )
-    build.add_argument(
-        "--save-cache",
-        action="store_true",
-        help="write that cache too (CI does on main alone)",
     )
     build.set_defaults(run=_build)
     commands.add_parser("tag", help="print the tag").set_defaults(run=_tag)

@@ -657,8 +657,7 @@ jobs:
       - name: Install the locked environment
         run: uv sync --locked
 
-      # A builder that can keep its layer cache in GitHub's Actions cache, and
-      # the address and token of that cache, which only actions are given. Its
+      # A builder that can keep its layer cache in GitHub's Actions cache. Its
       # BuildKit, which runs privileged and makes the images, is pinned by
       # digest; Dependabot does not bump a driver-opts value, so a new version
       # is taken by hand.
@@ -666,16 +665,24 @@ jobs:
         with:
           driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
-      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - name: Name the images after the commit
+        run: echo "IMAGE_TAG=$(uv run --locked python scripts/images.py tag)" >> "$GITHUB_ENV"
 
+      # What `just images` builds, from the same docker-bake.hcl. An action is
+      # given the address and token of the Actions cache, and no later step is.
       # Only main saves the cache, as with the others.
-      - name: just images
-        run: |
-          options=(--platform linux/amd64 --gha-cache)
-          if [ "$GITHUB_REF" = refs/heads/main ]; then
-            options+=(--save-cache)
-          fi
-          just images "${options[@]}"
+      - name: Build the images, as just images does
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          IMAGE_GHA_CACHE: "1"
+          IMAGE_SAVE_CACHE: ${{ github.ref == 'refs/heads/main' && '1' || '' }}
+          # No build record to export or upload.
+          DOCKER_BUILD_SUMMARY: "false"
+        with:
+          # The files checked out, not the repository at its Git address.
+          source: .
+          files: docker-bake.hcl
+          set: "*.platform=linux/amd64"
 
       - name: just test-images
         run: just test-images

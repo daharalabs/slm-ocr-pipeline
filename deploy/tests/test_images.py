@@ -312,6 +312,42 @@ def test_the_workers_weights_are_the_ones_the_code_names() -> None:
     assert checked.stdout.startswith(b"/opt/models/")
 
 
+def _bake_definition(**variables: str) -> dict[str, dict[str, Any]]:
+    """The targets of ``docker-bake.hcl`` with ``variables`` set, as Buildx
+    reads them."""
+    ran = subprocess.run(  # noqa: S603 - docker, on a file of the repository
+        ["docker", "buildx", "bake", "--file", images.BAKE_FILE, "--print"],  # noqa: S607
+        cwd=ROOT,
+        env={**os.environ, "IMAGE_TAG": images.tag(), **variables},
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+    return json.loads(ran.stdout)["target"]
+
+
+def test_the_bake_file_builds_the_images_that_these_tests_check() -> None:
+    targets = _bake_definition(IMAGE_GHA_CACHE="", IMAGE_SAVE_CACHE="")
+
+    assert {
+        name: (target["dockerfile"], target["tags"]) for name, target in targets.items()
+    } == {
+        name: (dockerfile, [images.reference(name)])
+        for name, dockerfile in images.DOCKERFILES.items()
+    }
+    assert not any("cache-from" in t or "cache-to" in t for t in targets.values())
+
+
+@pytest.mark.parametrize("save", ["", "1"])
+def test_the_layer_cache_is_written_only_where_ci_says_to(save: str) -> None:
+    targets = _bake_definition(IMAGE_GHA_CACHE="1", IMAGE_SAVE_CACHE=save)
+
+    for name, target in targets.items():
+        assert [c["scope"] for c in target["cache-from"]] == [name]
+        written = target.get("cache-to", [])
+        assert [c["scope"] for c in written] == ([name] if save else [])
+
+
 def _git_ignored_names() -> list[str]:
     """A path for each pattern of .gitignore that names something to leave out."""
     patterns = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
