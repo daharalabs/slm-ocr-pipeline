@@ -405,7 +405,7 @@ As a check, the runner reads the month's metered cost from Modal's billing summa
 uv run --locked slm-ocr-bench cost results/omnidocbench/<system>/<day>-<run id>.json
 ```
 
-reads it again and records the difference in the result file as `session_metered_usd`, with both readings, whether the first was given by hand, and the command.
+reads it again and records the difference in the result file as `session_metered_usd`, with whether the first reading was given by hand and the command. A result file is public and the two readings are totals of the account's month, so they stay in the run directory, in `billing-session.json`, and the recorded command has `DOLLARS` in place of the amount given.
 
 The difference runs from the first reading to the moment `cost` is run, and holds whatever else ran in the workspace between them.
 

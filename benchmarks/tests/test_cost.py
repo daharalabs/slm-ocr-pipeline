@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from slm_ocr_bench import cost, runs
+from slm_ocr_bench import cost, pages, runs
 from slm_ocr_bench.results import ResultFile
 from slm_ocr_modal.budget import CostSummary
 
@@ -94,21 +94,14 @@ def read_before(tmp_path: Path, month: str = "2027-01") -> None:
     path.write_text(json.dumps({"month": month, "metered_usd": "12.34"}))
 
 
-COMMAND = "slm-ocr-bench cost result.json"
-
-
 def record(
-    path: Path,
-    billing: Billing,
-    before: Decimal | None = None,
-    command: str = COMMAND,
+    path: Path, billing: Billing, before: Decimal | None = None
 ) -> tuple[int, str]:
     said: list[str] = []
     code = cost.record_session(
         path,
         runs_directory=path.parents[3] / "runs",
         metered_before=before,
-        command=command,
         say=said.append,
         summary=billing,
     )
@@ -117,13 +110,13 @@ def record(
 
 @pytest.mark.parametrize(
     ("before", "read", "session"),
-    [(None, 12.34, 0.67), (Decimal("12.00"), 12.0, 1.01)],
+    [(None, "12.34", 0.67), (Decimal("12.00"), "12.00", 1.01)],
 )
 def test_the_session_s_metered_cost_is_set_beside_the_computed_figure(
     tmp_path: Path,
     throughput_run: dict[str, Any],
     before: Decimal | None,
-    read: float,
+    read: str,
     session: float,
 ) -> None:
     del throughput_run["engine_cost"]["session_metered_usd"]
@@ -139,18 +132,50 @@ def test_the_session_s_metered_cost_is_set_beside_the_computed_figure(
     written = ResultFile.model_validate_json(path.read_bytes())
     assert written.engine_cost is not None
     assert written.engine_cost.session_metered_usd == session
-    # With it, what it was worked out from and by which command; and nothing else
-    # is changed, the computed figure least of all.
+    # With it, whether the reading before was given and the command; and nothing
+    # else is changed, the computed figure least of all.
+    given = "" if before is None else " --metered-before DOLLARS"
     throughput_run["engine_cost"] |= {
         "session_metered_usd": session,
-        "session_metered_before_usd": read,
-        "session_metered_after_usd": 13.01,
         "session_metered_before_given": before is not None,
     }
-    throughput_run["run"]["commands"] += [COMMAND]
+    throughput_run["run"]["commands"] += [
+        f"slm-ocr-bench cost {path}{given} --runs {tmp_path / 'runs'}"
+    ]
     assert written == ResultFile.model_validate_json(json.dumps(throughput_run))
     assert f"${session}" in said
     assert "engine cost" in said
+    # The month's two readings stay in the run directory.
+    kept = tmp_path / "runs/0a1b2c3d/billing-session.json"
+    assert json.loads(kept.read_text("utf-8")) == {
+        "month": "2027-01",
+        "before_usd": read,
+        "after_usd": "13.01",
+        "before_given": before is not None,
+    }
+
+
+@pytest.mark.parametrize("given", [False, True])
+def test_a_result_file_holds_no_total_of_the_month_s_spend(
+    tmp_path: Path, throughput_run: dict[str, Any], given: bool
+) -> None:
+    # A result file is public, and the month's totals are the account's.
+    path = a_result_file(tmp_path, throughput_run)
+    kept = tmp_path / "runs/0a1b2c3d/billing.json"
+    kept.parent.mkdir(parents=True)
+    kept.write_text(json.dumps({"month": "2027-01", "metered_usd": "4817.25"}))
+
+    code, said = record(path, Billing("4819.75"), Decimal("4816.5") if given else None)
+
+    assert code == 0, said
+    written = path.read_text("utf-8")
+    for total in ("4816", "4817", "4819"):
+        assert total not in written
+    cost_of = json.loads(written)["engine_cost"]
+    assert {key for key in cost_of if key.startswith("session")} == {
+        "session_metered_usd",
+        "session_metered_before_given",
+    }
 
 
 def test_a_second_reading_takes_the_place_of_the_first_and_its_command(
@@ -160,23 +185,39 @@ def test_a_second_reading_takes_the_place_of_the_first_and_its_command(
     read_before(tmp_path)
 
     record(path, Billing())
-    code, said = record(
-        path,
-        Billing("14"),
-        Decimal(13),
-        command=f"slm-ocr-bench cost {Path.home()}/result.json --metered-before 13",
-    )
+    code, said = record(path, Billing("14"), Decimal(13))
 
     assert code == 0, said
     written = ResultFile.model_validate_json(path.read_bytes())
     assert written.engine_cost is not None
     assert written.engine_cost.session_metered_usd == 1
-    # The command that gave the figure, not the one before it, and without whose
-    # home directory it was.
+    # The command that gave the figure, not the one before it.
     assert written.run.commands == (
         *throughput_run["run"]["commands"],
-        "slm-ocr-bench cost ~/result.json --metered-before 13",
+        f"slm-ocr-bench cost {path} --metered-before DOLLARS "
+        f"--runs {tmp_path / 'runs'}",
     )
+
+
+def test_the_recorded_command_names_no_runs_directory_that_was_not_given(
+    tmp_path: Path, throughput_run: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = a_result_file(tmp_path, throughput_run)
+    read_before(tmp_path)
+    monkeypatch.setattr(pages, "runs_directory", lambda: tmp_path / "runs")
+
+    code = cost.record_session(
+        path,
+        runs_directory=None,
+        metered_before=None,
+        say=lambda line: None,
+        summary=Billing(),
+    )
+
+    assert code == 0
+    written = ResultFile.model_validate_json(path.read_bytes())
+    assert written.run.commands[-1] == f"slm-ocr-bench cost {path}"
+    assert (tmp_path / "runs/0a1b2c3d/billing-session.json").is_file()
 
 
 @pytest.mark.parametrize(

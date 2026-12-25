@@ -6,10 +6,12 @@ guard reads, with its source and date. Layout detection on the client is not in
 it.
 
 ``record_session`` sets the session's metered cost, from Modal's billing summary
-before and after, beside the computed figure in a result file, with both
-readings and its own command: a check, never the figure.
+before and after, beside the computed figure in a result file: a check, never
+the figure. The two readings are totals of the account's month, and a result file
+is public, so they stay in the run directory.
 """
 
+import shlex
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -92,8 +94,10 @@ def engine_cost(
 
 # How ``record_session``'s command starts, among a run's.
 _COMMAND = "slm-ocr-bench cost "
-# In a throughput run's directory.
+# In a throughput run's directory: what was read when it started, and the two
+# readings its session's figure is the difference of.
 _BILLING = "billing.json"
+_READINGS = "billing-session.json"
 
 
 class _Billing(BaseModel):
@@ -103,6 +107,18 @@ class _Billing(BaseModel):
 
     month: str
     metered_usd: Decimal
+
+
+class _Readings(BaseModel):
+    """The two readings of the month's metered cost a session's figure is the
+    difference of."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    month: str
+    before_usd: Decimal
+    after_usd: Decimal
+    before_given: bool
 
 
 def keep_metered_before(
@@ -154,11 +170,22 @@ def _metered_before(directory: Path, month: str) -> Decimal:
     return kept.metered_usd
 
 
+def _command(file: Path, runs_directory: Path | None, *, given: bool) -> str:
+    """The ``cost`` command that gives a session's figure, as a result file
+    records it: without the amount of ``--metered-before``, which is a total of
+    the account's month."""
+    words = ["slm-ocr-bench", "cost", str(file)]
+    if given:
+        words += ["--metered-before", "DOLLARS"]
+    if runs_directory:
+        words += ["--runs", str(runs_directory)]
+    return shlex.join(words)
+
+
 def _record(
     file: Path,
-    runs_directory: Path,
+    runs_directory: Path | None,
     metered_before: Decimal | None,
-    command: str,
     summary: Callable[[datetime], CostSummary],
     say: Callable[[str], None],
 ) -> int:
@@ -169,9 +196,11 @@ def _record(
             "the run ran in two months, whose billing is apart, so the session's "
             "cost is not one difference"
         )
+    run = (runs_directory or pages.runs_directory()) / result.run.id
+    given = metered_before is not None
     before = metered_before
     if before is None:
-        before = _metered_before(runs_directory / result.run.id, month)
+        before = _metered_before(run, month)
     try:
         after = summary(month_start(result.run.started_at)).metered_cost
     except Exception as error:
@@ -183,16 +212,19 @@ def _record(
         raise runs.RunError(
             f"the metered cost now, ${after}, is less than the ${before} before the run"
         )
+    readings = _Readings(
+        month=month, before_usd=before, after_usd=after, before_given=given
+    )
+    write_atomically(run / _READINGS, readings.model_dump_json() + "\n")
     priced = priced.model_copy(
         update={
             "session_metered_usd": float(after - before),
-            "session_metered_before_usd": float(before),
-            "session_metered_after_usd": float(after),
-            "session_metered_before_given": metered_before is not None,
+            "session_metered_before_given": given,
         }
     )
     # The command that gave these, in place of one that gave earlier figures.
     commands = [c for c in result.run.commands if not c.startswith(_COMMAND)]
+    command = _command(file, runs_directory, given=given)
     result = result.model_copy(
         update={
             "engine_cost": priced,
@@ -214,20 +246,12 @@ def record_session(
     *,
     runs_directory: Path | None,
     metered_before: Decimal | None,
-    command: str,
     say: Callable[[str], None],
     summary: Callable[[datetime], CostSummary] = modal_summary,
 ) -> int:
     """Set in the throughput result file ``file`` what the billing summary says
     the session cost, and return the exit code: 0 once it is written."""
     return runs.reported(
-        lambda: _record(
-            file,
-            runs_directory or pages.runs_directory(),
-            metered_before,
-            command,
-            summary,
-            say,
-        ),
+        lambda: _record(file, runs_directory, metered_before, summary, say),
         say,
     )

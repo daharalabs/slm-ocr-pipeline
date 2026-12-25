@@ -334,12 +334,11 @@ def _throughput(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
     )
 
 
-def _cost(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
+def _cost(arguments: argparse.Namespace) -> int:
     return cost.record_session(
         cast(Path, arguments.result),
         runs_directory=cast("Path | None", arguments.runs),
         metered_before=cast("Decimal | None", arguments.metered_before),
-        command=shlex.join([_PROGRAM, *argv]),
         say=_say("cost"),
     )
 
@@ -441,7 +440,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if command == "throughput":
         return _throughput(arguments, argv)
     if command == "cost":
-        return _cost(arguments, argv)
+        return _cost(arguments)
     return _draw_charts(cast(Path, arguments.root))
 
 

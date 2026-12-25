@@ -25,7 +25,7 @@ A run on another engine or recogniser revision retires nothing: once it has both
 
 ## The format
 
-[`schema/result.v1.schema.json`](schema/result.v1.schema.json) describes the file, and describes each field. The models of [`slm_ocr_bench.results`](../benchmarks/src/slm_ocr_bench/results.py) say the same, and the harness writes through them. A change to the format changes `schema_version`, the schema and the models together. Version 1.1.0 added a page's `completed_seconds`, the engine cost's `layout_priced` and two readings behind its `session_metered_usd`, and the saturation's `expected_samples` and `share_at_stated_concurrency`; `layout_seconds` became the time the layout detector was busy in the window.
+[`schema/result.v1.schema.json`](schema/result.v1.schema.json) describes the file, and describes each field. The models of [`slm_ocr_bench.results`](../benchmarks/src/slm_ocr_bench/results.py) say the same, and the harness writes through them. A change to the format changes `schema_version`, the schema and the models together. Version 1.1.0 added a page's `completed_seconds`, the engine cost's `layout_priced` and `session_metered_before_given`, and the saturation's `expected_samples` and `share_at_stated_concurrency`; `layout_seconds` became the time the layout detector was busy in the window.
 
 | Field | What it holds |
 |---|---|
@@ -40,7 +40,7 @@ A run on another engine or recogniser revision retires nothing: once it has both
 | `failures` | Counts by kind of the final and the retried failures, a baseline's failed requests, the formulas that could not be rendered and the scorer's fallbacks |
 | `pages_over_10_mib` | The pages larger than the pipeline's document limit |
 | `throughput` | Pages per second over a stated window, the concurrency or `max_workers`, latency percentiles, the seconds the client's layout detector was busy in the window, and whether the engine was saturated, from how many samples |
-| `engine_cost` | The engine container's price per 1,000 pages at its requests and limits, with the price table's source and date, that layout detection is not priced, and as a check the session's metered cost with the two readings of the month's it is the difference of |
+| `engine_cost` | The engine container's price per 1,000 pages at its requests and limits, with the price table's source and date, that layout detection is not priced, and as a check the session's metered cost, and whether the reading before it was given by hand |
 | `predictions_sha256` | The checksum of the predictions that were scored |
 
 A figure that is not known is absent. It is never estimated, and never `null`; a `null` inside a recorded configuration is the tool's own setting.
@@ -51,6 +51,7 @@ Committed: scores, per-page metrics keyed by page name, timings, configuration w
 
 Not committed, and not published anywhere:
 
+- **The month's metered cost on Modal.** A throughput run's `session_metered_usd` is the difference of two readings of it. The readings are the account's, and stay in the run directory; the recorded `cost` command has `DOLLARS` in place of an amount given to it.
 - **OmniDocBench's predictions and the scorer's per-sample files.** They hold the dataset's text, and the dataset is for research use only ([ADR 0005](../docs/adr/0005-licence-and-terms-constraints.md)).
 - **The raw JSON output of the GLM-OCR SDK.** It holds the text recognised from the dataset's pages.
 - **olmOCR-bench's predictions.** ODC-BY would allow them with attribution; they stay out until milestone 10 decides on publishing raw outputs.
