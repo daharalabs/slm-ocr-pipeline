@@ -15,6 +15,7 @@ use futures_util::stream;
 use redis::AsyncCommands;
 use slm_ocr_api::checks::Checker;
 use slm_ocr_api::health;
+use slm_ocr_api::metrics::Metrics;
 use slm_ocr_api::store::JobStore;
 use support::contract::assert_conforms;
 use support::documents::{
@@ -35,7 +36,8 @@ const JOBS: &str = "/v1/jobs";
 fn router(url: &str, vars: &[(&str, &str)]) -> (Router, JobStore) {
     let config = config(url, vars);
     let store = JobStore::new(&config).unwrap();
-    let router = slm_ocr_api::router(&config, store.clone(), Checker::new(&config));
+    let checker = Checker::new(&config);
+    let router = slm_ocr_api::router(&config, store.clone(), checker, &Metrics::new());
     (router, store)
 }
 

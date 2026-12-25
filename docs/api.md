@@ -2,7 +2,7 @@
 
 The Kubernetes **target**'s front door: a Rust service built on Axum, in [`services/api/`](../services/api/). It implements the [contract](../contracts/README.md), keeps **documents** and **jobs** in the [job store](job-store.md), and hands jobs to workers through a stream there. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
-It was built in [milestone 7](../plans/milestone-07-rust-api.md). It serves the contract's three operations, [submitting a document](#submitting-a-document) and the two [reads of a job](#reading-a-job), with its [document check](#document-checks), health endpoints and logs. The [worker](worker.md) takes its jobs and parses them ([running the two together](contract.md#the-api-and-the-worker)). With no worker running, each stays `queued` until it expires, and its stream entry stays after that: the API takes `API_MAX_UNFINISHED` documents and then [refuses more](job-store.md#unfinished-jobs-are-limited). For tests and local work without the layout model and an engine, the [stand-in worker](contract.md#the-api-and-the-stand-in-worker) moves them through their life without parsing them.
+It was built in [milestone 7](../plans/milestone-07-rust-api.md). It serves the contract's three operations, [submitting a document](#submitting-a-document) and the two [reads of a job](#reading-a-job), with its [document check](#document-checks), health endpoints, logs and, from [milestone 9](../plans/milestone-09-kubernetes.md), [metrics](#metrics). The [worker](worker.md) takes its jobs and parses them ([running the two together](contract.md#the-api-and-the-worker)). With no worker running, each stays `queued` until it expires, and its stream entry stays after that: the API takes `API_MAX_UNFINISHED` documents and then [refuses more](job-store.md#unfinished-jobs-are-limited). For tests and local work without the layout model and an engine, the [stand-in worker](contract.md#the-api-and-the-stand-in-worker) moves them through their life without parsing them.
 
 ## Running it
 
@@ -12,6 +12,7 @@ It needs [Rust](../CONTRIBUTING.md#running-the-checks-locally), [uv](https://doc
 just valkey       # in one terminal: the job store's server
 just serve-api    # in another: the API, built and run with the checker on PATH
 curl -i -F document=@contracts/examples/documents/one-page.pdf http://127.0.0.1:8080/v1/jobs
+curl http://127.0.0.1:8082/metrics   # the API's metrics, on a listener of their own
 ```
 
 `just serve-api` runs `uv run --locked cargo run --locked -p slm-ocr-api`: a debug build, for local work. It sets `API_MAX_UNFINISHED` to 32 and `API_MAX_SUBMISSIONS` to 8, unless they are set already, so that they [fit the 512 MiB](job-store.md#unfinished-jobs-are-limited) of the server that `just valkey` runs.
@@ -73,6 +74,56 @@ Neither endpoint is part of the contract.
 
 The API starts whether or not the job store is there. Until it is, `/readyz` answers 503. It does not start without a checker that works: see [the check at startup](#the-check-at-startup).
 
+## Metrics
+
+The API serves its metrics on a listener of its own, `API_METRICS_ADDR`, and not on its own port, so that a gateway in front of the API never exposes them and a network policy can admit a scraper alone. The default, `127.0.0.1:8082`, answers this host only. There is no authentication, so give it another address only where whoever can reach it may see the metrics. A pod needs `API_METRICS_ADDR=0.0.0.0:8082`. Several APIs on one host need an address each; port 0 takes a free one, which the line `serving metrics` names.
+
+The listener starts before the API listens and stops after it has [drained](#running-it), so a scrape during a drain still answers.
+
+### The listener
+
+It answers `GET /metrics`, in the [OpenMetrics](https://prometheus.io/docs/specs/om/open_metrics_spec/) text format 1.0.0, and nothing else: another path is 404, and another method, `HEAD` among them, 405 with `Allow: GET`, an answer to `HEAD` without a body. It serves a scraper, so what a client can hold of it is bounded:
+
+- One request on a connection, which is then closed.
+- A request's line and headers have 1 s to arrive and 16 KiB together, and a connection lasts 3 s at most.
+- No more than 32 connections are open at once. For a newer one, the oldest whose request has not arrived is closed, or the oldest of all when each has sent its request; the log says so at most once a minute.
+
+### What is measured
+
+All are named `slm_ocr_api_…`, and only the API's own are exported. No label takes its value from a job, a document or anything else a client sends: each has a fixed set of values. Counts start at zero with each process, and every series is there from the start but those of `slm_ocr_api_request_seconds`, which come with their first request.
+
+| Metric | Type | Labels | What it says |
+|---|---|---|---|
+| `slm_ocr_api_request_seconds` | histogram | `operation`, `status` | Requests to the API's port, and the seconds from a request's head arriving to its answer |
+| `slm_ocr_api_submissions_refused_total` | counter | `reason` | [Submissions](#submitting-a-document) answered without a job, by why |
+| `slm_ocr_api_submissions_in_progress` | gauge | | Submissions that have a turn now, of `API_MAX_SUBMISSIONS` |
+| `slm_ocr_api_check_seconds` | histogram | `verdict` | [Checks](#document-checks), and the seconds from a check starting its checker to its verdict, the wait for a slot not counted |
+| `slm_ocr_api_checks_in_progress` | gauge | | Checkers running now, of `API_MAX_CHECKS` |
+| `slm_ocr_api_job_store_errors_total` | counter | `kind` | Errors from the job store met in answering a request, readiness included |
+| `slm_ocr_api_jobs_unfinished` | gauge | | Jobs unfinished: the [job stream](job-store.md#the-job-stream)'s length |
+| `slm_ocr_api_jobs_pending` | gauge | | Jobs that a worker has taken and not finished: the group's pending count |
+| `slm_ocr_api_jobs_waiting` | gauge | | Unfinished less pending: jobs that no worker has taken |
+| `slm_ocr_api_dead_letter_entries` | gauge | | The [dead-letter stream](job-store.md#giving-a-job-up)'s length |
+| `slm_ocr_api_job_store_used_memory_bytes` | gauge | | The server's `used_memory` |
+| `slm_ocr_api_job_store_max_memory_bytes` | gauge | | The server's `maxmemory`, 0 for no limit |
+| `slm_ocr_api_job_store_up` | gauge | | 1 if this scrape read all of the above from the job store, else 0 |
+
+A submission that was accepted is a request with `operation="submitDocument"` and `status="202"`. A request given up before it was answered, as when its client goes away or the drain's deadline passes, is counted neither as a request nor as a refusal, and a check given up so has no verdict and is not counted.
+
+The labels' values:
+
+| Label | Values |
+|---|---|
+| `operation` | The contract's `submitDocument`, `getJob` and `getJobResult`, `healthz`, `readyz`, and `other` for every other path and method |
+| `status` | The answer's HTTP status |
+| `reason` | The contract's code for a document at fault: `missing_document`, `multiple_documents`, `document_too_large`, `unsupported_document_type`, `unreadable_document` or `too_many_pages`. Else `no_turn`, `no_verdict` (the [check gave none](#document-checks)), `unfinished_limit` ([`API_MAX_UNFINISHED`](job-store.md#unfinished-jobs-are-limited)), `memory_high_water` ([`API_REDIS_HIGH_WATER`](job-store.md#memory)), `job_store_unavailable` or `internal_error` |
+| `verdict` | `accepted`, `document_too_large`, `unsupported_document_type`, `unreadable_document`, `too_many_pages`, or `no_verdict` |
+| `kind` | `pool_timeout` (no connection was ready in time), `pool` (the pool failed otherwise), `connection` (the server could not be reached, or the connection broke), `timeout` (it did not answer in time), `reply` (it answered with an error, as for a permission the user lacks), `memory_unread`, `corrupt_record` or `corrupt_result` |
+
+The job store's gauges are [read when the scrape comes](job-store.md#what-the-metrics-read), in one round trip that has 1 s, over connections kept for this, so that a scrape takes none from the requests. A read that fails leaves out its gauges and no others, and `slm_ocr_api_job_store_up` is 0; with a server that does not answer, all of them are left out. The log says why, at most once a minute. The counts are read one after the other while workers run, so they can differ by what happened in between.
+
+Each replica of the API reads the same job store, so take the `max` of these gauges over replicas, not their `sum`. The API's own counts are added up as usual. The API always has a replica, so the queue shows here when no worker runs; the scaler of milestone 9 reads the job store itself, not these.
+
 ## Configuration
 
 `API_*` environment variables only. Each is checked at startup, and a value that cannot be used stops the API with a log line that names the variable. A variable set to an empty value is an error, not the default.
@@ -80,6 +131,7 @@ The API starts whether or not the job store is there. Until it is, `/readyz` ans
 | Variable | Default | What it sets |
 |---|---|---|
 | `API_LISTEN_ADDR` | `127.0.0.1:8080` | Where the API listens, as `host:port` |
+| `API_METRICS_ADDR` | `127.0.0.1:8082` | Where the [metrics](#metrics) are served, as `host:port` |
 | `API_SHUTDOWN_TIMEOUT` | 25 | The longest, in seconds, the requests in flight may take to finish after SIGTERM or SIGINT |
 | `API_REDIS_URL` | `redis://127.0.0.1:16379` | The job store's server: `redis://`, `valkey://` or `redis+unix://`. A password in the URL is used, and the URL is never logged. TLS is not built in, so `rediss://` is refused. |
 | `API_REDIS_POOL_SIZE` | 16 | The most connections to the job store |
@@ -159,6 +211,6 @@ The contract does not fix how long a job is kept. Here its record and document a
 
 ## Tests
 
-`just test-rust`, which runs `cargo test` through `uv run`, so that the checker is on `PATH`. A bare `cargo test` returns early from the tests that need the checker and says why on standard error; with `SLM_OCR_REQUIRE_CHECKER=1`, as in CI, they fail instead. The test of the checker's limits writes what a check costs to standard error; with `SLM_OCR_MEASURE_AT_ONCE=1`, as in CI, it also runs one check for each CPU at once, each of which holds up to about 1.75 GiB. The tests that need the job store start their own Valkey from `compose.yaml`, on a free port and in a Compose project of their own, and remove it afterwards. Without Docker they return early and say why on standard error; with `SLM_OCR_REQUIRE_VALKEY=1`, as in CI, they fail instead.
+`just test-rust`, which runs `cargo test` through `uv run`, so that the checker is on `PATH`. The tests of the metrics read `/metrics` with the Prometheus project's own OpenMetrics parser, from the same environment. A bare `cargo test` returns early from the tests that need the checker and says why on standard error; with `SLM_OCR_REQUIRE_CHECKER=1`, as in CI, they fail instead. The test of the checker's limits writes what a check costs to standard error; with `SLM_OCR_MEASURE_AT_ONCE=1`, as in CI, it also runs one check for each CPU at once, each of which holds up to about 1.75 GiB. The tests that need the job store start their own Valkey from `compose.yaml`, on a free port and in a Compose project of their own, and remove it afterwards. Without Docker they return early and say why on standard error; with `SLM_OCR_REQUIRE_VALKEY=1`, as in CI, they fail instead.
 
 A test run that is killed removes nothing and can leave a project named `slm-ocr-valkey-test-<id>`. `docker compose ls --all` lists it, and `docker compose -p <name> down --volumes` removes it.

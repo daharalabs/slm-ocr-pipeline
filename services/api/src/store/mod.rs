@@ -1,10 +1,11 @@
-//! The job store: the connection pool, the job record, the job stream and the
-//! storage of documents. `docs/job-store.md` lays it out; the worker follows the
-//! same page.
+//! The job store: its connections, the job record, the job stream, the storage
+//! of documents and the readings for the metrics. `docs/job-store.md` lays it
+//! out; the worker follows the same page.
 
 mod admission;
 mod documents;
 mod keys;
+mod queue;
 mod record;
 
 use std::collections::HashMap;
@@ -17,6 +18,7 @@ use redis::streams::StreamInfoGroupsReply;
 use admission::Admission;
 pub use documents::{DocumentStore, MAX_DOCUMENT_BYTES, RedisDocuments};
 use keys::{GROUP, Keys};
+pub(crate) use queue::Queue;
 pub(crate) use record::PROCESSING_FAILED;
 pub use record::{JobId, JobRecord, JobState, RecordTime};
 
@@ -34,6 +36,10 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The longest the check of an idle connection may take before it is handed out
 /// again. It is one `PING`; a connection that does not answer it is discarded.
 const RECYCLE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// The connections that the metrics' readings have, apart from the pool of the
+/// requests: two, so that two scrapers at once do not wait for each other.
+const READING_CONNECTIONS: usize = 2;
 
 /// Why the job store could not do what was asked.
 #[derive(Debug, thiserror::Error)]
@@ -102,7 +108,7 @@ impl From<PoolError> for StoreError {
     }
 }
 
-/// The one pool of connections of the process (R6).
+/// A pool of connections to the job store.
 #[derive(Debug, Clone)]
 struct Connections {
     pool: Pool,
@@ -113,6 +119,26 @@ struct Connections {
 }
 
 impl Connections {
+    /// At most `size` connections to the server that `config` names, each got
+    /// within `limit`. None is opened yet.
+    fn new(config: &Config, size: usize, limit: Duration) -> Result<Self, StoreError> {
+        let manager = Manager::new_with_config(
+            config.redis_url.expose(),
+            AsyncConnectionConfig::new()
+                .set_connection_timeout(Some(CONNECT_TIMEOUT))
+                .set_response_timeout(Some(RESPONSE_TIMEOUT)),
+        )?;
+        let pool = Pool::builder(manager)
+            .max_size(size)
+            .wait_timeout(Some(limit))
+            .create_timeout(Some(CONNECT_TIMEOUT))
+            .recycle_timeout(Some(RECYCLE_TIMEOUT))
+            .runtime(Runtime::Tokio1)
+            .build()
+            .map_err(|error| StoreError::Pool(error.to_string()))?;
+        Ok(Self { pool, limit })
+    }
+
     async fn get(&self) -> Result<Connection, StoreError> {
         match tokio::time::timeout(self.limit, self.pool.get()).await {
             Ok(connection) => Ok(connection?),
@@ -142,7 +168,10 @@ fn corrupt(job_id: &JobId, reason: String) -> StoreError {
 /// The job store.
 #[derive(Debug, Clone)]
 pub struct JobStore {
+    /// The one pool of the requests (R6).
     connections: Connections,
+    /// The metrics' own.
+    readings: Connections,
     keys: Keys,
     job_ttl: Duration,
     admission: Admission,
@@ -156,25 +185,13 @@ impl JobStore {
     ///
     /// The URL or the pool's settings cannot be used.
     pub fn new(config: &Config) -> Result<Self, StoreError> {
-        let manager = Manager::new_with_config(
-            config.redis_url.expose(),
-            AsyncConnectionConfig::new()
-                .set_connection_timeout(Some(CONNECT_TIMEOUT))
-                .set_response_timeout(Some(RESPONSE_TIMEOUT)),
-        )?;
-        let pool = Pool::builder(manager)
-            .max_size(config.redis_pool_size)
-            .wait_timeout(Some(config.redis_pool_timeout))
-            .create_timeout(Some(CONNECT_TIMEOUT))
-            .recycle_timeout(Some(RECYCLE_TIMEOUT))
-            .runtime(Runtime::Tokio1)
-            .build()
-            .map_err(|error| StoreError::Pool(error.to_string()))?;
         Ok(Self {
-            connections: Connections {
-                pool,
-                limit: config.redis_pool_timeout,
-            },
+            connections: Connections::new(
+                config,
+                config.redis_pool_size,
+                config.redis_pool_timeout,
+            )?,
+            readings: Connections::new(config, READING_CONNECTIONS, queue::READING_LIMIT)?,
             keys: Keys::new(config.key_prefix.clone()),
             job_ttl: config.job_ttl,
             admission: Admission::new(config.redis_high_water),

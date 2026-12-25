@@ -23,6 +23,10 @@ const INVALID: &[(&str, &[&str])] = &[
         "API_LISTEN_ADDR",
         &["", "localhost", ":8080", "127.0.0.1:", "127.0.0.1:65536"],
     ),
+    (
+        "API_METRICS_ADDR",
+        &["", "localhost", ":8082", "127.0.0.1:", "127.0.0.1:65536"],
+    ),
     ("API_SHUTDOWN_TIMEOUT", &["", "0", "soon"]),
     (
         "API_REDIS_URL",
@@ -87,6 +91,7 @@ fn unset_variables_select_the_defaults() {
     let config = config(&[]).unwrap();
 
     assert_eq!(config.listen_addr, "127.0.0.1:8080");
+    assert_eq!(config.metrics_addr, "127.0.0.1:8082");
     assert_eq!(config.shutdown_timeout, Duration::from_secs(25));
     assert_eq!(config.redis_url.expose(), "redis://127.0.0.1:16379");
     assert_eq!(config.redis_pool_size, 16);
@@ -110,6 +115,7 @@ fn unset_variables_select_the_defaults() {
 fn set_variables_are_used() {
     let config = config(&[
         ("API_LISTEN_ADDR", "[::]:9000"),
+        ("API_METRICS_ADDR", "0.0.0.0:9001"),
         ("API_SHUTDOWN_TIMEOUT", "7"),
         ("API_REDIS_URL", "redis://:secret@jobs.internal:6380/2"),
         ("API_REDIS_POOL_SIZE", "4"),
@@ -130,6 +136,7 @@ fn set_variables_are_used() {
     .unwrap();
 
     assert_eq!(config.listen_addr, "[::]:9000");
+    assert_eq!(config.metrics_addr, "0.0.0.0:9001");
     assert_eq!(config.shutdown_timeout, Duration::from_secs(7));
     assert_eq!(
         config.redis_url.expose(),

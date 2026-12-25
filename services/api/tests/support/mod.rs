@@ -10,6 +10,7 @@
 pub mod contract;
 pub mod documents;
 pub mod http;
+pub mod scrape;
 
 use std::cell::RefCell;
 use std::collections::HashMap;

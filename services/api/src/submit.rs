@@ -21,6 +21,7 @@ use tokio::sync::Semaphore;
 use tokio::time::Sleep;
 
 use crate::checks::{Checker, Verdict};
+use crate::metrics::{self, Metrics};
 use crate::problem::Problem;
 use crate::store::{JobId, JobStore, MAX_DOCUMENT_BYTES};
 
@@ -33,6 +34,7 @@ pub(crate) const BODY_ALLOWANCE: usize = MAX_DOCUMENT_BYTES + 64 * 1024;
 pub(crate) struct Submissions {
     pub(crate) store: JobStore,
     pub(crate) checker: Checker,
+    pub(crate) metrics: Metrics,
     /// `API_MAX_SUBMISSIONS` turns. A submission holds one from before its body
     /// is read until it is answered, so that the memory that request bodies
     /// take is bounded.
@@ -49,36 +51,67 @@ pub(crate) struct JobAccepted {
     status: &'static str,
 }
 
+/// A submission's refusal: why, for the metrics, and the answer.
+struct Refused(&'static str, Problem);
+
+impl Refused {
+    /// A refusal whose answer's code says why.
+    fn by_code(problem: Problem) -> Self {
+        Self(problem.code().unwrap_or(metrics::INTERNAL_ERROR), problem)
+    }
+}
+
+/// The answer to an accepted submission.
+type Accepted = (StatusCode, [(HeaderName, String); 1], Json<JobAccepted>);
+
 /// `POST /v1/jobs`.
 pub(crate) async fn submit(
     State(submissions): State<Submissions>,
     request: Request,
-) -> Result<(StatusCode, [(HeaderName, String); 1], Json<JobAccepted>), Problem> {
+) -> Result<Accepted, Problem> {
+    let metrics = submissions.metrics.clone();
+    accept(submissions, request)
+        .await
+        .map_err(|Refused(reason, problem)| {
+            metrics.submission_refused(reason);
+            problem
+        })
+}
+
+async fn accept(submissions: Submissions, request: Request) -> Result<Accepted, Refused> {
     let (head, body) = request.into_parts();
     let incoming = Incoming::new(body, submissions.idle_timeout);
     let turn = tokio::time::timeout(submissions.turn_wait, submissions.turns.acquire()).await;
     let Ok(turn) = turn else {
-        return Err(turn_away(&incoming, submissions.body_timeout).await);
+        let problem = turn_away(&incoming, submissions.body_timeout).await;
+        return Err(Refused(metrics::NO_TURN, problem));
     };
     // The semaphore is never closed.
-    let _turn = turn.map_err(|_| Problem::internal_error())?;
-    let document = read(head, &incoming, submissions.body_timeout).await?;
+    let _turn = turn.map_err(|_| Refused::by_code(Problem::internal_error()))?;
+    let _in_progress = submissions.metrics.submitting();
+    let document = read(head, &incoming, submissions.body_timeout)
+        .await
+        .map_err(Refused::by_code)?;
     let verdict = submissions
         .checker
         .check(&document)
         .await
-        .map_err(|error| Problem::for_check(&error))?;
+        .map_err(|error| Refused(metrics::NO_VERDICT, Problem::for_check(&error)))?;
     if let Verdict::Refused { code, message } = verdict {
         // The pipeline's messages say what is wrong with a document, and hold
         // nothing of what is in it.
         tracing::info!(code = code.code(), reason = %message, "a document was refused");
-        return Err(Problem::refused(code));
+        return Err(Refused::by_code(Problem::refused(code)));
     }
     let job_id = JobId::random();
     let writing = Writing(Some(&job_id));
     let written = submissions.store.submit(&job_id, &document).await;
     writing.ended();
-    written.map_err(|error| Problem::for_job(&job_id, &error))?;
+    written.map_err(|error| {
+        submissions.metrics.store_failed(&error);
+        let reason = metrics::refusal_by_the_store(&error);
+        Refused(reason, Problem::for_job(&job_id, &error))
+    })?;
     // Relative, so that it resolves to the status URL under any path prefix that
     // a gateway adds (C40).
     let location = format!("jobs/{job_id}");
