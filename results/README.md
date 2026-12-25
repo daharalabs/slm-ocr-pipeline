@@ -12,9 +12,16 @@ No result file is committed yet.
 results/
   schema/result.v1.schema.json                       the format
   <benchmark>/<system>/<YYYY-MM-DD>-<run id>.json    one run each
+  <benchmark>/<system>/superseded/                   retired runs
 ```
 
-The day is the one the run started on, in the time zone of its `started_at`. `just check` reads every file that matches `results/<benchmark>/<system>/*.json` against both the schema and the models, and fails on one that either refuses, whose engine is not `modal`, or that does not sit where its own contents say. So no figure from the simulator or from a laptop can be committed as a result.
+The day is the one the run started on, in the time zone of its `started_at`. `just check` reads every file that matches `results/<benchmark>/<system>/*.json`, retired ones too, against both the schema and the models, and fails on one that either refuses, whose engine is not `modal`, or that does not sit where its own contents say. So no figure from the simulator or from a laptop can be committed as a result.
+
+## Retiring a run
+
+A point of the chart is one system on one engine and recogniser revision, and takes one accuracy run and one throughput run with 32 requests in flight. When such a run is made again on the same engine and recogniser revision, as after a new release, move the older file, unchanged, into a `superseded/` folder beside it (`git mv`). The generator reads only `results/<benchmark>/<system>/*.json`, so a retired run is in no chart or table, and it stays here as what it was. A run is never marked as a diagnostic to take it off the chart.
+
+A run on another engine or recogniser revision retires nothing: once it has both its runs it is a point of its own.
 
 ## The format
 

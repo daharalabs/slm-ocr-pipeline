@@ -1,6 +1,7 @@
 """Every committed result file validates and is from a run on Modal (C112).
 
-A result file is one that matches ``results/<benchmark>/<system>/*.json``. No
+A result file is one that matches ``results/<benchmark>/<system>/*.json``, or
+``results/<benchmark>/<system>/superseded/*.json`` once it is retired. No
 figure from the simulator or a laptop can be committed as a result (D15, C66).
 Milestone 4's ``results/cold-start/`` and ``results/smoke/`` keep formats of
 their own, and ``results/schema/`` holds the schema. A file has to satisfy both
@@ -54,11 +55,13 @@ def problems(results: Path, validator: Validator | None = None) -> list[str]:
     """What is wrong with the result files under ``results``."""
     validator = validator or schema_validator()
     found: list[str] = []
-    for path in sorted(results.glob("*/*/*.json")):
-        benchmark, system, name = path.relative_to(results).parts
-        if benchmark in OTHER_FORMATS:
+    patterns = ("*/*/*.json", "*/*/superseded/*.json")
+    for path in sorted(p for pattern in patterns for p in results.glob(pattern)):
+        relative = path.relative_to(results)
+        if relative.parts[0] in OTHER_FORMATS:
             continue
-        where = f"{benchmark}/{system}/{name}"
+        where = relative.as_posix()
+        retired = "superseded/" if relative.parent.name == "superseded" else ""
         text = path.read_text(encoding="utf-8")
         try:
             document = parsed(text)
@@ -83,7 +86,7 @@ def problems(results: Path, validator: Validator | None = None) -> list[str]:
         started = datetime.fromisoformat(document["run"]["started_at"])
         place = (
             f"{document['benchmark']['name']}/{document['system']['name']}/"
-            f"{started:%Y-%m-%d}-{document['run']['id']}.json"
+            f"{retired}{started:%Y-%m-%d}-{document['run']['id']}.json"
         )
         if where != place:
             found.append(f"{where}: its contents say it is {place}")
@@ -118,6 +121,21 @@ def test_a_file_from_another_engine_fails(
 
     assert problems(tmp_path) == [
         f"{WHERE}: engine kind '{kind}'; only modal is committed"
+    ]
+
+
+RETIRED = "omnidocbench/slm-ocr/superseded/2027-01-05-0a1b2c3d.json"
+
+
+def test_a_retired_file_is_held_to_the_same(accuracy_run: Run, tmp_path: Path) -> None:
+    put(tmp_path, RETIRED, accuracy_run)
+    assert problems(tmp_path) == []
+
+    accuracy_run["engine"]["kind"] = "simulator"
+    put(tmp_path, RETIRED, accuracy_run)
+
+    assert problems(tmp_path) == [
+        f"{RETIRED}: engine kind 'simulator'; only modal is committed"
     ]
 
 

@@ -668,6 +668,7 @@ def test_a_benchmark_the_generator_does_not_know_is_refused(
             put("engine", "recogniser", "revision", value="9" * 40),
             "recogniser revision",
         ),
+        (put("engine", "engine", value="sglang"), "engine engine"),
         (put("benchmark", "version", value="v1.5"), "benchmark version"),
         (
             put("benchmark", "dataset", "revision", value="9" * 40),
@@ -679,6 +680,7 @@ def test_a_benchmark_the_generator_does_not_know_is_refused(
         "configuration",
         "engine",
         "recogniser revision",
+        "engine name",
         "benchmark version",
         "dataset revision",
     ],
@@ -808,6 +810,83 @@ def test_two_runs_where_a_point_takes_one_are_refused(
     said = refused(root, capsys)
 
     assert f"results/{name} and results/{again}: more than one {what}" in said
+    assert "superseded/" in said
+
+
+def again(root: Path, name: str, edit: Edit) -> str:
+    """A second run of ``name``, a day later, with ``edit`` made to it."""
+    later = name.replace("2000-01-01", "2000-01-02")
+    shutil.copyfile(root / "results" / name, root / "results" / later)
+    change(root, later, edit)
+    return later
+
+
+@pytest.mark.parametrize(
+    ("edit", "named"),
+    [
+        (
+            put("engine", "engine", value="sglang"),
+            ("vllm, recogniser 0000000", "sglang, recogniser 0000000"),
+        ),
+        (
+            put("engine", "recogniser", "revision", value="9" * 40),
+            ("vllm, recogniser 0000000", "vllm, recogniser 9999999"),
+        ),
+    ],
+    ids=["two engines", "two recogniser revisions"],
+)
+def test_a_point_is_a_system_on_one_engine_and_recogniser_revision(
+    edit: Edit, named: tuple[str, str], root: Path
+) -> None:
+    add(root, *EVERY_FILE)
+    later = [again(root, name, edit) for name in (OURS_ACCURACY, OURS_32)]
+
+    assert draw(root) == 0
+
+    plotted, _ = Drawing.read(chart(root)).circles()
+    assert len(plotted) == 3
+    points = section(page(root), "### The chart's points")
+    for on, files in zip(named, ((OURS_ACCURACY, OURS_32), later), strict=True):
+        line = row(points, "slm-ocr", on)
+        for name in files:
+            assert f"](../results/{name})" in line
+        assert f"**slm-ocr 0.0.0-fixture on {on}**" in points
+        assert f"slm-ocr 0.0.0-fixture on {on}" in words(chart(root))
+        assert f"slm-ocr 0.0.0-fixture on {on}: overall" in chart(root)
+    # The baseline has one point, and its name needs nothing added.
+    assert "glmocr 0.0.0-fixture (baseline) on" not in chart(root)
+
+
+def test_a_newer_run_without_its_partner_leaves_the_older_point(root: Path) -> None:
+    add(root, *EVERY_FILE)
+    newer = put("engine", "recogniser", "revision", value="9" * 40)
+    later = again(root, OURS_ACCURACY, newer)
+
+    assert draw(root) == 0
+
+    points = section(page(root), "### The chart's points")
+    assert f"](../results/{OURS_ACCURACY})" in row(points, "slm-ocr")
+    assert later not in points
+    assert later in section(page(root), "### OmniDocBench")
+
+
+def test_a_run_moved_under_superseded_is_retired(root: Path) -> None:
+    add(root, *EVERY_FILE)
+    later = again(root, OURS_ACCURACY, put("system", "version", value="0.0.1-fixture"))
+    assert draw(root) == 1
+    retired = root / "results" / Path(OURS_ACCURACY).parent / "superseded"
+    retired.mkdir()
+    (root / "results" / OURS_ACCURACY).rename(retired / Path(OURS_ACCURACY).name)
+    # Its partner is of the older release too.
+    change(root, OURS_32, put("system", "version", value="0.0.1-fixture"))
+
+    assert draw(root) == 0
+
+    written = page(root)
+    assert "superseded" not in written
+    assert f"](../results/{later})" in row(
+        section(written, "### The chart's points"), "slm-ocr 0.0.1-fixture"
+    )
 
 
 def test_files_of_other_formats_under_results_are_left_alone(root: Path) -> None:

@@ -9,7 +9,9 @@ to the results.
 A **point** is one system on one engine and recogniser revision: its accuracy
 from its OmniDocBench accuracy run, its engine cost from its throughput run
 with 32 pages in flight at most, our pipeline's concurrency and the SDK's
-``max_workers``. A diagnostic run, or one without the figure, gives no point.
+``max_workers``. A diagnostic run, or one without the figure, gives no point. A run is
+retired by moving its file into a ``superseded/`` folder beside it, where it is
+not read.
 
 The generator refuses, naming the file, a file that is not a valid result file,
 one whose engine is not ``modal``, one of a benchmark it does not know, and an
@@ -273,11 +275,19 @@ def _compared(result: ResultFile) -> dict[str, JsonValue]:
     }
 
 
+def _on(run: Run) -> tuple[str, str]:
+    """The engine and recogniser revision a run was made on."""
+    engine = run.result.engine
+    # A modal engine, the only kind read, says its recogniser.
+    return engine.engine, cast(Recogniser, engine.recogniser).revision
+
+
 def _only(runs: Sequence[Run], what: str) -> None:
     if len(runs) > 1:
         raise ChartError(
             f"{' and '.join(run.path for run in runs)}: more than one {what} of one "
-            "system, and a point takes one; keep one, or mark the others diagnostic"
+            "system on one engine and recogniser revision, and a point takes one; "
+            "keep one, and move the others into a superseded/ folder beside them"
         )
 
 
@@ -307,12 +317,22 @@ def _points(runs: Sequence[Run]) -> tuple[Point, ...]:
         ]
         if not accuracy or not throughput:
             continue
-        _only([run for run, _ in accuracy], "accuracy run")
-        _only([run for run, _, _ in throughput], "throughput run")
-        scored, overall_score = accuracy[0]
-        timed, usd, saturation = throughput[0]
-        _same_system(scored, timed)
-        points.append(Point(scored, timed, overall_score, usd, saturation))
+        shared = sorted(
+            {_on(run) for run, _ in accuracy} & {_on(run) for run, _, _ in throughput}
+        )
+        if not shared:
+            # Both halves, and no two of them on one engine and recogniser
+            # revision: this refuses them, naming what differs.
+            _same_system(accuracy[0][0], throughput[0][0])
+        for on in shared:
+            scores = [(run, value) for run, value in accuracy if _on(run) == on]
+            costs = [found for found in throughput if _on(found[0]) == on]
+            _only([run for run, _ in scores], "accuracy run")
+            _only([run for run, _, _ in costs], "throughput run")
+            scored, overall_score = scores[0]
+            timed, usd, saturation = costs[0]
+            _same_system(scored, timed)
+            points.append(Point(scored, timed, overall_score, usd, saturation))
     _same_footing(points)
     return tuple(points)
 
@@ -385,6 +405,20 @@ def _system(result: ResultFile) -> str:
     return f"{name} (baseline)" if result.system.kind == "baseline" else name
 
 
+def _point_names(points: Sequence[Point]) -> list[str]:
+    """A name for each point: its system's and, where two would read the same,
+    the engine and recogniser revision it was measured on."""
+    names = [_system(point.accuracy.result) for point in points]
+    return [
+        f"{name} on {_one_line(engine)}, recogniser {revision[:7]}"
+        if names.count(name) > 1
+        else name
+        for name, (engine, revision) in zip(
+            names, (_on(point.accuracy) for point in points), strict=True
+        )
+    ]
+
+
 def _saturated(saturation: Saturation) -> str:
     # Rounded down, so that 89.6% of samples does not read as the 90% it takes.
     share = math.floor(saturation.share_saturated * 100 + 1e-9)
@@ -413,9 +447,9 @@ def description(report: Report) -> str:
             "result files."
         )
     said = [f"{_TITLE}."]
-    for point in report.points:
+    for name, point in zip(_point_names(report.points), report.points, strict=True):
         said.append(
-            f"{_system(point.accuracy.result)}: overall {_score(point.overall)}, "
+            f"{name}: overall {_score(point.overall)}, "
             f"{_usd(point.usd_per_1000_pages)} engine cost per 1,000 pages, engine "
             f"{_saturated(point.saturation)}."
         )
@@ -600,7 +634,8 @@ def _wrapped(
 
 def _legend(report: Report, colours: Colours, x: float, y: float) -> list[str]:
     parts: list[str] = []
-    for number, point in enumerate(report.points, 1):
+    names = _point_names(report.points)
+    for number, (name, point) in enumerate(zip(names, report.points, strict=True), 1):
         parts.append(
             _marker(
                 x + 8,
@@ -614,7 +649,7 @@ def _legend(report: Report, colours: Colours, x: float, y: float) -> list[str]:
             _text(
                 x + 26,
                 y,
-                f"{number}  {_system(point.accuracy.result)}",
+                f"{number}  {name}",
                 colours.ink,
                 size=15,
                 extra='font-weight="600"',
@@ -798,6 +833,7 @@ def _points_section(report: Report) -> list[str]:
             "pages in flight.",
             "",
         ]
+    names = _point_names(report.points)
     out += _table(
         (
             "System",
@@ -809,19 +845,19 @@ def _points_section(report: Report) -> list[str]:
         ),
         (
             (
-                _cell(_system(point.accuracy.result)),
+                _cell(name),
                 _score(point.overall),
                 _usd(point.usd_per_1000_pages),
                 _saturation_cell(point.saturation),
                 _file(point.accuracy),
                 _file(point.throughput),
             )
-            for point in report.points
+            for name, point in zip(names, report.points, strict=True)
         ),
     )
     out += ["The commands of each point's two runs:", ""]
-    for point in report.points:
-        out += [f"**{_cell(_system(point.accuracy.result))}**", ""]
+    for name, point in zip(names, report.points, strict=True):
+        out += [f"**{_cell(name)}**", ""]
         out += _fenced(
             [
                 *point.accuracy.result.run.commands,
