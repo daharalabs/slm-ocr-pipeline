@@ -500,6 +500,7 @@ jobs:
             database=${pair%:*} outcome=${pair#*:}
             url="redis://127.0.0.1:16379/$database"
             API_LISTEN_ADDR="127.0.0.1:1810$database" API_REDIS_URL="$url" \
+              API_METRICS_ADDR="127.0.0.1:1830$database" \
               target/release/slm-ocr-api > "$RUNNER_TEMP/api-$database-$outcome.log" 2>&1 &
             settings=()
             case $outcome in
@@ -527,6 +528,12 @@ jobs:
             done
             echo "::error::the worker of database $database did not start"
             exit 1
+          done
+          # Each API serves its metrics on its own address, and reads the queue
+          # (docs/api.md, Metrics).
+          for database in 1 2 3 4 5 6; do
+            curl --silent --show-error --fail "http://127.0.0.1:1830$database/metrics" |
+              grep -x 'slm_ocr_api_job_store_up 1'
           done
           # And each listens on its own address and is ready (docs/worker.md).
           for database in 1 2 3 4 5 6; do

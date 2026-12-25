@@ -4,6 +4,7 @@ pub mod checks;
 pub mod config;
 pub mod health;
 pub mod logging;
+pub mod metrics;
 pub mod problem;
 mod read;
 pub mod store;
@@ -13,19 +14,30 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
+use axum::middleware;
 use axum::routing::{get, post};
 use tokio::sync::Semaphore;
 
 use checks::Checker;
 use config::Config;
+use metrics::Metrics;
 use problem::Problem;
 use store::JobStore;
 
-/// Build the API's router, which judges documents with `checker`.
-pub fn router(config: &Config, store: JobStore, checker: Checker) -> Router {
+/// What the reads and the health endpoints use.
+#[derive(Debug, Clone)]
+pub(crate) struct App {
+    pub(crate) store: JobStore,
+    pub(crate) metrics: Metrics,
+}
+
+/// Build the API's router, which judges documents with `checker` and counts in
+/// `metrics`.
+pub fn router(config: &Config, store: JobStore, checker: Checker, metrics: &Metrics) -> Router {
     let submissions = submit::Submissions {
         store: store.clone(),
-        checker,
+        checker: checker.counted_by(metrics.clone()),
+        metrics: metrics.clone(),
         turns: Arc::new(Semaphore::new(config.max_submissions)),
         turn_wait: config.submission_wait,
         body_timeout: config.body_timeout,
@@ -44,5 +56,13 @@ pub fn router(config: &Config, store: JobStore, checker: Checker) -> Router {
         .route("/v1/jobs/{job_id}/result", get(read::result))
         .fallback(async || Problem::not_found())
         .method_not_allowed_fallback(async || Problem::method_not_allowed())
-        .with_state(store)
+        .with_state(App {
+            store,
+            metrics: metrics.clone(),
+        })
+        // Over the fallbacks too, so that every request is counted.
+        .layer(middleware::from_fn_with_state(
+            metrics.clone(),
+            metrics::count_requests,
+        ))
 }
