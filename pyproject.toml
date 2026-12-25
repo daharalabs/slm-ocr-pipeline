@@ -89,7 +89,13 @@ include = [
 venvPath = "."
 venv = ".venv"
 # As pytest's `pythonpath`: the shared test support modules.
-extraPaths = ["core/tests", "docs/assets", "scripts", "services/worker/tests"]
+extraPaths = [
+  "benchmarks/tests",
+  "core/tests",
+  "docs/assets",
+  "scripts",
+  "services/worker/tests",
+]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 
@@ -107,7 +113,13 @@ testpaths = [
 ]
 # Lets tests import the shared support modules that sit beside them, the README
 # figure generator and the scripts.
-pythonpath = ["core/tests", "docs/assets", "scripts", "services/worker/tests"]
+pythonpath = [
+  "benchmarks/tests",
+  "core/tests",
+  "docs/assets",
+  "scripts",
+  "services/worker/tests",
+]
 markers = [
   "simulator: needs the engine simulator, which runs in Docker; added to every test that uses the fixture",
   "layout_model: needs the layout model's weights (just fetch-models); added to every test that uses the fixture",
