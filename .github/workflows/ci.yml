@@ -633,7 +633,9 @@ jobs:
   # measurements of its job store. Nothing leaves the runner.
   kubernetes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # About three times what the job took on this runner when it was set, 9 min
+    # 32 s, most of it the measurements (pull request #154).
+    timeout-minutes: 30
     env:
       # List every test, and show what the passing ones print.
       PYTEST_ADDOPTS: --verbose -rP

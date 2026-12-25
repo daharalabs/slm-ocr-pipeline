@@ -96,41 +96,50 @@ The default user is off. Each program has a user of its own, with only the comma
 
 **The volume** holds every write since the last rewrite, deleted documents included. Valkey rewrites the file when it has doubled, writing a new base file beside the old base and increments, and what is written while it rewrites goes to a new increment. With *M* the data held, at most `maxmemory`, and *W* the writes during one rewrite, the peak is about 3 × (*M* + *W*): the old base and increments, up to 2 × (*M* + *W*), and the new base and increment. So the claim, at least 4 × `maxmemory`, which a test checks, holds while the writes during a rewrite stay under a third of `maxmemory`, that is, while the store is written at under a third of the speed the volume rewrites it.
 
-The job store is written far slower than that: a document and a result for each job, so at most the rate jobs finish at times about 26 MiB, and the API's limit on unfinished jobs bounds a burst of documents. Writes as fast as the server takes them go past the claim ([measured](#measurements)), which nothing here does; a deployment that might should grow the claim.
+The job store is written far slower than that: a document and a result for each job, so at most the rate jobs finish at times about 26 MiB, and the API's limit on unfinished jobs bounds a burst of documents. Faster writes go past the claim: on [the measured](#measurements) hosts the peak was within it at 50 MiB/s, and over it at 88 MiB/s on the slower disk. A deployment that may write that fast should grow the claim.
 
 **A full volume.** With `appendfsync always`, a write to the append-only file that fails stops the server: Valkey cannot take back a reply that may be on its way. Its pod restarts until there is room, and meanwhile the API answers new submissions that the job store is unavailable. Watch the volume's use, and grow the claim, on a storage class that allows it, before it fills.
 
 ### Measurements
 
-Taken with `just kind-up`, `just kind-secrets`, `just kind-deploy` and `just kind-measure` on an Apple M6 MacBook with 32 GB (macOS 27.2.1), in Docker Desktop 29.9.3's virtual machine with 12 CPUs and 7.75 GiB: kind v0.33.0, Kubernetes v1.37.0, containerd 2.3.4, Valkey 9.2.2, `maxmemory` 512 MiB, the volume on kind's local-path provisioner. A cloud block volume fsyncs and rewrites differently, so these are figures for kind, not for a production disk. `just kind-measure` prints the same tables on any host, and CI's `kubernetes` job prints its runner's in its log.
+Taken with `just kind-up`, `just kind-secrets`, `just kind-deploy` and `just kind-measure`, with kind v0.33.0, Kubernetes v1.37.0, containerd 2.3.4, Valkey 9.2.2, `maxmemory` 512 MiB and the volume on kind's local-path provisioner, on two hosts:
+
+- **Mac:** an Apple M6 MacBook with 32 GB (macOS 27.2.1), in Docker Desktop 29.9.3's virtual machine with 12 CPUs and 7.75 GiB (containerd image store).
+- **CI:** GitHub's `ubuntu-24.04` runner with 4 CPUs and 16 GB, Docker 28.0.4 (classic image store), [run of pull request #154](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51775465879/job/160062456000).
+
+A cloud block volume fsyncs and rewrites differently, so these are figures for kind, not for a production disk. `just kind-measure` prints the same tables on any host, and CI's `kubernetes` job prints its runner's in its log.
 
 **A submission's latency**, as the API's writes: `SET` of the document, then `HSET`, `EXPIRE` and `XADD` in one `MULTI`/`EXEC`, run as the user `api` by `valkey-benchmark` with one client from a pod on the server's node, through the Service. 1,000 submissions for each row, in two rounds; milliseconds, the mean of the rounds' percentiles (max: the worst).
 
-| `appendfsync` | Document | Round trip | p50 | p95 | p99 | max |
-|---|---|---|---|---|---|---|
-| `always` | 100 KiB | the document | 1.15 | 2.49 | 3.52 | 14.07 |
-| `always` | 100 KiB | the record and entry | 0.65 | 1.21 | 1.40 | 2.90 |
-| `always` | 1 MiB | the document | 1.44 | 4.62 | 6.65 | 14.11 |
-| `always` | 1 MiB | the record and entry | 0.36 | 2.49 | 3.40 | 5.56 |
-| `everysec` | 100 KiB | the document | 0.07 | 0.10 | 0.14 | 0.38 |
-| `everysec` | 100 KiB | the record and entry | 0.04 | 0.05 | 0.06 | 0.11 |
-| `everysec` | 1 MiB | the document | 0.34 | 0.77 | 1.00 | 41.66 |
-| `everysec` | 1 MiB | the record and entry | 0.04 | 0.06 | 0.09 | 0.28 |
+| `appendfsync` | Document | Round trip | Mac p50 | p99 | max | CI p50 | p99 | max |
+|---|---|---|---|---|---|---|---|---|
+| `always` | 100 KiB | the document | 1.15 | 3.52 | 14.07 | 0.46 | 15.91 | 118.14 |
+| `always` | 100 KiB | the record and entry | 0.65 | 1.40 | 2.90 | 0.26 | 0.99 | 177.15 |
+| `always` | 1 MiB | the document | 1.44 | 6.65 | 14.11 | 4.07 | 94.18 | 389.89 |
+| `always` | 1 MiB | the record and entry | 0.36 | 3.40 | 5.56 | 0.27 | 5.42 | 18.45 |
+| `everysec` | 100 KiB | the document | 0.07 | 0.14 | 0.38 | 0.13 | 0.23 | 161.53 |
+| `everysec` | 100 KiB | the record and entry | 0.04 | 0.06 | 0.11 | 0.05 | 0.15 | 0.44 |
+| `everysec` | 1 MiB | the document | 0.34 | 1.00 | 41.66 | 0.73 | 43.13 | 651.77 |
+| `everysec` | 1 MiB | the record and entry | 0.04 | 0.09 | 0.28 | 0.05 | 0.32 | 486.40 |
 
-`always` adds about 1.5 to 2 ms to a submission at the median and 5 to 9 ms at the 99th percentile, against a submission that also checks its document in a process of its own; it stays.
+At the median `always` adds 0.5 to 3.5 ms to a submission, the sum of its two round trips; a submission also checks its document in a process of its own, which takes about 0.1 s ([C36](../plans/milestone-07-rust-api.md#choices-this-breakdown-assumes)). The tail follows the disk: with 1 MiB documents on CI's runner, `always` reaches 94 ms at the 99th percentile and `everysec` 43 ms. `always` stays.
 
-**Rewrites under writes.** The server is filled with 440 documents of 1,048,500 bytes (0.86 × `maxmemory`), which 8 clients then overwrite at random until 4 rewrites have run; the server's memory and the volume's use are sampled every 0.1 s. Multiples of `maxmemory`:
+**Rewrites under writes.** The server is filled with 440 documents of 1,048,500 bytes (0.86 × `maxmemory`), which 8 clients then overwrite at random until 4 rewrites have run; the server's memory and the volume's use are sampled every 0.1 s. Peaks as multiples of `maxmemory`; `memory.peak` is the container's, the page cache of the append-only file too, which the kernel reclaims under pressure:
 
-| Writes | Server's resident peak (VmHWM) | Anonymous memory, the fork's too | Container's `memory.peak`, page cache too | Volume |
-|---|---|---|---|---|
-| 25 MiB/s | 0.91 | 0.94 | 1.71 | 2.75 |
-| 50 MiB/s | 0.91 | 0.98 | 1.63 | 2.96 |
-| 100 MiB/s | 0.91 | 1.06 | 1.37 | 3.38 |
-| as fast as they go (364 MiB/s) | 0.95 | 1.45 | 1.70 | 6.77 |
+| Host | Writes, measured | Server's resident peak (VmHWM) | Anonymous memory, the fork's too | `memory.peak` | Volume |
+|---|---|---|---|---|---|
+| Mac | 24 MiB/s | 0.91 | 0.94 | 1.71 | 2.75 |
+| Mac | 47 MiB/s | 0.91 | 0.98 | 1.63 | 2.96 |
+| Mac | 89 MiB/s | 0.91 | 1.06 | 1.37 | 3.38 |
+| Mac | 364 MiB/s, as fast as they go | 0.95 | 1.45 | 1.70 | 6.77 |
+| CI | 24 MiB/s | 0.92 | 1.04 | 2.00 | 2.94 |
+| CI | 48 MiB/s | 0.93 | 1.11 | 2.01 | 3.58 |
+| CI | 88 MiB/s | 0.94 | 1.26 | 2.01 | **4.43** |
+| CI | 111 MiB/s, as fast as they go | 0.93 | 1.28 | 2.01 | **4.51** |
 
-Earlier runs of the unbounded case measured 1.42 to 1.53 × of anonymous memory and 6.1 to 7.6 × of volume. `memory.peak` counts the page cache of the append-only file, which the kernel reclaims under pressure.
+Earlier runs on the Mac, writing as fast as they go, measured 1.42 to 1.53 × of anonymous memory and 6.1 to 7.6 × of volume. `just kind-measure` fails if the volume passes its claim at 25 MiB/s or less.
 
-**Cluster up.** `just kind-up` took 636 s from nothing on this Mac: filling the registry 481 s over its network, creating the cluster 118 s with the node image's pull, and the platform 37 s. With the registry filled and the node image present it took 64 s.
+**Cluster up.** `just kind-up` took 636 s from nothing on the Mac: filling the registry 481 s over its network, creating the cluster 118 s with the node image's pull, and the platform 37 s. With the registry filled and the node image present it took 64 s. On CI's runner it took 123 s: 35 s, 46 s and 43 s.
 
 ## The pins under `deploy/`
 

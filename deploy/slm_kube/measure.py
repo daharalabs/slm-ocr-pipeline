@@ -42,10 +42,11 @@ _LOAD_CLIENTS = 8
 _REWRITES = 4
 # Overwrites in MiB/s; None is as fast as the server takes them.
 _RATES = (25, 50, 100, None)
-# Up to this rate the claim must hold the volume's peak (docs/kubernetes.md,
-# "Sizing"): far above what the job store is written at, which is a document and
-# a result for each job the workers finish.
-_HELD_RATE = 50
+# Up to this rate the run fails if the volume's peak passes its claim: several
+# times what the job store is written at, a document and a result for each job
+# the workers finish, and low enough that a slow disk does not fail the run by
+# chance (docs/kubernetes.md, "Sizing").
+_HELD_RATE = 25
 # Samples the server's memory and volume every 0.1 s until its input closes.
 _SAMPLER = """
 while true; do
