@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="250" viewBox="0 0 1200 250" role="img" aria-labelledby="title desc">
 <title id="title">By the numbers</title>
-<desc id="desc">99% line and branch coverage (Python: the pipeline and the contract suite, in just check; source: just check on main at cf8f0d6 (v0.3.0) plus the README changes of #56, Apple M6, macOS 27.2.1, Python 3.12.16, 2026-12-23); 143 MB layout runtime installed (ONNX Runtime, against 902 MB for PyTorch and transformers; source: ADR 0007: du -sh of the environment, Docker linux/arm64); 0.57–1.16 s layout detection per page (on CPU, pre-processing included, 4-vCPU CI runners; source: ADR 0007: ubuntu-24.04, AMD EPYC 9V45 and 9V74, onnxruntime 1.32.0); 30 deviations from the reference (each with what it does instead, and why; source: Counted from the rows of docs/deviations.md)</desc>
+<desc id="desc">99% line and branch coverage (Python: the pipeline and the contract suite, in just check; source: just check on main at cf8f0d6 (v0.3.0) plus the README changes of #56, Apple M6, macOS 27.2.1, Python 3.12.16, 2026-12-23); 143 MB layout runtime installed (ONNX Runtime, against 902 MB for PyTorch and transformers; source: ADR 0007: du -sh of the environment, Docker linux/arm64); 0.57–1.16 s layout detection per page (on CPU, pre-processing included, 4-vCPU CI runners; source: ADR 0007: ubuntu-24.04, AMD EPYC 9V45 and 9V74, onnxruntime 1.32.0); 31 deviations from the reference (each with what it does instead, and why; source: Counted from the rows of docs/deviations.md)</desc>
 <style>.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.ink{fill:#ECE8E1}.muted{fill:#A0A8B3}.accent{fill:#FB8A4C}.kicker{font:700 14px -apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif;letter-spacing:2.4px;fill:#FB8A4C}@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1}}.orise10{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.1s both}.orise22{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.22s both}.orise34{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.34s both}.orise46{animation:rise 0.6s cubic-bezier(.2,.7,.2,1) 0.46s both}@media (prefers-reduced-motion:reduce){*{animation:none!important}.motion{display:none}}</style>
 <rect x="0.5" y="0.5" width="1199" height="249" rx="18" fill="#11161D" stroke="#2B333E"/>
 <rect x="40" y="43" width="26" height="3" fill="#FB8A4C"/>
@@ -28,7 +28,7 @@
 </g>
 <g class="orise46">
 <line x1="895" y1="82" x2="895" y2="214" stroke="#2B333E" stroke-width="2"/>
-<text x="913" y="136" class="serif ink" font-size="50" font-weight="600">30</text>
+<text x="913" y="136" class="serif ink" font-size="50" font-weight="600">31</text>
 <text x="913" y="168" class="sans ink" font-size="16" font-weight="600">deviations from the reference</text>
 <text x="913" y="192" class="sans muted" font-size="14">each with what it does instead,</text>
 <text x="913" y="211" class="sans muted" font-size="14">and why</text>
