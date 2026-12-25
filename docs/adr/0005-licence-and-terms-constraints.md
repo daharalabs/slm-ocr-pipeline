@@ -76,3 +76,12 @@ The rule above stands, with one further allowance, proposed in the [milestone 5 
 - A tool's licence, and each notable dependency's, is recorded on the benchmark page when the tool is added.
 - The allowance is about licences only. It changes nothing about the terms rule for publishing comparisons: a hosted service whose terms forbid publishing results stays out of published comparisons, and a dataset's terms still govern what is published from it, whatever this allows.
 - What the project itself ships keeps the rule.
+
+## Amendment, 2026-12-25: the gateway's images
+
+The rule above stands, and the list of infrastructure images in the amendment of 2026-12-25 gains two, proposed in the [milestone 12 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-12-gateway.md) (C131, owner question 2). Each is allowed on that amendment's terms: pulled from its publisher at a pinned digest, used unmodified and never redistributed by the project, with its notable contents recorded in `NOTICE`.
+
+- Envoy Gateway's image, `envoyproxy/gateway` (Apache-2.0), which runs the gateway's controller, its certificate job and the proxies' shutdown manager. It is built on Google's distroless `base-nossl` image, which carries the GNU C library (LGPL-2.1).
+- Envoy's distroless image, `envoyproxy/envoy` (Apache-2.0), which runs the proxies. It is built on distroless `base-nossl-debian13`, which carries the GNU C library too.
+
+Their copyleft is in the base system only. Unmodified means what it means for an engine image. What the project itself ships keeps the rule.
