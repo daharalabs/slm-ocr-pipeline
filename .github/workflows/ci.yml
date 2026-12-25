@@ -17,6 +17,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # By hand, with every job, the kubernetes job's measurements included.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,7 +26,7 @@ permissions:
 # A newer push to a pull request cancels its run in progress. Every commit on
 # main keeps its run, so each one ends with a result.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.run_id) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -701,12 +703,13 @@ jobs:
         run: just image-check-cost
 
   # The stack on a kind cluster (docs/kubernetes.md): the local registry, the
-  # cluster and its platform, the kind overlay, the tests on it and the
-  # measurements of its job store. Nothing leaves the runner.
+  # cluster and its platform, the kind overlay, the tests on it and, when they
+  # have something new to say, the measurements of its job store. Nothing leaves
+  # the runner.
   kubernetes:
     runs-on: ubuntu-24.04
-    # About three times what the job took on this runner when it was set, 9 min
-    # 32 s, most of it the measurements (pull request #154).
+    # About three times what the job took on this runner with the measurements,
+    # 9 min 32 s when it was set (pull request #154).
     timeout-minutes: 30
     env:
       # List every test, and show what the passing ones print.
@@ -715,6 +718,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # And the commit before, to see what changed.
+          fetch-depth: 2
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -742,7 +747,33 @@ jobs:
       - name: just kind-test
         run: just kind-test
 
+      # The measurements take most of this job's time and their figures are
+      # recorded in docs/kubernetes.md, so they run only on demand, or when the
+      # job store's configuration or the code that measures it changes. The
+      # commit checked out is a pull request's merge into its base, or main's
+      # new commit, so its first parent is what the change is compared with. A
+      # comparison that fails measures.
+      - name: Decide whether to measure the job store
+        id: measure
+        env:
+          EVENT: ${{ github.event_name }}
+          MEASURED: >-
+            deploy/kubernetes/base/users.acl.template
+            deploy/kubernetes/base/valkey-service.yaml
+            deploy/kubernetes/base/valkey.conf
+            deploy/kubernetes/base/valkey.yaml
+            deploy/kubernetes/overlays/kind/size.conf
+            deploy/kubernetes/overlays/kind/valkey-size.yaml
+            deploy/slm_kube/measure.py
+        run: |
+          read -ra watched <<< "$MEASURED"
+          if [ "$EVENT" = workflow_dispatch ] ||
+            ! git diff --quiet HEAD^1 HEAD -- "${watched[@]}"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: just kind-measure
+        if: steps.measure.outputs.run == 'true'
         run: just kind-measure
 
       - name: Show the cluster's pods, events and logs
