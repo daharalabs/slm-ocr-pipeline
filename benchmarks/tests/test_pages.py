@@ -40,10 +40,13 @@ HASH = "1" * 64
 # Each page is one colour, by which the engine knows which page it was sent.
 COLOURS = ("red", "lime", "blue", "black", "white", "yellow", "aqua", "fuchsia")
 
+# The green and blue of a numbered page, whose red is its number.
+NUMBERED = (100, 200)
+
 
 class Engine:
-    """Answers each page as ``answers`` says by its colour: text, ``"cut off"``
-    or ``"error"``; any other page is read."""
+    """Answers each page as ``answers`` says by its colour: text, ``"cut off"``,
+    ``"refused"`` or ``"error"``; any other page is read."""
 
     def __init__(self, **answers: str) -> None:
         self.answers = answers
@@ -58,8 +61,8 @@ class Engine:
         colour = _colour(json.loads(request.content))
         self.asked.append(colour)
         answer = self.answers.get(colour, f"The {colour} page.")
-        if answer == "error":
-            return httpx.Response(500)
+        if answer in ("refused", "error"):
+            return httpx.Response(400 if answer == "refused" else 500)
         finish = "length" if answer == "cut off" else "stop"
         return httpx.Response(
             200,
@@ -75,13 +78,16 @@ def _colour(body: dict[str, object]) -> str:
     data = base64.b64decode(content[0]["image_url"]["url"].partition(",")[2])
     with Image.open(BytesIO(data)) as image:
         pixel = image.convert("RGB").getpixel((0, 0))
+    assert isinstance(pixel, tuple)
+    if pixel[1:] == NUMBERED:
+        return str(pixel[0])
     for name in COLOURS:
         if Image.new("RGB", (1, 1), name).getpixel((0, 0)) == pixel:
             return name
     raise AssertionError(f"a page of no known colour: {pixel}")
 
 
-def png(colour: str) -> bytes:
+def png(colour: str | tuple[int, int, int]) -> bytes:
     buffer = BytesIO()
     Image.new("RGB", (64, 64), colour).save(buffer, format="PNG")
     return buffer.getvalue()
@@ -93,6 +99,16 @@ def page_set(directory: Path, *colours: str) -> list[Page]:
         path = directory / f"{colour}.png"
         path.write_bytes(png(colour))
         pages.append(Page(f"{colour}.png", path, f"{colour}.md"))
+    return pages
+
+
+def numbered_pages(directory: Path, count: int) -> list[Page]:
+    """Pages ``1`` to ``count``, which the engine knows by those names."""
+    pages: list[Page] = []
+    for number in range(1, count + 1):
+        path = directory / f"{number}.png"
+        path.write_bytes(png((number, *NUMBERED)))
+        pages.append(Page(f"{number}.png", path, f"{number}.md"))
     return pages
 
 
@@ -283,8 +299,8 @@ def test_a_page_read_after_it_was_retried_keeps_that_it_was(
 class _Gone(Engine):
     """An engine that stops answering after it has read ``reads`` pages."""
 
-    def __init__(self, reads: int) -> None:
-        super().__init__()
+    def __init__(self, reads: int, **answers: str) -> None:
+        super().__init__(**answers)
         self._reads = reads
 
     async def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -366,6 +382,65 @@ def test_pages_retried_before_do_not_stop_a_run_so_they_cannot_loop(
     assert (
         sorted(r.kind or "-" for r in records) == ["-"] * 2 + ["retries_exhausted"] * 6
     )
+
+
+def _refusing(*numbers: int) -> dict[str, str]:
+    return {str(number): "refused" for number in numbers}
+
+
+@pytest.mark.parametrize("at_once", [1, 8])
+def test_pages_held_when_a_run_stopped_do_not_stop_the_runs_after_it(
+    documents: Path, tmp_path: Path, at_once: int
+) -> None:
+    # Five pages the engine always refuses, far apart, and an engine that dies.
+    # Every other page leaves the queue, so on resuming those five are together.
+    pages = numbered_pages(documents, 100)
+    refused = _refusing(3, 13, 23, 33, 43)
+    limits = Limits(documents_at_once=at_once, ready_timeout=1, gone_timeout=0.2)
+
+    first = run(_Gone(60, **refused), pages, tmp_path / "run", limits=limits)
+    later = [
+        run(Engine(**refused), pages, tmp_path / "run", limits=limits) for _ in range(3)
+    ]
+
+    assert first.stopped == "the engine stopped answering ready"
+    assert [progress.stopped for progress in later] == [None, None, None]
+    assert [progress.remaining for progress in later] == [5, 5, 0]
+    records = RunDirectory(tmp_path / "run").records()
+    assert sorted(r.name for r in records if r.kind == "retries_exhausted") == sorted(
+        f"{number}.png" for number in (3, 13, 23, 33, 43)
+    )
+
+
+def test_five_refused_pages_side_by_side_stop_one_run_only(
+    documents: Path, tmp_path: Path
+) -> None:
+    pages = numbered_pages(documents, 20)
+    refused = _refusing(11, 12, 13, 14, 15)
+
+    first = run(Engine(**refused), pages, tmp_path / "run")
+    later = [run(Engine(**refused), pages, tmp_path / "run") for _ in range(3)]
+
+    assert (first.stopped, first.parsed) == (
+        "5 pages in a row ended in a retried failure",
+        10,
+    )
+    assert [progress.stopped for progress in later] == [None, None, None]
+    assert [progress.remaining for progress in later] == [5, 5, 0]
+
+
+def test_what_was_held_under_another_configuration_counts_again(
+    documents: Path, tmp_path: Path
+) -> None:
+    pages = page_set(documents, *COLOURS[:5])
+    refusing = dict.fromkeys(COLOURS[:5], "refused")
+    run(Engine(**refusing), pages, tmp_path / "run")
+
+    progress = run(
+        Engine(**refusing), pages, tmp_path / "run", configuration_sha256="2" * 64
+    )
+
+    assert progress.stopped == "5 pages in a row ended in a retried failure"
 
 
 def test_stopping_cancels_the_pages_in_flight(documents: Path, tmp_path: Path) -> None:

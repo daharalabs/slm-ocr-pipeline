@@ -13,9 +13,10 @@ last outcome is kept, as a failure. A record counts only for the same input and
 the same configuration hash.
 
 A run stops when the engine stops answering ready, or after five pages in a row
-that no earlier run retried end in a retried failure. It then writes no record
-for a page whose last attempt was a retried failure, so an interruption leaves
-no failure behind.
+that no earlier run retried or held end in a retried failure. It then writes no
+record for a page whose last attempt was a retried failure, so an interruption
+leaves no failure behind; it holds those pages' names, so that they do not count
+towards the five again.
 
 Here too is what every accuracy runner records of its run beside the scores: the
 page set, the predictions' checksum, the client's machine and the sessions.
@@ -30,7 +31,7 @@ import tarfile
 import time
 import traceback
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from io import BytesIO
@@ -143,6 +144,15 @@ class Record(BaseModel):
     """The parse report, without the configuration it repeats."""
 
 
+class _Held(BaseModel):
+    """The pages whose retried failures stopped runs left unrecorded."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    configuration_sha256: str
+    names: tuple[str, ...]
+
+
 class RunDirectory:
     """The files of one run, which outlive a session (C127: they hold the
     predictions, so the directory is outside the repository)."""
@@ -167,6 +177,24 @@ class RunDirectory:
             Record.model_validate_json(path.read_bytes())
             for path in sorted((self.path / "records").glob("*.json"))
         ]
+
+    def held(self, configuration_sha256: str) -> frozenset[str]:
+        """The pages held under this configuration (C118: no record of them)."""
+        path = self.path / "held.json"
+        if not path.is_file():
+            return frozenset()
+        held = _Held.model_validate_json(path.read_bytes())
+        if held.configuration_sha256 != configuration_sha256:
+            return frozenset()
+        return frozenset(held.names)
+
+    def hold(self, configuration_sha256: str, names: Iterable[str]) -> None:
+        """Keep ``names``, with those already held under this configuration."""
+        held = _Held(
+            configuration_sha256=configuration_sha256,
+            names=tuple(sorted(self.held(configuration_sha256).union(names))),
+        )
+        write_atomically(self.path / "held.json", held.model_dump_json(indent=2) + "\n")
 
     def write(self, page: Page, record: Record, prediction: bytes | None) -> None:
         """Keep ``record``, and ``prediction`` if the page is terminal."""
@@ -498,6 +526,8 @@ class _Driving:
     limits: Limits
     log: Callable[[str], None]
     queue: deque[tuple[Page, str]]
+    held_before: frozenset[str]
+    """The pages a run that stopped left unrecorded."""
     parsed: int = 0
     in_a_row: int = 0
     held: list[_Attempt] = field(default_factory=list[_Attempt])
@@ -534,11 +564,14 @@ class _Driving:
                 self.write(attempt)
                 continue
             self.held.append(attempt)
-            # A page an earlier run retried is already known to fail, so it says
-            # nothing new about the engine. Counted, pages the engine always
-            # refuses would stop every run once only they are left, and never be
-            # given up.
-            if _counting(self.run, page, input_hash, self.configuration_sha256) is None:
+            # A page an earlier run retried or held is already known to fail, so
+            # it says nothing new about the engine. Counted, pages the engine
+            # always refuses would be side by side once the others are done, stop
+            # every run, and never be given up. An engine that is gone still
+            # stops the run, by the check below.
+            if page.name not in self.held_before and (
+                _counting(self.run, page, input_hash, self.configuration_sha256) is None
+            ):
                 self.in_a_row += 1
             self.log(f"{page.name}: retried: {attempt.record.message}")
             if self.in_a_row >= RETRIED_IN_A_ROW:
@@ -584,7 +617,10 @@ async def drive(
             queue.append((page, input_hash))
     kept = len(pages) - len(queue)
     pending = len(queue)
-    driving = _Driving(parser, run, configuration_sha256, limits, log, queue)
+    held_before = run.held(configuration_sha256)
+    driving = _Driving(
+        parser, run, configuration_sha256, limits, log, queue, held_before
+    )
     stopped: str | None = None
     if queue:
         try:
@@ -604,6 +640,10 @@ async def drive(
             # The retried failures of a run that tried every page.
             for attempt in driving.held:
                 driving.write(attempt)
+        else:
+            run.hold(
+                configuration_sha256, [attempt.page.name for attempt in driving.held]
+            )
     seconds = time.perf_counter() - started
     remaining = sum(
         terminal_record(run, page, input_sha256(page), configuration_sha256) is None
