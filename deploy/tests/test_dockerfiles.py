@@ -74,3 +74,15 @@ def test_notice_names_every_base_by_digest(dockerfile: str) -> None:
     for image, (tag, digest) in _pins(dockerfile).items():
         assert f"{image}:{tag}" in notice
         assert f"sha256:{digest}" in notice
+
+
+def test_notice_names_the_buildkit_that_ci_builds_with() -> None:
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    images = re.findall(r"^\s*driver-opts: image=(\S+)$", workflow, re.MULTILINE)
+    assert images, "ci.yml names no BuildKit image"
+    notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+    for image in images:
+        pinned = PINNED.fullmatch(image)
+        assert pinned, f"ci.yml: {image} is not pinned by digest beside its tag"
+        assert f"{pinned['image']}:{pinned['tag']}" in notice
+        assert f"sha256:{pinned['digest']}" in notice

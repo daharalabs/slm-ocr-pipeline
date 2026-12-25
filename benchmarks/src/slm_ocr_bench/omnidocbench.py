@@ -45,7 +45,7 @@ def _page_name(entry: Mapping[str, Any]) -> str:
     return PurePosixPath(str(entry["page_info"]["image_path"])).name
 
 
-class _OmniDocBench:
+class OmniDocBench:
     """The benchmark's dataset, open, and its official scorer."""
 
     name = NAME
@@ -176,7 +176,7 @@ class _OmniDocBench:
         )
 
 
-def _default_scorer(
+def default_scorer(
     cdm: bool, repository: Path, environ: Mapping[str, str]
 ) -> Callable[[pages.RunDirectory], Scorer]:
     def made(directory: pages.RunDirectory) -> Scorer:
@@ -199,11 +199,11 @@ def run(
 ) -> int:
     """Make or resume the run ``arguments`` describe, and return its exit code:
     0 once its result file is written, 1 otherwise."""
-    made = scorer or _default_scorer(arguments.cdm, repository, environ)
+    made = scorer or default_scorer(arguments.cdm, repository, environ)
     return runs.reported(
         lambda: runs.make(
             arguments,
-            open_benchmark=lambda: _OmniDocBench(
+            open_benchmark=lambda: OmniDocBench(
                 arguments.dataset, made, arguments.workers
             ),
             environ=environ,
@@ -224,11 +224,11 @@ def score(
 ) -> int:
     """Score the predictions of a run again and write its result file, parsing
     nothing, and return the exit code: 0 once the file is written."""
-    made = scorer or _default_scorer(arguments.cdm, repository, environ)
+    made = scorer or default_scorer(arguments.cdm, repository, environ)
     return runs.reported(
         lambda: runs.score_again(
             arguments,
-            open_benchmark=lambda: _OmniDocBench(
+            open_benchmark=lambda: OmniDocBench(
                 arguments.dataset, made, arguments.workers
             ),
             repository=repository,
