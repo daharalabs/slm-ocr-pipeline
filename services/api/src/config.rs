@@ -16,6 +16,8 @@ const MAX_AT_ONCE: u32 = 10_000;
 pub struct Config {
     /// `API_LISTEN_ADDR`: where the API listens, as `host:port`.
     pub listen_addr: String,
+    /// `API_METRICS_ADDR`: where the metrics are served, as `host:port`.
+    pub metrics_addr: String,
     /// `API_SHUTDOWN_TIMEOUT`: the longest the requests in flight may take to
     /// finish once the API is told to stop.
     pub shutdown_timeout: Duration,
@@ -104,6 +106,9 @@ impl Config {
         Ok(Self {
             listen_addr: vars.read("API_LISTEN_ADDR", listen_addr, || {
                 "127.0.0.1:8080".to_owned()
+            })?,
+            metrics_addr: vars.read("API_METRICS_ADDR", listen_addr, || {
+                "127.0.0.1:8082".to_owned()
             })?,
             shutdown_timeout: vars
                 .read("API_SHUTDOWN_TIMEOUT", seconds, || Duration::from_secs(25))?,

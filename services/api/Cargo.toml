@@ -11,7 +11,10 @@ publish.workspace = true
 axum = { version = "0.8.9", features = ["multipart"] }
 deadpool-redis = { version = "0.23.1", default-features = false, features = ["rt_tokio_1"] }
 futures-util = { version = "0.3", default-features = false }
+hyper = { version = "1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+prometheus-client = "0.26"
 redis = { version = "1.8.5", default-features = false, features = ["tokio-comp", "streams"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
