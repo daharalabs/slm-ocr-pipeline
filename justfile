@@ -83,6 +83,25 @@ mac-engine profile:
 modal-spend *options:
     @uv run --locked python -m slm_ocr_modal.spend {{options}}
 
+# Build the API's and the worker's images for this machine from docker-bake.hcl,
+# tagged with the commit; none is pushed (needs Docker with Buildx)
+images *options:
+    @uv run --locked python scripts/images.py build {{options}}
+
+# Check the images `just images` built: the user, a read-only root, what they
+# hold, that the API serves and the worker passes its check
+test-images $SLM_OCR_TEST_IMAGES="1":
+    uv run --locked pytest deploy/tests/test_images.py --no-cov
+
+# Print each image's size
+image-sizes:
+    @uv run --locked python scripts/images.py sizes
+
+# Time one check of a document in the API's image, with and without compiled
+# bytecode
+image-check-cost:
+    @uv run --locked python scripts/images.py check-cost
+
 # Run the engine simulator in the foreground (needs Docker)
 sim:
     docker compose up
