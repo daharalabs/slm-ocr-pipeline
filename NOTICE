@@ -210,9 +210,13 @@ Built on Alpine Linux 3.24. Among its Alpine packages are BusyBox 1.37.0,
 apk-tools, Git 2.54.1 and iptables, under the GNU General Public License,
 version 2; FUSE 3, under the GPL-2.0 and, for its library, the LGPL-2.1;
 util-linux's tools, under the GPL and the LGPL; XZ Utils, parts of which are
-under the GPL and the LGPL; musl, under the MIT License; OpenSSL, under the
-Apache License, Version 2.0; OpenSSH, under its BSD-style licences; and
-ca-certificates, under the MPL-2.0 and the MIT License. Beside BuildKit's own
+under the GPL and the LGPL, among them its xzgrep, xzdiff, xzless and xzmore
+scripts, under the GPL-2.0 or later; musl, under the MIT License; OpenSSL, under
+the Apache License, Version 2.0; OpenSSH, under its BSD-style licences; and
+ca-certificates, under the MPL-2.0 and the MIT License. The libraries these
+programs link include libnftnl (GPL-2.0 or later) and libmnl (LGPL-2.1 or
+later), for iptables, and libidn2 and libunistring (GPL-2.0 or later, or
+LGPL-3.0 or later), under the libcurl that Git uses. Beside BuildKit's own
 programs it holds runc and the CNI plugins, each under the Apache License,
 Version 2.0, runc statically linked with libseccomp (LGPL-2.1); and QEMU's
 user-mode emulators, under the GPL-2.0, statically linked with GLib
