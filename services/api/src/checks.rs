@@ -15,6 +15,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::Semaphore;
 
 use crate::config::Config;
+use crate::metrics::Metrics;
 
 /// The address space the checker may use, on Linux (C36).
 const ADDRESS_SPACE: u64 = 2 * 1024 * 1024 * 1024;
@@ -174,6 +175,8 @@ pub struct Checker {
     time_limit: Duration,
     address_space: u64,
     slots: Arc<Semaphore>,
+    /// Where its checks are counted, if anywhere.
+    metrics: Option<Metrics>,
 }
 
 impl Checker {
@@ -186,7 +189,14 @@ impl Checker {
             time_limit: config.check_timeout,
             address_space: ADDRESS_SPACE,
             slots: Arc::new(Semaphore::new(config.max_checks)),
+            metrics: None,
         }
+    }
+
+    /// The same checker, whose checks `metrics` counts.
+    pub(crate) fn counted_by(mut self, metrics: Metrics) -> Self {
+        self.metrics = Some(metrics);
+        self
     }
 
     /// The same checker with another cap on its address space than the default
@@ -212,6 +222,16 @@ impl Checker {
     /// there until the check's end.
     pub async fn check(&self, document: &[u8]) -> Result<Verdict, CheckError> {
         let _slot = self.slots.acquire().await.expect("never closed");
+        let checking = self.metrics.as_ref().map(Metrics::checking);
+        let check = self.run(document).await;
+        if let Some(checking) = checking {
+            checking.ended(&check);
+        }
+        check
+    }
+
+    /// The check itself, in the slot it holds.
+    async fn run(&self, document: &[u8]) -> Result<Verdict, CheckError> {
         let child = self.command().spawn().map_err(|source| CheckError::Start {
             program: self.program.clone(),
             source,

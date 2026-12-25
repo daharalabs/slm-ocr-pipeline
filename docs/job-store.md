@@ -264,6 +264,19 @@ The defaults do not fit Compose's 512 MiB, so what runs against it sets smaller 
 
 CI's [`contract-api`](contract.md#the-api-and-the-worker) job runs six APIs, each with a worker, on one server, so their margins add up: `API_MAX_UNFINISHED` 100, above the jobs the suite or a Schemathesis run leaves unfinished, `API_MAX_SUBMISSIONS` 8 and `WORKER_MAX_RESULT_BYTES` 2 MiB need 6 × (100 + 8) × 2 MiB × 1.25 = 1,620 MiB, and the job gives the server a `maxmemory` of 8 GiB, a margin of 1,638 MiB. That is a limit, not memory set aside.
 
+## What the metrics read
+
+When the API's [metrics](api.md#metrics) are scraped, it asks the server, in one pipeline on a connection kept for this, not in a transaction:
+
+| Command | For |
+|---|---|
+| `XLEN slm-ocr:jobs` | The jobs unfinished |
+| `XPENDING slm-ocr:jobs workers` | The jobs a worker has taken; `NOGROUP`, as on a server that came back empty, reads as none |
+| `XLEN slm-ocr:jobs:dead` | The dead-lettered |
+| `INFO memory` | `used_memory` and `maxmemory` |
+
+The API's user of the job store therefore also needs `XPENDING` on the job stream, and `XLEN` on the dead-letter stream, which is all the API does with that stream (read only). Refused one, the API leaves out that gauge and reports `slm_ocr_api_job_store_up` 0; its requests are not affected. Each of the connections kept for this, two at most, is checked with `PING` and `UNWATCH` when used again, as those of the requests are.
+
 ## Reading a job
 
 A status read reads the record's key and nothing else. A result read reads the record, then, for a `succeeded` or `partial` job, the result's key, whose bytes it passes on unchanged. Neither reads the document.

@@ -11,6 +11,7 @@ use axum::http::{Request, StatusCode, header};
 use redis::AsyncCommands;
 use serde_json::{Value, json};
 use slm_ocr_api::checks::Checker;
+use slm_ocr_api::metrics::Metrics;
 use slm_ocr_api::store::{DocumentStore, JobId, JobStore, MAX_DOCUMENT_BYTES, RecordTime};
 use support::contract::{assert_conforms, violations};
 use support::{Captured, Monitor, Valkey, config};
@@ -52,7 +53,7 @@ async fn get(store: &JobStore, path: &str) -> Answer {
     let request = Request::get(path).body(Body::empty()).unwrap();
     let config = config("redis://127.0.0.1:16379", &[]);
     let checker = Checker::new(&config);
-    let response = slm_ocr_api::router(&config, store.clone(), checker)
+    let response = slm_ocr_api::router(&config, store.clone(), checker, &Metrics::new())
         .oneshot(request)
         .await
         .unwrap();

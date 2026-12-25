@@ -24,8 +24,9 @@ fn stand_in(name: &str) -> String {
     format!("{}/tests/checkers/{name}", env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The API's command, with no `API_*` variable but those of `vars`, and on Unix
-/// a checker that accepts anything, so that the tests of the process do not need
+/// The API's command, with no `API_*` variable but those of `vars`, its metrics
+/// on a free port, so that two of them never ask for one, and on Unix a checker
+/// that accepts anything, so that the tests of the process do not need
 /// the Python one. Elsewhere it is the one on `PATH`.
 fn command(vars: &[(&str, &str)]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_slm-ocr-api"));
@@ -36,6 +37,7 @@ fn command(vars: &[(&str, &str)]) -> Command {
     }
     #[cfg(unix)]
     command.env("API_CHECKER", stand_in("accepts"));
+    command.env("API_METRICS_ADDR", "127.0.0.1:0");
     command.envs(vars.iter().copied());
     command.stdin(Stdio::null()).stdout(Stdio::piped());
     command
@@ -45,6 +47,8 @@ fn command(vars: &[(&str, &str)]) -> Command {
 struct Api {
     process: Child,
     address: SocketAddr,
+    /// The metrics listener's.
+    metrics: SocketAddr,
 }
 
 impl Api {
@@ -60,22 +64,32 @@ impl Api {
         all.extend_from_slice(vars);
         let mut process = command(&all).spawn().unwrap();
         let output = BufReader::new(process.stdout.take().unwrap());
-        let (sender, address) = mpsc::channel();
+        let (sender, addresses) = mpsc::channel();
         // Keeps reading, so that the process is never held up by a full pipe.
         std::thread::spawn(move || {
+            let mut metrics = None;
             for line in output.lines().map_while(Result::ok) {
                 let entry: Value = serde_json::from_str(&line)
                     .unwrap_or_else(|error| panic!("a log line is not JSON ({error}): {line}"));
                 println!("api: {line}");
-                if entry["message"] == "listening" {
-                    let _ = sender.send(entry["address"].as_str().unwrap().parse().unwrap());
+                let address = || entry["address"].as_str().unwrap().parse().unwrap();
+                if entry["message"] == "serving metrics" {
+                    metrics = Some(address());
+                } else if entry["message"] == "listening" {
+                    // The metrics are there before the API takes a request.
+                    let _ = sender.send(metrics.map(|metrics| (address(), metrics)));
                 }
             }
         });
-        let address = address
+        let (address, metrics) = addresses
             .recv_timeout(Duration::from_secs(30))
-            .expect("the API did not start to listen");
-        Self { process, address }
+            .expect("the API did not start to listen")
+            .expect("the API listened before it served its metrics");
+        Self {
+            process,
+            address,
+            metrics,
+        }
     }
 
     /// The status and body of `GET path`.
@@ -518,6 +532,8 @@ fn stopped_by(vars: &[(&str, &str)]) -> Value {
 fn an_invalid_value_of_any_variable_stops_the_api_naming_it() {
     for (variable, value) in [
         ("API_LISTEN_ADDR", "localhost"),
+        ("API_METRICS_ADDR", "localhost"),
+        ("API_METRICS_ADDR", ""),
         ("API_SHUTDOWN_TIMEOUT", "0"),
         ("API_REDIS_URL", "http://localhost"),
         ("API_REDIS_POOL_SIZE", "0"),
@@ -555,6 +571,82 @@ fn an_address_that_cannot_be_bound_stops_the_api_naming_the_variable() {
     let entry = stopped_by(&[("API_LISTEN_ADDR", &address), ("API_REDIS_URL", &url)]);
 
     assert!(entry.to_string().contains("API_LISTEN_ADDR"), "{entry}");
+}
+
+#[test]
+fn a_metrics_address_that_cannot_be_bound_stops_the_api_before_it_listens() {
+    if !has_checker() {
+        return;
+    }
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = taken.local_addr().unwrap().to_string();
+    let url = format!("redis://127.0.0.1:{}", support::free_port());
+    let mut api = command(&[
+        ("API_LISTEN_ADDR", "127.0.0.1:0"),
+        ("API_REDIS_URL", &url),
+        ("API_METRICS_ADDR", &address),
+    ])
+    .spawn()
+    .unwrap();
+
+    let status = exit_status(&mut api, Duration::from_secs(60));
+
+    let mut log = String::new();
+    api.stdout.take().unwrap().read_to_string(&mut log).unwrap();
+    assert!(!status.success(), "{log}");
+    assert!(log.contains("API_METRICS_ADDR: cannot listen on"), "{log}");
+    assert!(!log.contains(r#""message":"listening""#), "{log}");
+}
+
+#[test]
+fn the_api_s_port_does_not_serve_the_metrics() {
+    if !has_checker() {
+        return;
+    }
+    let url = format!("redis://127.0.0.1:{}", support::free_port());
+
+    let api = Api::start(&url);
+
+    assert_eq!(api.get("/metrics").0, 404);
+    let (status, metrics) = get(api.metrics, "/metrics");
+    assert_eq!(status, 200);
+    assert!(metrics.contains("slm_ocr_api_job_store_up 0"), "{metrics}");
+}
+
+/// The status and body of the answer to a submission.
+#[cfg(unix)]
+fn answer_on(mut stream: TcpStream) -> String {
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+#[cfg(unix)]
+#[test]
+fn the_metrics_are_served_until_the_api_has_drained() {
+    let url = format!("redis://127.0.0.1:{}", support::free_port());
+    let (mut api, program) = api_with_a_checker_that_hangs(&url, &[("API_SHUTDOWN_TIMEOUT", "3")]);
+    let client = submit(api.address);
+    let checker = running_checker(&program);
+    api.signal("TERM");
+    // The API takes no more connections, and drains.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while TcpStream::connect(api.address).is_ok() {
+        assert!(Instant::now() < deadline, "the API still takes connections");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let (status, metrics) = get(api.metrics, "/metrics");
+
+    assert_eq!(status, 200);
+    assert!(
+        metrics.contains("slm_ocr_api_submissions_in_progress 1\n"),
+        "{metrics}"
+    );
+    assert_eq!(api.exit_status(Duration::from_secs(10)).code(), Some(0));
+    assert_eq!(answer_on(client), "", "the request was answered");
+    assert_gone(&checker, "the checker outlived the API");
+    assert!(TcpStream::connect(api.metrics).is_err());
 }
 
 #[test]
