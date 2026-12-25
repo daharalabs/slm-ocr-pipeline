@@ -152,7 +152,7 @@ Run every session of that run from there; its result file is written under that 
 |---|---|
 | Benchmark | OmniDocBench v1.6, at the dataset revision above |
 | Scorer | [`opendatalab/OmniDocBench`](https://github.com/opendatalab/OmniDocBench/tree/66489b1cba746369d3312e8238248143e086d130) at `66489b1cba746369d3312e8238248143e086d130`, package version 1.6.0 |
-| Environment | [`benchmarks/envs/omnidocbench`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/envs/omnidocbench/pyproject.toml): a uv project of its own, Python 3.11 (from 3.11.5), the versions the scorer's requirements pin, but for NLTK and Pillow, and `uv.lock` for the rest |
+| Environment | [`benchmarks/envs/omnidocbench`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/envs/omnidocbench/pyproject.toml): a uv project of its own, Python 3.11 (from 3.11.5), the versions the scorer's requirements pin, but for NLTK and Pillow (3.10.4 and 13.0.0 over the scorer's 3.9.1 and 10.4.0, for published advisories), and `uv.lock` for the rest |
 | Image for CDM | `ghcr.io/zeng-weijun/omnidocbench-eval:repro-ubuntu2204`, built 2026-04-08, at digest `sha256:6116ad72172e763b5c43e963d5efebf2093f2362b975f58156ce4f6c9142e617` (linux/amd64) |
 | Settings | the scorer's `configs/end2end.yaml` metrics with `quick_match`; match timeouts of 420 s and 300 s (truncated search), a TEDS timeout of 120 s, and the worker counts recorded in each result |
 
@@ -349,7 +349,7 @@ uv run --project benchmarks/envs/glmocr --locked python benchmarks/envs/glmocr/d
 
 ## Known advisories in benchmark environments
 
-The environments under `benchmarks/envs/` hold old releases on purpose, so that a measuring tool gives the figures it was released to give. A package with a published advisory is moved to the lowest release that fixes it where that changes no result, with a floor in the environment's `pyproject.toml`. The table lists the advisories that are left.
+The environments under `benchmarks/envs/` hold old releases on purpose, so that a measuring tool gives the figures it was released to give. A package with a published advisory is moved to the lowest release that fixes it where that changes no result, with a floor in the environment's `pyproject.toml`. The table lists the advisories that are left. Its counts and severities are those of Dependabot's alerts on these locks as of 2026-12-25, when all of them were open, applied to the versions locked; [how to refresh them](#refreshing-the-advisory-table) is below.
 
 How the tools are run limits what can reach them:
 
@@ -369,8 +369,12 @@ How the tools are run limits what can reach them:
 | `accelerate` | `1.13.0` | `glmocr` | 1 medium: GHSA-4j2p-28q2-5m79 | The advisory names no fixed release (it covers releases up to 1.14.0), and `accelerate` takes part in loading the layout model | The flaw is in loading a sharded checkpoint from an untrusted index; only the checked layout model is loaded |
 | `setuptools` | `81.0.0` | `glmocr` | 1 medium: GHSA-h35f-9h28-mq5c. 1 low: GHSA-xmj3-9gf7-h52w | `torch` 2.11.0 needs it below 82, and lifting it takes `torch` back to 2.10.0 | Nothing builds a source distribution with it, and the other flaw is in installing a wheel with it on Windows |
 
-A test fails when a row names a version its environment no longer locks. It cannot see a new advisory: GitHub raises one as a Dependabot alert, which names the lock it is in.
+### Refreshing the advisory table
+
+The alerts' packages, advisories, severities and vulnerable ranges are committed in [`benchmarks/envs/advisories.tsv`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/envs/advisories.tsv), and `benchmarks/tests/test_known_advisories.py` holds the table to that file and to the locks, offline. It fails when a locked version that an alert covers has no row, when a row names a version that is not locked or not covered, when a listed package is also locked at another version, and when a row's counts differ. It cannot see an advisory published, or a range changed, after the file's date: GitHub raises a new one as a Dependabot alert, which names the lock it is in.
+
+To take the file again, with a signed-in `gh` that can read the repository's alerts, then correct the table and its date:
 
 ```
-gh api -X GET repos/daharalabs/slm-ocr-pipeline/dependabot/alerts -f state=open --paginate
+uv run --locked python benchmarks/scripts/snapshot_advisories.py
 ```
