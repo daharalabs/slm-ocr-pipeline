@@ -1,0 +1,28 @@
+# The MCP tool `parse_document` (C138): a local, stdio-only server that sends a
+# document from a workspace folder to a target. It does not depend on `slm-ocr`,
+# so that it installs without ONNX Runtime or PDFium. docs/mcp.md says what it
+# is.
+
+[project]
+name = "slm-ocr-mcp"
+version = "0.5.0"
+description = "An MCP tool that parses a document in a workspace with a target."
+license = "Apache-2.0"
+requires-python = "==3.12.*"
+dependencies = [
+    # The client of the target's HTTP interface.
+    "httpx>=0.29.0",
+    # The official Python SDK of the Model Context Protocol, held to the one
+    # minor line the tool was built against (C138).
+    "mcp>=2.4.1,<2.5",
+]
+classifiers = [
+  "Private :: Do Not Upload",
+]
+
+[project.scripts]
+slm-ocr-mcp = "slm_ocr_mcp.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"

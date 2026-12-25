@@ -38,6 +38,7 @@ nav:
       - worker.md
       - job-store.md
   - Modal target: modal.md
+  - MCP tool: mcp.md
   - Without a GPU:
       - simulator.md
       - contract.md

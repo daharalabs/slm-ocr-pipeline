@@ -13,6 +13,17 @@ it, or from any other project, will be listed below with its licence.
 
 ---
 
+The MCP tool parse_document (clients/mcp/) takes from the reference's MCP
+server, week6_apim_mcp_deployment/mcp_server/server.py at the commit above,
+Apache License, Version 2.0: the tool's name and its file_path argument, the
+resolving of a path against a workspace folder and the refusal of one that leads
+outside it, and submitting a document and polling for its result. It is written
+anew; no source code is copied. It depends on the MCP Python SDK (mcp, MIT
+License) and on HTTPX (BSD 3-Clause License), installed from PyPI and not
+included here.
+
+---
+
 Recogniser profiles (core/src/slm_ocr/pipeline/recogniser_profiles/):
 
   - glm-ocr.toml takes its prompts, its greedy decoding and its image sizes
