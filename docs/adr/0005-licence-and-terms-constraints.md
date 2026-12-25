@@ -43,3 +43,12 @@ The rule above stands, and the allowance for third-party images extends to one m
 - Unmodified means what it means for an engine image.
 - The image's notable contents are recorded in `NOTICE`, by digest.
 - What the project itself ships keeps the rule.
+
+## Amendment, 2026-12-25: tools run only to measure
+
+The rule above stands, with one further allowance, proposed in the [milestone 5 breakdown](../../plans/milestone-05-evaluation-harness.md) (C113, owner question 2). A tool run only to measure, such as a benchmark's official scorer, a baseline or a compared toolkit, is allowed whatever its licence, provided that licence permits the use, when it runs in an isolated environment of its own, is never imported by or shipped with the project's code, and is never redistributed by the project.
+
+- OmniDocBench's scorer, which needs `Levenshtein` (GPL-2.0-or-later) and `func-timeout` (LGPL-2.1), and Ghostscript (AGPL-3.0) for its formula metric; the GLM-OCR SDK, which imports PyMuPDF (AGPL-3.0); and olmOCR-bench's scorer, whose `wordfreq` carries data under CC BY-SA 4.0, are the first such cases.
+- Each runs in its own locked environment under `benchmarks/envs/`, outside the uv workspace, and the project's code reads only the files it writes.
+- A tool's licence, and each notable dependency's, is recorded on the benchmark page when the tool is added.
+- What the project itself ships keeps the rule.

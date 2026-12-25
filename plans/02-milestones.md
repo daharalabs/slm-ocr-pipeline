@@ -2,14 +2,14 @@
 
 | | |
 |---|---|
-| Version | v1.2 — 2026-12-24 (optional Mac smoke test added to milestone 4's scope) |
+| Version | v1.3 — 2026-12-25 (milestone 5 started beside milestone 4, which waits for GPU credit) |
 | Order agreed | 2026-11-16 (decision D29 defines "done"); two tracks agreed 2026-12-23 |
 
 The order keeps GPU spend late and produces measured results early. Each milestone is a shippable increment and ends with a tagged release.
 
 **How milestones are broken down.** A milestone's task breakdown, `plans/milestone-NN-<slug>.md`, is written when the milestone becomes current, and not before. The first task of every milestone is to write that breakdown and get the owner's sign-off, so that it reflects what the previous milestones actually taught us. Each task is one GitHub issue and one pull request, sized for a single working session.
 
-**Two tracks.** After milestone 3 the work runs as two tracks that do not depend on each other until milestone 12, whose exit evidence also needs milestone 6, as the owner agreed on 2026-12-23: track A, milestones 7 → 8 → 9 → 12, with no GPU, and track B, milestones 4 → 5 → 6 → 10 → 11, on Modal. Each track takes its milestones in that order, so two milestones may be current at once, one on each track, each with its own breakdown signed off by the owner. Milestone 13 comes after both tracks.
+**Two tracks.** After milestone 3 the work runs as two tracks that do not depend on each other until milestone 12, whose exit evidence also needs milestone 6, as the owner agreed on 2026-12-23: track A, milestones 7 → 8 → 9 → 12, with no GPU, and track B, milestones 4 → 5 → 6 → 10 → 11, on Modal. Each track takes its milestones in that order, so two milestones may be current at once, one on each track, each with its own breakdown signed off by the owner. Milestone 13 comes after both tracks. One exception, decided by the owner on 2026-12-25: milestone 5 became current beside milestone 4, whose GPU tasks wait for January, when the Modal workspace's monthly credit renews. Milestone 5 is built GPU-free first, against the simulator, and its GPU runs follow milestone 4's engines; it still closes after milestone 4. Three milestones were then current: 4 and 5 on track B, 9 on track A.
 
 Terms in **bold** are defined in `GLOSSARY.md`. "Ref. week" is the reference course week a milestone corresponds to. Defect IDs refer to `plans/00-reference-analysis.md`, section 5.
 
