@@ -16,7 +16,10 @@
 !targets/modal/pyproject.toml
 
 # Then the patterns of .gitignore, so that nothing Git ignores is taken from
-# inside a source directory (deploy/tests/test_images.py).
+# inside a source directory (deploy/tests/test_images.py). One difference:
+# .gitignore re-includes the Modal target's `target` package, which `**/target`
+# leaves out here. No image copies those sources. One that does needs, after
+# that line, `!targets/modal/src/slm_ocr_modal/target` as well.
 **/__pycache__
 **/*.py[cod]
 **/.venv

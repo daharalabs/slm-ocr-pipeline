@@ -10,12 +10,12 @@
 # it, or it is not here.
 
 # The date the status below describes.
-as_of = "2026-12-25"
+as_of = "2026-12-26"
 
 # One entry per milestone in plans/02-milestones.md, which gives the names.
-# status: "done", "current" or "planned". Milestones 5 and 9 became current
-# beside milestone 4 on the owner's decision of 2026-12-25, milestone 5 on the
-# same track as it.
+# status: "done", "current" or "planned". Milestones 5, 6 and 9 became current
+# beside milestone 4 on the owner's decision of 2026-12-25, milestones 5 and 6 on
+# the same track as it.
 [[milestone]]
 number = 1
 status = "done"
@@ -41,7 +41,7 @@ status = "current"
 
 [[milestone]]
 number = 6
-status = "planned"
+status = "current"
 
 [[milestone]]
 number = 7
