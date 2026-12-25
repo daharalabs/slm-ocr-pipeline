@@ -152,11 +152,11 @@ Run every session of that run from there; its result file is written under that 
 |---|---|
 | Benchmark | OmniDocBench v1.6, at the dataset revision above |
 | Scorer | [`opendatalab/OmniDocBench`](https://github.com/opendatalab/OmniDocBench/tree/66489b1cba746369d3312e8238248143e086d130) at `66489b1cba746369d3312e8238248143e086d130`, package version 1.6.0 |
-| Environment | [`benchmarks/envs/omnidocbench`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/envs/omnidocbench/pyproject.toml): a uv project of its own, Python 3.11, the versions the scorer's requirements pin and `uv.lock` for the rest |
+| Environment | [`benchmarks/envs/omnidocbench`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/envs/omnidocbench/pyproject.toml): a uv project of its own, Python 3.11 (from 3.11.5), the versions the scorer's requirements pin, but for NLTK and Pillow, and `uv.lock` for the rest |
 | Image for CDM | `ghcr.io/zeng-weijun/omnidocbench-eval:repro-ubuntu2204`, built 2026-04-08, at digest `sha256:6116ad72172e763b5c43e963d5efebf2093f2362b975f58156ce4f6c9142e617` (linux/amd64) |
 | Settings | the scorer's `configs/end2end.yaml` metrics with `quick_match`; match timeouts of 420 s and 300 s (truncated search), a TEDS timeout of 120 s, and the worker counts recorded in each result |
 
-The scorer's requirements leave `evaluate`'s own dependencies open, and later releases of one break the NumPy 1.24 they pin, so the environment resolves everything else as of the day the image was built. `lxml==4.9.1` has no wheel for CPython 3.11 on macOS; it builds from source there, so no override was needed.
+The scorer's requirements leave `evaluate`'s own dependencies open, and later releases of one break the NumPy 1.24 they pin, so the environment resolves everything else as of the day the image was built, but for the releases that fix a [known advisory](#known-advisories-in-benchmark-environments). Those releases are in this environment, which scores without CDM, and not in the image, which has packages of its own. `lxml==4.9.1` has no wheel for CPython 3.11 on macOS; it builds from source there, so no override was needed.
 
 The overall score is the scorer's `overall_notebook`, the leaderboard's: ((1 − text edit distance) × 100 + table TEDS + formula CDM) ÷ 3, reported with TEDS-S and the reading-order edit distance. The scorer's open [bug #238](https://github.com/opendatalab/OmniDocBench/issues/238), which drops a predicted table where the ground truth has only text, applies to every figure published from it while it is open. The scorer's README has a 2026-04-30 line naming v1.7, with no v1.7 data, scorer change or table; these pins are v1.6 (checked 2026-12-25).
 
@@ -229,7 +229,7 @@ At the pinned commit the scorer computes its score inside its command's `main()`
 |---|---|
 | Benchmark | olmOCR-bench, at the dataset revision above |
 | Scorer | [`allenai/olmocr`](https://github.com/allenai/olmocr/tree/f7cfe4c22098b154c76b6ec950d1c0a464eecf8d) at `f7cfe4c22098b154c76b6ec950d1c0a464eecf8d` (2026-03-25), not the PyPI release 0.4.27, whose scorer is older and cannot score one category alone |
-| Environment | [`benchmarks/envs/olmocrbench`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/envs/olmocrbench/pyproject.toml): a uv project of its own, Python 3.12, `olmocr[bench]` with NumPy, which the scorer imports and the extra does not list; its dependencies are unpinned, so they are resolved as of 2026-03-27 and fixed by `uv.lock` |
+| Environment | [`benchmarks/envs/olmocrbench`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/envs/olmocrbench/pyproject.toml): a uv project of its own, Python 3.12, `olmocr[bench]` with NumPy, which the scorer imports and the extra does not list; its dependencies are unpinned, so they are resolved as of 2026-03-27, but for the releases that fix a [known advisory](#known-advisories-in-benchmark-environments), and fixed by `uv.lock` |
 | Browser for the math tests | `chromium-headless-shell` 145.0.7632.6 (revision 1208), which the lock's Playwright 1.58.0 fixes; each result file records it |
 
 ### Licences of the measuring tools
@@ -268,7 +268,7 @@ It takes where the engine is from `SLM_OCR_ENGINE_URL`, `SLM_OCR_MODEL`, `SLM_OC
 | Part | Pin |
 |---|---|
 | SDK | `glmocr[selfhosted]` 0.1.5 (2026-04-08), tag `v0.1.5` at `98ef9846c7045774ff5391a50139e5cbe2850b54` |
-| Environment | [`benchmarks/envs/glmocr`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/envs/glmocr/pyproject.toml): a uv project of its own, Python 3.12, its other versions resolved as of the SDK's release and locked (PyTorch's up to 2026-04-28, the day its index dates the builds without CUDA); on Linux, the builds of PyTorch without CUDA |
+| Environment | [`benchmarks/envs/glmocr`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/envs/glmocr/pyproject.toml): a uv project of its own, Python 3.12, its other versions resolved as of the SDK's release, but for the releases that fix a [known advisory](#known-advisories-in-benchmark-environments), and locked (PyTorch's up to 2026-04-28, the day its index dates the builds without CUDA); on Linux, the builds of PyTorch without CUDA |
 | Layout model | [`PaddlePaddle/PP-DocLayoutV3_safetensors`](https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_safetensors/tree/e4f489dc536556fc1be02b973ba06756e0d4a2ac) at `e4f489dc536556fc1be02b973ba06756e0d4a2ac`, each file with its size and SHA-256 in [`glmocr_sdk.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/src/slm_ocr_bench/glmocr_sdk.py) |
 
 `just bench-fetch glmocr-layout` downloads the layout model to `~/.cache/slm-ocr/models/`, beside the pipeline's, and a run checks every file before it starts. The SDK is run with `HF_HUB_OFFLINE=1`, so it downloads nothing itself.
@@ -345,4 +345,32 @@ Both systems detect layout on the client's CPU. The SDK's time can be measured f
 ```
 uv run --project benchmarks/envs/glmocr --locked python benchmarks/envs/glmocr/driver.py \
   layout-time --config <run directory>/sdk/config.yaml --env-file <run directory>/sdk/empty.env <images>
+```
+
+## Known advisories in benchmark environments
+
+The environments under `benchmarks/envs/` hold old releases on purpose, so that a measuring tool gives the figures it was released to give. A package with a published advisory is moved to the lowest release that fixes it where that changes no result, with a floor in the environment's `pyproject.toml`. The table lists the advisories that are left.
+
+How the tools are run limits what can reach them:
+
+- **The scorers** read the ground truth of the dataset, each file of which is checked against the size and SHA-256 in a committed manifest, and this project's own predictions, which hold what the engine read off the dataset's pages. Scoring needs no network, and the scorers serve nothing.
+- **The SDK** reads the run's page images, which for a benchmark run are the dataset's, checked the same way, and loads one layout model from a local directory whose files are each checked, with `HF_HUB_OFFLINE=1`. It talks to our engine and nowhere else, which [a test holds](#no-path-to-the-vendors-cloud), and it carries the engine's token, so the packages that carry its requests are all at fixed releases.
+- **None of them** is imported by the workspace or shipped in an image.
+
+| Package | Locked | Environments | Advisories | Why it is not bumped | Why it is not reachable as run |
+|---|---|---|---|---|---|
+| `lxml` | `4.9.1` | `omnidocbench` | 1 high: GHSA-vfmq-68hx-4jfw | The scorer pins it, and 6.1.0, which fixes it, reads a table differently (of `<td>a < b</td>` it keeps `a` with 4.9.1 and `a < b` with 6.1.0), so table TEDS could change | The flaw is in `iterparse()` and `ETCompatXMLParser()`; the scorer reads a table with `html.fromstring` and an `HTMLParser` |
+| `orjson` | `3.11.7` | `olmocrbench` | 1 critical: GHSA-x24x-6cph-g679. 1 high: GHSA-8w9h-qcf8-jg86. 1 medium: GHSA-xx49-6mph-j9xm | No release fixes them: 3.13.0, the latest, is affected | Scoring does not import it |
+| `opentelemetry-api` | `1.39.1` | `olmocrbench` | 2 medium: GHSA-mf5v-w3w3-f6cg, GHSA-xcq7-p3pf-p88h | `mistralai` 2.1.3, which the scorer's `bench` extra installs, holds it below the fix, and lifting it takes `mistralai` back to 1.9.11 | Scoring does not import it, and serves no request whose headers it would parse |
+| `pillow` | `13.0.0` | `omnidocbench`, `olmocrbench` | 1 medium: GHSA-rr9w-vmjp-9cg9 | No release fixes it: 13.0.0 is the latest | The flaw is in `ImageMath`'s division, which neither scorer calls |
+| `pillow` | `12.2.0` | `glmocr` | 57: 5 critical (GHSA-332p-7hrc-92wf, GHSA-5x8w-8jj5-q52h, GHSA-8g5g-8vmr-9782, GHSA-v9pv-5gc8-w2m6, GHSA-w889-685w-c8fh), 34 high, 18 medium | It decodes and resizes the pages the SDK reads, so another release could change what the baseline reads or detects | Its flaws need a crafted image, font or file, and the SDK is given only the checked page images |
+| `transformers` | `5.5.0` | `glmocr` | 3 high: GHSA-p9cj-vqc4-6qf6, GHSA-x9r9-c232-4q39, GHSA-xrqw-3rrv-vx5w | It runs the layout model, so another release could change what the baseline detects | The SDK calls neither `save_pretrained` nor the `serve` command, and with `HF_HUB_OFFLINE=1` downloads no code |
+| `torch` | `2.11.0` | `glmocr` | 1 low: GHSA-rrmf-rvhw-rf47 | It computes layout detection, so another release could change what the baseline detects | The flaw is in `torch.jit.script` on crafted code, run locally; no code from a page or the engine is compiled |
+| `accelerate` | `1.13.0` | `glmocr` | 1 medium: GHSA-4j2p-28q2-5m79 | The advisory names no fixed release (it covers releases up to 1.14.0), and `accelerate` takes part in loading the layout model | The flaw is in loading a sharded checkpoint from an untrusted index; only the checked layout model is loaded |
+| `setuptools` | `81.0.0` | `glmocr` | 1 medium: GHSA-h35f-9h28-mq5c. 1 low: GHSA-xmj3-9gf7-h52w | `torch` 2.11.0 needs it below 82, and lifting it takes `torch` back to 2.10.0 | Nothing builds a source distribution with it, and the other flaw is in installing a wheel with it on Windows |
+
+A test fails when a row names a version its environment no longer locks. It cannot see a new advisory: GitHub raises one as a Dependabot alert, which names the lock it is in.
+
+```
+gh api -X GET repos/daharalabs/slm-ocr-pipeline/dependabot/alerts -f state=open --paginate
 ```

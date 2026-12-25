@@ -8,7 +8,8 @@
 name = "slm-ocr-env-omnidocbench"
 version = "0.0.0"
 description = "OmniDocBench's official scorer, isolated."
-requires-python = "==3.11.*"
+# From 3.11.5, the lowest soupsieve 4 takes.
+requires-python = ">=3.11.5, <3.12"
 dependencies = ["omnidocbench-eval"]
 
 [tool.uv]
@@ -17,6 +18,28 @@ package = false
 # of C115 was built (2026-04-08). Later releases break them: pyarrow 27, which
 # `evaluate` brings in, needs NumPy 2, and the scorer pins NumPy 1.24.
 exclude-newer = "2026-04-09T00:00:00Z"
+# The releases that fix an advisory are later: each is let in up to the day after
+# its own.
+exclude-newer-package = { aiohttp = "2026-10-06T00:00:00Z", anyio = "2026-07-13T00:00:00Z", certifi = "2026-10-19T00:00:00Z", datasets = "2026-07-29T00:00:00Z", filelock = "2026-11-23T00:00:00Z", fsspec = "2026-06-17T00:00:00Z", idna = "2026-05-13T00:00:00Z", multidict = "2026-09-22T00:00:00Z", nltk = "2026-10-22T00:00:00Z", pillow = "2026-10-17T00:00:00Z", soupsieve = "2026-11-04T00:00:00Z", urllib3 = "2026-09-16T00:00:00Z", yarl = "2026-09-16T00:00:00Z" }
+# Versions fixed for published advisories (#164), each the lowest that fixes all
+# of its package's. None of these changes a score of the scorer without CDM, the
+# only kind this environment gives; what is left, and why, is in
+# docs/benchmarks.md. yarl and multidict are what aiohttp 3.14.4 asks for.
+constraint-dependencies = [
+    "aiohttp>=3.14.4",
+    "anyio>=4.14.2",
+    "certifi>=2026.10.18",
+    "datasets>=5.0.1",
+    "filelock>=4.3.0",
+    "fsspec>=2026.6.0",
+    "idna>=3.15",
+    "multidict>=6.9.1",
+    "soupsieve>=4.0.0",
+    "urllib3>=2.8.0",
+]
+# Over the scorer's own pins (3.9.1 and 10.4.0). Scoring without CDM imports no
+# NLTK and reads no image; the image of CDM has its own packages.
+override-dependencies = ["nltk==3.10.4", "pillow==13.0.0"]
 
 # A root of its own, though it lies inside the repository's workspace.
 [tool.uv.workspace]
