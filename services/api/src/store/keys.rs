@@ -16,10 +16,18 @@ enum Key {
     Result,
     /// The job stream.
     Stream,
+    /// The dead-letter stream, which the workers write.
+    DeadLetters,
 }
 
 impl Key {
-    const ALL: [Self; 4] = [Self::Record, Self::Document, Self::Result, Self::Stream];
+    const ALL: [Self; 5] = [
+        Self::Record,
+        Self::Document,
+        Self::Result,
+        Self::Stream,
+        Self::DeadLetters,
+    ];
 
     /// The key without its prefix, with `<job_id>` for the job's ID.
     fn template(self) -> &'static str {
@@ -28,6 +36,7 @@ impl Key {
             Self::Document => "job:<job_id>:document",
             Self::Result => "job:<job_id>:result",
             Self::Stream => "jobs",
+            Self::DeadLetters => "jobs:dead",
         }
     }
 }
@@ -56,6 +65,10 @@ impl Keys {
 
     pub(super) fn stream(&self) -> String {
         self.named(Key::Stream)
+    }
+
+    pub(super) fn dead_letters(&self) -> String {
+        self.named(Key::DeadLetters)
     }
 
     /// Every kind of key, as `<prefix>:job:<job_id>` and the like.

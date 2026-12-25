@@ -1,10 +1,12 @@
-//! Serve the API, configured by the `API_*` variables, until SIGTERM or SIGINT.
+//! Serve the API, and its metrics on a listener of their own, configured by the
+//! `API_*` variables, until SIGTERM or SIGINT.
 
 use std::future::IntoFuture;
 use std::process::ExitCode;
 
 use slm_ocr_api::checks::Checker;
 use slm_ocr_api::config::Config;
+use slm_ocr_api::metrics::{self, Metrics};
 use slm_ocr_api::store::JobStore;
 use slm_ocr_api::{health, logging};
 use tokio::net::TcpListener;
@@ -50,21 +52,20 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!(error = %error, "the job store is not ready yet");
     }
 
-    let listener = TcpListener::bind(&config.listen_addr)
-        .await
-        .map_err(|error| {
-            format!(
-                "API_LISTEN_ADDR: cannot listen on {}: {error}",
-                config.listen_addr
-            )
-        })?;
+    // Before the API listens, and until it has drained.
+    let counted = Metrics::new();
+    let listener = listen("API_METRICS_ADDR", &config.metrics_addr).await?;
+    tracing::info!(address = %listener.local_addr()?, "serving metrics");
+    let scraped = tokio::spawn(metrics::serve(listener, counted.clone(), store.clone()));
+
+    let listener = listen("API_LISTEN_ADDR", &config.listen_addr).await?;
     tracing::info!(address = %listener.local_addr()?, "listening");
 
     // On the signal, no more connections are taken, and the requests in flight
     // are finished, but not past the drain's deadline: one that stalls would
     // otherwise hold the process until it is killed.
     let (signalled, signal) = oneshot::channel();
-    let router = slm_ocr_api::router(&config, store, checker);
+    let router = slm_ocr_api::router(&config, store, checker, &counted);
     let serving = axum::serve(listener, router).with_graceful_shutdown(async move {
         stop.await;
         let _ = signalled.send(());
@@ -80,8 +81,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         served = serving.into_future() => served?,
         () = deadline => tracing::warn!("requests were still open at the drain deadline"),
     }
+    scraped.abort();
     tracing::info!("stopped");
     Ok(())
+}
+
+/// Listen on `address`, which `variable` holds.
+async fn listen(variable: &str, address: &str) -> Result<TcpListener, String> {
+    TcpListener::bind(address)
+        .await
+        .map_err(|error| format!("{variable}: cannot listen on {address}: {error}"))
 }
 
 /// A future that ends when the process is told to stop.

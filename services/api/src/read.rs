@@ -10,8 +10,9 @@ use axum::http::header;
 use axum::response::IntoResponse;
 use serde::Serialize;
 
+use crate::App;
 use crate::problem::Problem;
-use crate::store::{JobId, JobRecord, JobState, JobStore, PROCESSING_FAILED, RecordTime};
+use crate::store::{JobId, JobRecord, JobState, PROCESSING_FAILED, RecordTime, StoreError};
 
 /// The path's `job_id`, or why the path gave none.
 type JobIdInPath = Result<Path<String>, PathRejection>;
@@ -73,20 +74,17 @@ impl Job {
 }
 
 /// `GET /v1/jobs/{job_id}`.
-pub(crate) async fn job(
-    State(store): State<JobStore>,
-    path: JobIdInPath,
-) -> Result<Json<Job>, Problem> {
-    let (job_id, record) = find(&store, path).await?;
+pub(crate) async fn job(State(app): State<App>, path: JobIdInPath) -> Result<Json<Job>, Problem> {
+    let (job_id, record) = find(&app, path).await?;
     Ok(Json(Job::new(&job_id, record)))
 }
 
 /// `GET /v1/jobs/{job_id}/result`.
 pub(crate) async fn result(
-    State(store): State<JobStore>,
+    State(app): State<App>,
     path: JobIdInPath,
 ) -> Result<impl IntoResponse, Problem> {
-    let (job_id, record) = find(&store, path).await?;
+    let (job_id, record) = find(&app, path).await?;
     match record.state {
         JobState::Queued => Err(Problem::job_not_finished(
             "The job is queued; its result is not ready.",
@@ -96,7 +94,7 @@ pub(crate) async fn result(
         )),
         JobState::Failed { .. } => Err(Problem::job_failed()),
         JobState::Succeeded { .. } | JobState::Partial { .. } => {
-            match store.result(&job_id).await {
+            match app.store.result(&job_id).await {
                 Ok(Some(result)) => Ok(([(header::CONTENT_TYPE, "application/json")], result)),
                 Ok(None) => {
                     // The worker's script gives the record and the result the same
@@ -104,23 +102,29 @@ pub(crate) async fn result(
                     tracing::warn!(job_id = %job_id, "the job has finished and has no result");
                     Err(Problem::job_not_found())
                 }
-                Err(error) => Err(Problem::for_job(&job_id, &error)),
+                Err(error) => Err(failed(&app, &job_id, &error)),
             }
         }
     }
 }
 
 /// The job the path names, with its record.
-async fn find(store: &JobStore, path: JobIdInPath) -> Result<(JobId, JobRecord), Problem> {
+async fn find(app: &App, path: JobIdInPath) -> Result<(JobId, JobRecord), Problem> {
     // A path that cannot be a job's ID, one that is not UTF-8 among them, names
     // no job, and the store is not asked.
     let job_id = path
         .ok()
         .and_then(|Path(text)| JobId::parse(&text))
         .ok_or_else(Problem::job_not_found)?;
-    match store.record(&job_id).await {
+    match app.store.record(&job_id).await {
         Ok(Some(record)) => Ok((job_id, record)),
         Ok(None) => Err(Problem::job_not_found()),
-        Err(error) => Err(Problem::for_job(&job_id, &error)),
+        Err(error) => Err(failed(app, &job_id, &error)),
     }
+}
+
+/// Count the job store's failure on job `job_id`, and answer it.
+fn failed(app: &App, job_id: &JobId, error: &StoreError) -> Problem {
+    app.metrics.store_failed(error);
+    Problem::for_job(job_id, error)
 }

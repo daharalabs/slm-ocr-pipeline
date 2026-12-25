@@ -15,10 +15,24 @@ const READING_LIFETIME: Duration = Duration::from_secs(1);
 
 /// The server's memory, from `INFO memory`.
 #[derive(Debug, Clone, Copy)]
-struct Memory {
-    used: u64,
+pub(crate) struct Memory {
+    pub(crate) used: u64,
     /// 0 when the server has no limit.
-    max: u64,
+    pub(crate) max: u64,
+}
+
+impl Memory {
+    /// The memory that an answer of `INFO memory` says.
+    pub(super) fn from_info(info: &InfoDict) -> Result<Self, StoreError> {
+        let field = |name: &str| {
+            info.get::<u64>(name)
+                .ok_or_else(|| StoreError::MemoryUnread(format!("INFO memory has no {name}")))
+        };
+        Ok(Self {
+            used: field("used_memory")?,
+            max: field("maxmemory")?,
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -107,12 +121,5 @@ async fn read(connections: &Connections) -> Result<Memory, StoreError> {
         .arg("memory")
         .query_async(&mut connection)
         .await?;
-    let field = |name: &str| {
-        info.get::<u64>(name)
-            .ok_or_else(|| StoreError::MemoryUnread(format!("INFO memory has no {name}")))
-    };
-    Ok(Memory {
-        used: field("used_memory")?,
-        max: field("maxmemory")?,
-    })
+    Memory::from_info(&info)
 }

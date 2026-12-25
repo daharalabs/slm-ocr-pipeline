@@ -6,6 +6,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
+use crate::App;
 use crate::problem::Problem;
 use crate::store::{JobStore, StoreError};
 
@@ -29,10 +30,11 @@ pub(crate) async fn healthz() -> StatusCode {
 }
 
 /// Readiness: the job store answers and has the workers' consumer group.
-pub(crate) async fn readyz(State(store): State<JobStore>) -> Response {
+pub(crate) async fn readyz(State(App { store, metrics }): State<App>) -> Response {
     match check(&store).await {
         Ok(()) => StatusCode::OK.into_response(),
         Err(error) => {
+            metrics.not_ready(&error);
             tracing::warn!(error = %error, "not ready");
             Problem::service_unavailable("Job storage cannot be reached. Try again later.")
                 .into_response()
