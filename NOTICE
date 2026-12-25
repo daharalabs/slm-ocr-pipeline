@@ -61,6 +61,21 @@ pictures, charts and seals kept. It is written anew; no source code is copied.
 
 ---
 
+The GLM-OCR SDK baseline (benchmarks/envs/glmocr, docs/benchmarks.md) is not
+included: its environment installs glmocr 0.1.5, by zai-org, Apache License,
+Version 2.0, with its dependencies, among them PyMuPDF, under the GNU Affero
+General Public License, version 3. It is run only to measure, and is never
+redistributed (the amendment of 2026-12-25 to docs/adr/0005).
+`slm-ocr-bench fetch glmocr-layout` downloads its layout model, not included
+here either:
+
+    https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_safetensors
+    at revision e4f489dc536556fc1be02b973ba06756e0d4a2ac
+
+The model card's metadata at that revision declares "apache-2.0".
+
+---
+
 OmniDocBench's official scorer, by opendatalab, licensed under the Apache
 License, Version 2.0:
 
