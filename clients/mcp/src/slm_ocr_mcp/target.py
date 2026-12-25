@@ -1,8 +1,10 @@
 """One call's dealings with a target: submit a document, wait for its job, read
 its result (C141).
 
-A submission is sent again only when it certainly made no job. A read is
-repeated on anything that may pass. Both give up at the call's deadline.
+A submission is sent again only when it certainly made no job, but for one
+answer: a 503 ``service_unavailable`` is sent again though it does not show it,
+and the call no longer says that no job was made. A read is repeated on anything
+that may pass. Both give up at the call's deadline.
 """
 
 import email.utils
@@ -30,6 +32,10 @@ class Limits:
     # Above what a target may take after the last byte of a document.
     submission_read: float = 75.0
     read: float = 30.0
+    # One submission, from its first byte to the last of its answer: above the
+    # 75 s a gateway allows for receiving a request and the 90 s of its route
+    # (C136, C132).
+    submission_total: float = 180.0
 
 
 @dataclass(frozen=True)
@@ -76,6 +82,16 @@ _NOT_CONNECTED = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 # A read answered so may succeed later.
 _PASSING = (429, 502, 503, 504)
 _JOB_ID = re.compile(r"[A-Za-z0-9_-]+")
+# What is said once a submission has been answered 503.
+_MAY_EXIST = (
+    "A job may have been made on the target, since an answer of 503 does not show "
+    "that none was."
+)
+
+
+def _jobs_made(may_exist: bool) -> str:
+    """What to say of the jobs a submission that was not taken has made."""
+    return _MAY_EXIST if may_exist else "No job was made."
 
 
 def _refuse_certificate(error: BaseException) -> None:
@@ -147,6 +163,7 @@ class Call:
         self._pacing = pacing
         self._deadline = deadline
         self._report = report
+        self._submission_total = limits.submission_total
         self._submission = httpx.Timeout(
             connect=limits.connect,
             pool=limits.pool,
@@ -176,15 +193,33 @@ class Call:
             await anyio.sleep(step)
             seconds -= step
 
+    async def _pause_to_retry(
+        self, pauses: Iterator[float], asked: float | None, message: str
+    ) -> bool:
+        """Pause before another attempt: as long as was ``asked``, or with
+        back-off. ``False``, at once, if the deadline leaves no time for one."""
+        remaining = self._deadline.remaining()
+        if remaining <= 0 or (asked or 0) > remaining:
+            return False
+        pause = next(pauses)
+        if asked is not None:
+            pause = max(asked, self._pacing.first)
+        await self._pause(min(pause, remaining), message)
+        return True
+
     async def submit(self, document: bytes) -> str:
         """The ID of the job made for ``document``."""
         pauses = self._pacing.pauses()
+        # Whether an earlier attempt may have made a job.
+        may_exist = False
         while True:
             try:
                 # Shielded, so that a cancelled call still learns of the job it
-                # made; the request's own limits bound it.
+                # made. The request's limits are each on one read or write, so
+                # the whole of it has a bound here, which nothing else can give
+                # it while it is shielded.
                 answers: list[httpx.Response] = []
-                with anyio.CancelScope(shield=True):
+                with anyio.move_on_after(self._submission_total, shield=True):
                     answers.append(
                         await self._client.post(
                             self._url,
@@ -198,21 +233,34 @@ class Call:
             except httpx.HTTPError as error:
                 raise _outcome_unknown(type(error).__name__) from None
             else:
+                if not answers:
+                    raise _outcome_unknown(
+                        f"no whole answer within {self._submission_total:g} s"
+                    )
                 [response] = answers
                 if response.status_code == 202:
                     return self._job_id(response)
-                problem, asked = self._not_taken(response), _retry_after(response)
-            remaining = self._deadline.remaining()
-            if remaining <= 0 or (asked or 0) > remaining:
-                raise TargetError(
-                    f"The document was not submitted, and no job was made: "
-                    f"{problem}, and the deadline of {self._deadline.seconds:g} s "
-                    "leaves no time to try again."
-                )
-            pause = next(pauses)
-            if asked is not None:
-                pause = max(asked, self._pacing.first)
-            await self._pause(min(pause, remaining), f"{problem}; submitting again")
+                problem = self._not_taken(response, may_exist)
+                asked = _retry_after(response)
+                may_exist = may_exist or response.status_code == 503
+            if not await self._pause_to_retry(
+                pauses, asked, f"{problem}; submitting again"
+            ):
+                raise self._not_submitted(problem, may_exist)
+
+    def _not_submitted(self, problem: str, may_exist: bool) -> TargetError:
+        why = (
+            f"{problem}, and the deadline of {self._deadline.seconds:g} s leaves no "
+            "time to try again."
+        )
+        if may_exist:
+            return TargetError(
+                f"The submission's outcome is unknown: {why} {_MAY_EXIST} Calling "
+                "parse_document again submits the document anew."
+            )
+        return TargetError(
+            f"The document was not submitted, and no job was made: {why}"
+        )
 
     def _job_id(self, response: httpx.Response) -> str:
         job_id = _json_object(response).get("job_id")
@@ -221,24 +269,26 @@ class Call:
             raise _outcome_unknown("an accepted answer without a job ID")
         return job_id
 
-    def _not_taken(self, response: httpx.Response) -> str:
-        """Why a submission that certainly made no job was not taken, if it can be
-        sent again. Raises for any other answer."""
+    def _not_taken(self, response: httpx.Response, may_exist: bool) -> str:
+        """Why a submission was not taken, if it can be sent again. Raises for
+        any other answer."""
         status = response.status_code
         body = _json_object(response)
         code = body.get("code")
-        # The perimeter refuses before the target, and a target answers
-        # `service_unavailable` before it writes anything.
+        # The perimeter refuses before the target, so a 429 made no job. A 503
+        # `service_unavailable` is sent again too (C141), though the Kubernetes
+        # API also answers it when the reply to the job's transaction is lost
+        # after it ran (docs/job-store.md; issue #194).
         if status == 429:
             return "the perimeter limits the rate of requests (429)"
         if status == 503 and code == "service_unavailable":
             return "the target cannot take a document now (503)"
         if status in (401, 403):
-            raise TargetError(_perimeter_refusal(status) + " No job was made.")
+            raise TargetError(f"{_perimeter_refusal(status)} {_jobs_made(may_exist)}")
         if status in (404, 405):
             raise TargetError(
                 f"The submission was answered {status}: SLM_OCR_MCP_URL may not be "
-                "the target's base URL."
+                "the target's base URL." + (f" {_MAY_EXIST}" if may_exist else "")
             )
         if 400 <= status < 500:
             said = (self._said(code), self._said(body.get("detail")))
@@ -246,7 +296,7 @@ class Call:
             raise TargetError(
                 f"The target refused the document ({status})"
                 + (f": {reason}" if reason else "")
-                + ". No job was made."
+                + f". {_jobs_made(may_exist)}"
             )
         raise _outcome_unknown(f"answered {status}")
 
@@ -321,13 +371,10 @@ class Call:
                     return _json_object(response)
                 problem = self._not_read(job_id, response)
                 asked = _retry_after(response)
-            remaining = self._deadline.remaining()
-            if remaining <= 0 or (asked or 0) > remaining:
+            if not await self._pause_to_retry(
+                pauses, asked, f"job {job_id}: {problem}"
+            ):
                 raise self._out_of_time(job_id, problem)
-            pause = next(pauses)
-            if asked is not None:
-                pause = max(asked, self._pacing.first)
-            await self._pause(min(pause, remaining), f"job {job_id}: {problem}")
 
     def _not_read(self, job_id: str, response: httpx.Response) -> str:
         """Why a read that can be repeated failed. Raises for any other answer."""

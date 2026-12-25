@@ -218,6 +218,58 @@ def test_a_429_past_the_deadline_is_an_error_that_names_it(
     assert target.jobs == 0
 
 
+# What the tool says once an attempt was answered 503.
+MAY_EXIST = (
+    "A job may have been made on the target, since an answer of 503 does not show "
+    "that none was."
+)
+
+
+def test_a_503_until_the_deadline_leaves_the_outcome_unknown(
+    workspace: Path, gateway: Perimeter
+) -> None:
+    gateway.rules.append(Rule("POST", status=503, body=UNAVAILABLE, times=1000))
+    env = settings(workspace, gateway.url, TIMEOUT="0.4")
+
+    [result] = parse(workspace, gateway, env=env).results
+
+    assert error(result) == (
+        "The submission's outcome is unknown: the target cannot take a document "
+        "now (503), and the deadline of 0.4 s leaves no time to try again. "
+        f"{MAY_EXIST} Calling parse_document again submits the document anew."
+    )
+
+
+@pytest.mark.parametrize(
+    ("then", "answer"),
+    [
+        (
+            Rule("POST", status=422, body={"code": "unreadable_document"}),
+            "The target refused the document (422): unreadable_document.",
+        ),
+        (
+            Rule("POST", status=401),
+            "The target's perimeter refused the credentials (401). Check "
+            "SLM_OCR_MCP_AUTH and the credential it sends.",
+        ),
+        (
+            Rule("POST", status=404),
+            "The submission was answered 404: SLM_OCR_MCP_URL may not be the "
+            "target's base URL.",
+        ),
+    ],
+    ids=["422", "401", "404"],
+)
+def test_a_refusal_after_a_503_does_not_say_that_no_job_was_made(
+    workspace: Path, gateway: Perimeter, then: Rule, answer: str
+) -> None:
+    gateway.rules += [Rule("POST", status=503, body=UNAVAILABLE), then]
+
+    [result] = parse(workspace, gateway).results
+
+    assert error(result) == f"{answer} {MAY_EXIST}"
+
+
 @pytest.mark.parametrize(
     "rule",
     [
@@ -268,6 +320,35 @@ def test_a_submission_answered_past_the_read_limit_is_not_sent_again(
     [result] = parse(workspace, gateway, limits=Limits(submission_read=0.2)).results
 
     assert "outcome is unknown (ReadTimeout): a job may exist" in error(result)
+    assert len(gateway.made("POST")) == 1
+    assert target.jobs == 1
+
+
+def test_a_submission_answered_a_byte_at_a_time_is_given_up(
+    workspace: Path, gateway: Perimeter, target: Memory
+) -> None:
+    # Each byte is within the read limit, and the whole answer is not.
+    gateway.rules.append(Rule("POST", drip=0.2))
+    limits = Limits(submission_read=1.0, submission_total=1.0)
+
+    async def run() -> tuple[CallToolResult, float]:
+        built = build_server(
+            load_settings(settings(workspace, gateway.url)), limits=limits
+        )
+        async with Client(built) as client:
+            started = anyio.current_time()
+            result = await client.call_tool(
+                "parse_document", {"file_path": "one-page.pdf"}
+            )
+            return result, anyio.current_time() - started
+
+    result, taken = anyio.run(run)
+
+    assert error(result).startswith(
+        "The submission's outcome is unknown (no whole answer within 1 s): a job "
+        "may exist on the target"
+    )
+    assert taken < 5
     assert len(gateway.made("POST")) == 1
     assert target.jobs == 1
 
@@ -522,6 +603,40 @@ class _Recording(httpx.AsyncHTTPTransport):
         return await super().handle_async_request(request)
 
 
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_nothing_for_this_machine_is_sent_to_the_environments_proxy(
+    workspace: Path,
+    target: Memory,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scheme: str,
+) -> None:
+    authority, context = _authority(tmp_path)
+    tls = context if scheme == "https" else None
+    changed = {"CA_FILE": str(authority)} if tls else {}
+    # A proxy that only listens: a connection to it waits to be accepted.
+    with socket.create_server(("127.0.0.1", 0)) as proxy:
+        address = f"http://127.0.0.1:{proxy.getsockname()[1]}"
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+            monkeypatch.setenv(name, address)
+            monkeypatch.setenv(name.lower(), address)
+        monkeypatch.delenv("NO_PROXY", raising=False)
+        monkeypatch.delenv("no_proxy", raising=False)
+        with perimeter(target.url, MODES["gateway"][1], tls=tls) as stand_in:
+            env = settings(workspace, stand_in.url, **changed)
+            [result] = parse(
+                workspace,
+                stand_in,
+                env=env,
+                limits=Limits(connect=2.0, submission_read=2.0, read=2.0),
+            ).results
+
+        proxy.settimeout(0)
+        with pytest.raises(BlockingIOError):
+            proxy.accept()
+    assert not result.is_error
+
+
 def test_each_request_has_its_time_limits(workspace: Path, gateway: Perimeter) -> None:
     transport = _Recording()
 
@@ -602,9 +717,22 @@ def test_a_cancelled_call_stops_polling_and_keeps_its_job(workspace: Path) -> No
     async def run(url: str, stand_in: Perimeter) -> None:
         built = build_server(load_settings(settings(workspace, url)), pacing=FAST)
         async with Client(built) as client:
-            # Cancelled while the submission waits for its answer.
-            with anyio.move_on_after(0.2):
-                await client.call_tool("parse_document", {"file_path": "one-page.pdf"})
+            waiting = anyio.CancelScope()
+
+            async def cancelled() -> None:
+                with waiting:
+                    await client.call_tool(
+                        "parse_document", {"file_path": "one-page.pdf"}
+                    )
+
+            async with anyio.create_task_group() as group:
+                group.start_soon(cancelled)
+                # Cancelled while the submission waits for its answer: only
+                # once the target has it.
+                with anyio.fail_after(10):
+                    while not stand_in.made("POST"):
+                        await anyio.sleep(0.01)
+                waiting.cancel()
             seen = len(stand_in.requests)
             await anyio.sleep(0.5)
             assert len(stand_in.requests) == seen
@@ -615,7 +743,7 @@ def test_a_cancelled_call_stops_polling_and_keeps_its_job(workspace: Path) -> No
 
     with memory(delay_before_end=1.0) as target:
         with perimeter(target.url) as stand_in:
-            stand_in.rules.append(Rule("POST", delay=0.5))
+            stand_in.rules.append(Rule("POST", delay=1.0))
             anyio.run(run, stand_in.url, stand_in)
 
             assert len(stand_in.made("POST")) == 1

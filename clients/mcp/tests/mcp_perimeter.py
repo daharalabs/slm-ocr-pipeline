@@ -32,8 +32,8 @@ class Request:
 @dataclass
 class Rule:
     """What happens to the next requests of ``method`` whose path ends as
-    ``suffix``: an answer of the perimeter's own, or the target's answer lost or
-    late."""
+    ``suffix``: an answer of the perimeter's own, or the target's answer lost,
+    late, or sent a byte at a time, ``drip`` seconds apart."""
 
     method: str
     suffix: str = ""
@@ -42,6 +42,7 @@ class Rule:
     headers: Mapping[str, str] = field(default_factory=dict[str, str])
     lose: bool = False
     delay: float = 0.0
+    drip: float = 0.0
     times: int = 1
 
 
@@ -105,6 +106,7 @@ class Perimeter:
             forwarded.status_code,
             forwarded.content,
             {"content-type": forwarded.headers["content-type"]},
+            drip=rule.drip if rule is not None else 0.0,
         )
 
 
@@ -113,6 +115,7 @@ def _respond(
     status: int,
     content: bytes,
     headers: Mapping[str, str],
+    drip: float = 0.0,
 ) -> None:
     try:
         handler.send_response(status)
@@ -120,7 +123,12 @@ def _respond(
             handler.send_header(name, value)
         handler.send_header("content-length", str(len(content)))
         handler.end_headers()
-        handler.wfile.write(content)
+        if not drip:
+            handler.wfile.write(content)
+        for byte in content if drip else b"":
+            time.sleep(drip)
+            handler.wfile.write(bytes([byte]))
+            handler.wfile.flush()
     except OSError:
         # The client stopped waiting.
         handler.close_connection = True
