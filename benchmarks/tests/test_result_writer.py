@@ -443,3 +443,23 @@ def test_a_home_directory_that_is_the_root_replaces_nothing(tmp_path: Path) -> N
     )
 
     assert (tmp_path / "log").read_text(encoding="utf-8") == "/etc/hosts"
+
+
+def test_a_write_that_fails_leaves_the_earlier_file_and_nothing_else(
+    accuracy_run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer = Writer(Secrets())
+    path = writer.write_result(result_of(accuracy_run), tmp_path)
+    earlier = path.read_bytes()
+    accuracy_run["elapsed"]["seconds"] = 6.0
+
+    def fail(self: Path, target: Path) -> Path:
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(Path, "replace", fail)
+
+    with pytest.raises(OSError, match="the disk is full"):
+        writer.write_result(result_of(accuracy_run), tmp_path)
+
+    assert path.read_bytes() == earlier
+    assert written_files(tmp_path) == [path]

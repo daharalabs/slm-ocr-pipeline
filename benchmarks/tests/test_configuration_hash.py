@@ -80,3 +80,11 @@ def test_where_the_weights_are_does_not_change_the_hash() -> None:
     moved = config().model_copy(update={"models_dir": Path("/elsewhere/models")})
 
     assert hash_of(config=moved) == hash_of()
+
+
+def test_the_order_labels_are_given_in_does_not_change_the_hash() -> None:
+    # A mapping keeps the order it was given in, and says the same in any.
+    one = config(layout={"label_score_thresholds": {"table": 0.4, "text": 0.5}})
+    other = config(layout={"label_score_thresholds": {"text": 0.5, "table": 0.4}})
+
+    assert hash_of(config=one) == hash_of(config=other)
