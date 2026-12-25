@@ -221,6 +221,31 @@ installs the locked environment and is in neither image.
 The worker's image also holds the weights of PP-DocLayoutV3 (above), fetched
 from their publisher when it is built.
 
+CI's `images` job builds both with BuildKit, by the Moby project, Apache
+License, Version 2.0: its official image, pulled from its publisher, run
+unmodified and not redistributed by the project, nothing in it being copied into
+the two images. It is allowed by the amendment of 2026-12-25 to docs/adr/0005 on
+BuildKit.
+
+    moby/buildkit:v0.35.2 at index digest
+    sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+
+Built on Alpine Linux 3.24. Among its Alpine packages are BusyBox 1.37.0,
+apk-tools, Git 2.54.1 and iptables, under the GNU General Public License,
+version 2; FUSE 3, under the GPL-2.0 and, for its library, the LGPL-2.1;
+util-linux's tools, under the GPL and the LGPL; XZ Utils, parts of which are
+under the GPL and the LGPL, among them its xzgrep, xzdiff, xzless and xzmore
+scripts, under the GPL-2.0 or later; musl, under the MIT License; OpenSSL, under
+the Apache License, Version 2.0; OpenSSH, under its BSD-style licences; and
+ca-certificates, under the MPL-2.0 and the MIT License. The libraries these
+programs link include libnftnl (GPL-2.0 or later) and libmnl (LGPL-2.1 or
+later), for iptables, and libidn2 and libunistring (GPL-2.0 or later, or
+LGPL-3.0 or later), under the libcurl that Git uses. Beside BuildKit's own
+programs it holds runc and the CNI plugins, each under the Apache License,
+Version 2.0, runc statically linked with libseccomp (LGPL-2.1); and QEMU's
+user-mode emulators, under the GPL-2.0, statically linked with GLib
+(LGPL-2.1), from the `buildkit/v10.2.3-66` release of tonistiigi/binfmt.
+
 ---
 
 The local engine of `just mac-engine` (scripts/mac_engine.py), for trying the
