@@ -303,7 +303,7 @@ Every digest is that of the multi-platform index, so it names the same image on 
 
 The `kubernetes` job of [`ci.yml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/.github/workflows/ci.yml), which `ci-ok` requires, runs `just kind-up`, builds the two images from the Actions cache, then runs `just kind-secrets`, `just kind-deploy` and `just kind-test` on GitHub's runner, and prints every pod's state and logs when one fails. The tests of the rendered manifests run in the Python job. On GitHub's runner the job took 18 min 12 s with [the job store's measurements](#measurements) and the tests on kind 7 min 51 s of it ([run of pull request #161](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51804205856/job/160154158143)).
 
-The tests on kind, with one API, one worker and one engine unless a test scales them:
+Most tests on kind run with [KEDA paused](#scaling), one API, one worker and one engine unless a test scales them:
 
 - [the contract suite](contract.md) runs against the API in the cluster, through `kubectl port-forward`, expecting `succeeded`, and leaves nothing in the job stream;
 - the engine is placed on the GPU node with one GPU, and a third engine stays pending for want of one; the rest run on the CPU node;
@@ -314,6 +314,13 @@ The tests on kind, with one API, one worker and one engine unless a test scales 
 - applying the overlay again leaves the replicas scaled by hand;
 - [the job store's own checks](#the-job-store), for which the workers are stopped.
 
-Each ends by checking that the job store refused neither program's user (`ACL LOG`), and that no container in the namespace has restarted; the job's log shows each test's restart counts.
+The [scaling](#scaling) tests run with KEDA scaling:
 
-The measurements take most of the job's time and their figures are [recorded here](#measurements), so it runs `just kind-measure`, which stops the workers while it measures, only when the job store's configuration or the code that measures it changes against the base (the files listed in the workflow's `MEASURED`), or when the workflow is started by hand (`workflow_dispatch`).
+- a job submitted to an idle cluster starts a worker and an engine and ends `succeeded`, and both go back to none within the cool-down and two polling intervals;
+- four jobs at once take the workers to their maximum of 2, with one engine throughout, and every job ends `succeeded`, is finished by one worker only and leaves nothing in the stream or the dead-letter stream;
+- a worker killed with SIGKILL while it holds the only job leaves a worker that takes the job back after `WORKER_CLAIM_IDLE`, longer than the cool-down, and finishes it;
+- with the job store stopped for longer than the cool-down, the workers and the engine keep their replicas, and scaling goes on once it is back.
+
+Each ends by checking that the job store refused no program's user (`ACL LOG`), `keda` among them in the scaling tests, and that no container in the namespace has restarted, but for the worker that a test kills; the job's log shows each test's restart counts.
+
+The measurements take most of the job's time and their figures are [recorded here](#measurements), so it runs `just kind-measure`, which pauses the scaling and stops the workers while it measures, only when the job store's configuration or the code that measures it changes against the base (the files listed in the workflow's `MEASURED`), or when the workflow is started by hand (`workflow_dispatch`).

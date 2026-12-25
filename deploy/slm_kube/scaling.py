@@ -42,4 +42,6 @@ def paused(replicas: int | None = None) -> Generator[None]:
     finally:
         _annotate(f"{key}-")
         _wait(*_OBJECTS, "--for=condition=Paused=false")
-        _wait(*_AUTOSCALERS, "--for=create")
+        # One at a time: a wait for several fails while two are still missing.
+        for autoscaler in _AUTOSCALERS:
+            _wait(autoscaler, "--for=create")
