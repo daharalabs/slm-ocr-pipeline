@@ -17,9 +17,8 @@ from slm_ocr_bench.omnidocbench_scorer import (
     IMAGE_TAG,
     EnvironmentScorer,
     ImageScorer,
-    ScoringError,
-    execute,
 )
+from slm_ocr_bench.scorer_environment import ScoringError, execute
 
 REPOSITORY = Path("/a/repository")
 ENVIRON = {

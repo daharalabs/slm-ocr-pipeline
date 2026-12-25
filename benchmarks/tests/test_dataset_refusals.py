@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from hub_support import REPOSITORY, REVISION, manifest_of, serve
+from slm_ocr_bench import datasets
 from slm_ocr_bench.datasets import (
     DatasetFile,
     DownloadError,
@@ -14,6 +15,7 @@ from slm_ocr_bench.datasets import (
     ManifestError,
     fetch,
     hub_client,
+    load_manifest,
 )
 
 FILES = {"README.md": b"a made-up dataset\n"}
@@ -230,3 +232,28 @@ def test_a_redirect_as_the_hub_makes_one_is_followed(tmp_path: Path) -> None:
         fetch(manifest_of(FILES), tmp_path, endpoint=hub.url)
 
     assert (tmp_path / "README.md").read_bytes() == FILES["README.md"]
+
+
+@pytest.mark.parametrize(
+    ("written", "said"),
+    [
+        (None, "cannot read the manifest"),
+        ('{"files": []}', "cannot read the manifest"),
+        (
+            Manifest(REPOSITORY, REVISION, (_FILE,)).to_json(),
+            "which is pinned",
+        ),
+    ],
+)
+def test_a_committed_manifest_that_is_not_the_pinned_datasets_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    written: str | None,
+    said: str,
+) -> None:
+    monkeypatch.setattr(datasets, "MANIFESTS", tmp_path)
+    if written is not None:
+        (tmp_path / "olmocrbench.json").write_text(written)
+
+    with pytest.raises(ManifestError, match=said):
+        load_manifest("olmocrbench")
