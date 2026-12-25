@@ -91,7 +91,12 @@ def start() -> None:
     machine fetches each image once."""
     for upstream in UPSTREAMS:
         name = container(upstream)
-        if _inspect(name) is None:
+        found = _inspect(name)
+        if found is not None and found["Config"]["Image"] != pins.REGISTRY_IMAGE:  # type: ignore[index]
+            # The pin moved: a new container on the same volume.
+            docker("rm", "--force", name)
+            found = None
+        if found is None:
             docker(
                 "run",
                 "--detach",

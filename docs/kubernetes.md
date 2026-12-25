@@ -130,7 +130,7 @@ Taken with `just kind-up`, `just kind-secrets`, `just kind-deploy` and `just kin
 
 Earlier runs of the unbounded case measured 1.42 to 1.53 × of anonymous memory and 6.1 to 7.6 × of volume. `memory.peak` counts the page cache of the append-only file, which the kernel reclaims under pressure.
 
-**Cluster up.** `just kind-up` took CLUSTER_UP.
+**Cluster up.** `just kind-up` took 636 s from nothing on this Mac: filling the registry 481 s over its network, creating the cluster 118 s with the node image's pull, and the platform 37 s. With the registry filled and the node image present it took 64 s.
 
 ## The pins under `deploy/`
 
