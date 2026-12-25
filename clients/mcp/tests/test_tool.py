@@ -11,6 +11,7 @@ from mcp import Client
 from mcp_types import CallToolResult
 
 from mcp_calls import DOCUMENTS, FAST, Called, call, texts
+from mcp_perimeter import Rule, perimeter
 from mcp_targets import Memory, environment, memory
 from slm_ocr_contract.outcomes import example_results
 from slm_ocr_mcp.server import build_server
@@ -27,6 +28,11 @@ def workspace(tmp_path: Path) -> Path:
 def example(outcome: str) -> dict[str, Any]:
     results: dict[str, bytes] = {**example_results()}
     return json.loads(results[outcome])
+
+
+def compact(value: object) -> str:
+    """``value`` as the tool writes it."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
 def parse(workspace: Path, target: Memory, *calls: dict[str, Any]) -> Called:
@@ -180,13 +186,13 @@ def test_the_cap_cuts_the_markdown_and_the_elements_with_a_note(
             env, {"file_path": "one-page.pdf", "include_elements": True}
         ).results
 
-    header, markdown, elements = texts(result)
+    # No room is left for the elements, not even for an empty array of them.
+    header, markdown = texts(result)
     assert markdown == expected["markdown"][:20]
     assert (
         f"Markdown cut: the first 20 of its {len(expected['markdown'])} characters "
         "are shown (SLM_OCR_MCP_MAX_CHARS)."
     ) in header
-    assert json.loads(elements) == []
     assert f"Elements cut: 0 of {len(expected['elements'])} are shown" in header
 
 
@@ -194,10 +200,9 @@ def test_the_cap_leaves_the_elements_the_room_that_the_markdown_leaves(
     workspace: Path,
 ) -> None:
     expected = example("succeeded")
-    first = json.dumps(
-        expected["elements"][0], ensure_ascii=False, separators=(",", ":")
-    )
-    room = len(expected["markdown"]) + len(first)
+    first = compact(expected["elements"][0])
+    # The array's two brackets count as the element does.
+    room = len(expected["markdown"]) + len(first) + 2
     with memory() as target:
         env = environment(str(workspace), target.url, MAX_CHARS=str(room))
         [result] = call(
@@ -209,6 +214,44 @@ def test_the_cap_leaves_the_elements_the_room_that_the_markdown_leaves(
     assert "Markdown cut" not in header
     assert json.loads(elements) == expected["elements"][:1]
     assert f"Elements cut: 1 of {len(expected['elements'])} are shown" in header
+
+
+@pytest.mark.parametrize(("short", "kept"), [(0, 2), (1, 1)])
+def test_the_cap_counts_the_arrays_brackets_and_commas(
+    workspace: Path, short: int, kept: int
+) -> None:
+    expected = example("succeeded")
+    two = compact(expected["elements"][:2])
+    room = len(expected["markdown"]) + len(two) - short
+    with memory() as target:
+        env = environment(str(workspace), target.url, MAX_CHARS=str(room))
+        [result] = call(
+            env, {"file_path": "one-page.pdf", "include_elements": True}
+        ).results
+
+    header, markdown, elements = texts(result)
+    assert len(markdown) + len(elements) <= room
+    assert json.loads(elements) == expected["elements"][:kept]
+    assert (
+        f"Elements cut: {kept} of {len(expected['elements'])} are shown; all of "
+        f"them are {len(compact(expected['elements']))} characters"
+    ) in header
+
+
+@pytest.mark.parametrize(("room", "shown"), [(1, []), (2, ["[]"])])
+def test_an_empty_array_of_elements_is_shown_only_within_the_cap(
+    workspace: Path, room: int, shown: list[str]
+) -> None:
+    body: dict[str, object] = {"markdown": "", "pages": [], "elements": []}
+    with memory() as target, perimeter(target.url) as stand_in:
+        stand_in.rules.append(Rule("GET", suffix="/result", status=200, body=body))
+        env = environment(str(workspace), stand_in.url, MAX_CHARS=str(room))
+        [result] = call(
+            env, {"file_path": "one-page.pdf", "include_elements": True}
+        ).results
+
+    assert not result.is_error
+    assert texts(result)[2:] == shown
 
 
 def test_the_cap_counts_the_failed_elements(workspace: Path) -> None:

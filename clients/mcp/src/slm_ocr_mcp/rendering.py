@@ -17,6 +17,11 @@ def _objects(value: object) -> list[dict[str, object]]:
     raise TargetError("The target's result is not one the tool can read.")
 
 
+def _array(elements: list[str]) -> str:
+    """The JSON array of ``elements``, each already JSON."""
+    return f"[{','.join(elements)}]"
+
+
 def render(
     job_id: str,
     status: str,
@@ -27,8 +32,9 @@ def render(
     secrets: Sequence[str],
 ) -> list[str]:
     """The summary, the Markdown and, with ``include_elements``, the elements as
-    JSON. The Markdown, the list of failed elements and the elements together
-    hold at most ``max_chars`` characters, and the summary says what was cut.
+    a JSON array. The Markdown, the lines of the failed elements and the array
+    together hold at most ``max_chars`` characters, and the summary says what was
+    cut; with no room for an empty array, there is none.
     None of ``secrets`` is in any of them, whole or cut."""
     markdown = result.get("markdown")
     if not isinstance(markdown, str):
@@ -76,15 +82,20 @@ def render(
             for element in elements
         ]
         kept: list[str] = []
+        # The array's brackets count, and each comma.
+        length = len("[]")
         for element in written:
-            if len(element) > room:
+            longer = length + len(element) + (1 if kept else 0)
+            if longer > room:
                 break
             kept.append(element)
-            room -= len(element)
+            length = longer
         if len(kept) < len(written):
             summary.append(
                 f"Elements cut: {len(kept)} of {len(written)} are shown; all of them "
-                f"are {sum(map(len, written))} characters (SLM_OCR_MCP_MAX_CHARS)."
+                f"are {len(_array(written))} characters (SLM_OCR_MCP_MAX_CHARS)."
             )
-        blocks.append(f"[{','.join(kept)}]")
+        # Without room for its brackets, there is no array.
+        if length <= room:
+            blocks.append(_array(kept))
     return ["\n".join(summary), *blocks]
