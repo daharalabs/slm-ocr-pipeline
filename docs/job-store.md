@@ -6,7 +6,7 @@ Two programs follow this page: the [API](api.md), in Rust, and the [worker](work
 
 The store is one server. Its transactions and scripts span several keys, which Redis Cluster would put in different slots.
 
-The server of [`compose.yaml`](../compose.yaml), for local work and tests, has no password. Only the host's loopback interface has its port published, but it is on Docker's default bridge, so any other container on that bridge can reach it at the container's address. Authentication on the cluster's server comes in milestone 9.
+The server of [`compose.yaml`](../compose.yaml), for local work and tests, has no password. Only the host's loopback interface has its port published, but it is on Docker's default bridge, so any other container on that bridge can reach it at the container's address. The [cluster's server](kubernetes.md#the-job-store) has the default user off and [a user for each program](kubernetes.md#users), with only the commands and keys it needs.
 
 ## Keys
 
@@ -219,7 +219,7 @@ The client itself retries nothing: the worker decides.
 
 ## Memory
 
-The server has a `maxmemory` limit and the `noeviction` policy, so that a full server refuses a write instead of dropping a job, a document or a result. The API answers a refused write with 503 `service_unavailable`. In [`compose.yaml`](../compose.yaml) the limit is 512 MiB, or `SLM_OCR_VALKEY_MAXMEMORY`; the cluster's server gets its limit in milestone 9.
+The server has a `maxmemory` limit and the `noeviction` policy, so that a full server refuses a write instead of dropping a job, a document or a result. The API answers a refused write with 503 `service_unavailable`. In [`compose.yaml`](../compose.yaml) the limit is 512 MiB, or `SLM_OCR_VALKEY_MAXMEMORY`; on the cluster it is [sized for each overlay](kubernetes.md#sizing), 512 MiB on kind and 13 GiB in production.
 
 A server that is filling up must still be able to drain, which needs two things:
 
@@ -228,7 +228,7 @@ A server that is filling up must still be able to drain, which needs two things:
 
 The mark is a margin, not a guarantee. Between two readings the API does not see what other processes write, nor, at a reading, a document still on its way. Workers' results and connections' buffers take memory too.
 
-With a `maxmemory` of 0 the server has no limit, and the check is off. Compose always sets a limit, and so must the cluster's server (milestone 9).
+With a `maxmemory` of 0 the server has no limit, and the check is off. Compose always sets a limit, and so do the cluster's overlays.
 
 ### Unfinished jobs are limited
 
@@ -260,7 +260,7 @@ The margin that the mark leaves has to hold a result for every job that can be u
 | `API_REDIS_HIGH_WATER` | 0.8 | 0.8 |
 | `maxmemory` | at least 13,200 MiB, about 13 GiB | 512 MiB, a margin of 102.4 MiB |
 
-The defaults do not fit Compose's 512 MiB, so what runs against it sets smaller values: `just serve-api` sets the two of the API, and a worker run against the same server needs that `WORKER_MAX_RESULT_BYTES`. The stand-in worker has no such setting: it writes the [example results](../contracts/examples/valid/), each a few kilobytes. Milestone 9 sizes the cluster's `maxmemory`, limit and result cap by the same arithmetic.
+The defaults do not fit Compose's 512 MiB, so what runs against it sets smaller values: `just serve-api` sets the two of the API, and a worker run against the same server needs that `WORKER_MAX_RESULT_BYTES`. The stand-in worker has no such setting: it writes the [example results](../contracts/examples/valid/), each a few kilobytes. [The cluster's overlays](kubernetes.md#sizing) size their `maxmemory`, limit and result cap by the same arithmetic.
 
 CI's [`contract-api`](contract.md#the-api-and-the-worker) job runs six APIs, each with a worker, on one server, so their margins add up: `API_MAX_UNFINISHED` 100, above the jobs the suite or a Schemathesis run leaves unfinished, `API_MAX_SUBMISSIONS` 8 and `WORKER_MAX_RESULT_BYTES` 2 MiB need 6 × (100 + 8) × 2 MiB × 1.25 = 1,620 MiB, and the job gives the server a `maxmemory` of 8 GiB, a margin of 1,638 MiB. That is a limit, not memory set aside.
 

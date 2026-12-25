@@ -1,0 +1,28 @@
+# The shape of a real cluster (C91). Its Secrets are named and not made here: the
+# operator creates them (docs/kubernetes.md, "The job store's users").
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: slm-ocr
+resources:
+  - namespace.yaml
+  - ../../base
+patches:
+  - path: valkey-size.yaml
+    target:
+      kind: StatefulSet
+      name: valkey
+configMapGenerator:
+  - name: valkey-config
+    behavior: merge
+    files:
+      - size.conf
+  - name: api-config
+    literals:
+      - API_MAX_UNFINISHED=100
+      - API_MAX_SUBMISSIONS=16
+    options:
+      annotations:
+        slm-ocr.dev/api-replicas: "2"
+  - name: worker-config
+    literals:
+      - WORKER_MAX_RESULT_BYTES=16777216

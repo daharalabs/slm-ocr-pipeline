@@ -1,0 +1,29 @@
+# The Prometheus Operator v0.96.0 from its release bundle, in `monitoring`, and
+# one Prometheus (C106), every image by digest.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+resources:
+  - namespace.yaml
+  - downloads/prometheus-operator-v0.96.0.yaml
+  - prometheus.yaml
+  - prometheus-account.yaml
+  - prometheus-role.yaml
+  - prometheus-binding.yaml
+images:
+  - name: quay.io/prometheus-operator/prometheus-operator
+    newTag: v0.96.0
+    digest: sha256:a723905fc35f36f63aad2cfbf2487d284fc0f5250ab64995581798a4750aabb0
+patches:
+  # The reloader that the operator adds beside Prometheus is named in an
+  # argument, which `images` does not reach. The test fails on a new version.
+  - target:
+      kind: Deployment
+      name: prometheus-operator
+    patch: |-
+      - op: test
+        path: /spec/template/spec/containers/0/args/1
+        value: --prometheus-config-reloader=quay.io/prometheus-operator/prometheus-config-reloader:v0.96.0
+      - op: replace
+        path: /spec/template/spec/containers/0/args/1
+        value: --prometheus-config-reloader=quay.io/prometheus-operator/prometheus-config-reloader:v0.96.0@sha256:02d6d5a3370df886addab82bc6c117c7b103899964e886d919a12bdd3a775a2d

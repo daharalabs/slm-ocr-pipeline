@@ -1,0 +1,42 @@
+"""The overlays rendered once, and the kind cluster for the tests marked
+``kubernetes``.
+
+The render tests need ``kubectl``; without it they are skipped, or fail with
+``SLM_OCR_REQUIRE_KUBECTL=1``, as in CI. The tests on kind change the cluster's
+job store, so they run only when asked for, with ``SLM_OCR_REQUIRE_KIND=1``
+(``just kind-test``), and then fail rather than skip.
+"""
+
+import os
+from pathlib import Path
+
+import pytest
+
+from slm_kube import kind_secrets, manifests, tools
+from slm_kube.manifests import Manifests
+
+OVERLAYS = Path(__file__).resolve().parents[1] / "kubernetes" / "overlays"
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    if os.environ.get("SLM_OCR_REQUIRE_KIND") == "1":
+        return
+    skip = pytest.mark.skip(
+        reason="changes the kind cluster's job store; run with just kind-test"
+    )
+    for item in items:
+        if item.get_closest_marker("kubernetes"):
+            item.add_marker(skip)
+
+
+@pytest.fixture(scope="session")
+def rendered() -> dict[str, Manifests]:
+    """Both overlays, after writing the kind overlay's ignored files with the
+    script that ``just kind-secrets`` runs."""
+    if tools.find_kubectl() is None:
+        message = "kubectl is not installed, so the overlays cannot be rendered"
+        if os.environ.get("SLM_OCR_REQUIRE_KUBECTL") == "1":
+            pytest.fail(f"{message} (SLM_OCR_REQUIRE_KUBECTL=1)", pytrace=False)
+        pytest.skip(message)
+    kind_secrets.write(OVERLAYS / "kind" / "secrets")
+    return {name: manifests.render(OVERLAYS / name) for name in ("kind", "production")}
