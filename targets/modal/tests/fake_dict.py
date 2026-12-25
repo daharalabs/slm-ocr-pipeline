@@ -3,7 +3,8 @@
 ``put`` answers whether it wrote, which ``skip_if_exists`` can prevent; ``get``
 answers its default for a key that is not there; ``pop`` raises ``KeyError``
 for one when it is given no default; and an operation on the real Dict that
-fails raises one of ``modal.exception``. It is stricter in one way: it refuses a
+fails raises one of ``modal.exception``, or what the client's transport raised,
+which it does not always turn into one of those. It is stricter in one way: it refuses a
 value that is not a ``str`` or ``bytes``, which the target never stores (C174),
 though the real Dict would pickle it.
 """

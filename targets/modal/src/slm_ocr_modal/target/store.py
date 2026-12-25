@@ -14,7 +14,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol
 
 from modal.exception import DeserializationError
-from modal.exception import Error as ModalError
 from pydantic import ValidationError
 
 from slm_ocr_modal.target.jobs import JobError, JobRecord, JobStatus
@@ -28,7 +27,7 @@ RESULT_LIMIT = 16 * 1024**2
 # The most parts a value can have.
 _MOST_PARTS = -(-max(DOCUMENT_LIMIT, RESULT_LIMIT) // PART_SIZE)
 # Every count of parts that a value can be stored under, as the text of it.
-_COUNTS: dict[object, int] = {str(n): n for n in range(1, _MOST_PARTS + 1)}
+_COUNTS: dict[str, int] = {str(n): n for n in range(1, _MOST_PARTS + 1)}
 # The API's default TTL of a job (``API_JOB_TTL``).
 JOB_TTL = timedelta(hours=24)
 
@@ -79,7 +78,11 @@ def _failures() -> Generator[None]:
         yield
     except DeserializationError as error:
         raise UnreadableError("a value cannot be deserialised") from error
-    except (ModalError, OSError) as error:
+    # Every other failure, not `modal.exception.Error` alone: the client also
+    # lets out what its transport raised, as `grpclib`'s
+    # `StreamTerminatedError` for a lost connection, from a call's last attempt
+    # and from `keys()`, a stream that it does not retry.
+    except Exception as error:
         raise StoreUnavailableError("the Dict did not answer") from error
 
 
@@ -193,7 +196,8 @@ class Store:
         status: Literal[JobStatus.SUCCEEDED, JobStatus.PARTIAL],
         result: bytes,
     ) -> JobRecord | None:
-        """Writes the result, then the ending, then deletes the document."""
+        """Writes the result, then the ending, then deletes the document, which
+        is not raised when it fails: the job has ended."""
         _check_size(result, RESULT_LIMIT)
         record = self._record(job_id)
         if record is None:
@@ -201,18 +205,18 @@ class Store:
         record = record.moved_to(status, at=self._clock(), ttl=self._ttl)
         self._write_value(f"result:{job_id}", result)
         self._write_record(job_id, record)
-        self._delete_value(f"document:{job_id}")
+        self._drop_document(job_id)
         return record
 
     def fail(self, job_id: str, message: str) -> JobRecord | None:
         """Ends the job `failed` for the reason ``message``, which its client
-        reads, and deletes the document."""
+        reads, and deletes the document, as ``finish_with_result`` does."""
         record = self._record(job_id)
         if record is None:
             return None
         record = self._failed(record, message)
         self._write_record(job_id, record)
-        self._delete_value(f"document:{job_id}")
+        self._drop_document(job_id)
         return record
 
     # The backstop: a reader that has seen the call of an unfinished job end.
@@ -220,14 +224,20 @@ class Store:
     def claim_ending(self, job_id: str, message: str) -> JobRecord | None:
         """Ends the job `failed` for ``message``, unless an ending was claimed
         before this one, which then stands. Answers the job's record as it now
-        is, or None when the job is gone.
+        is, or None when the job is gone. A job past its expiry is gone: it is
+        deleted, not ended.
 
         Call it only once the job's call has been seen to have ended: nothing
         then writes the record but this, so the ending claimed is copied to it.
         """
         # Read again: `parse` may have ended the job since the caller's read.
         record = self._record(job_id)
-        if record is None or record.status.finished:
+        if record is None:
+            return None
+        if record.expired(self._clock()):
+            self.delete(job_id)
+            return None
+        if record.status.finished:
             return record
         self._dictionary.put(
             f"ending:{job_id}",
@@ -238,7 +248,12 @@ class Store:
         if ending is None:
             return None
         self._write_record(job_id, ending)
-        self._delete_value(f"document:{job_id}")
+        # The job may have expired since it was read, and a sweep that saw that
+        # have deleted it before the two writes above, which would bring it back.
+        if record.expired(self._clock()):
+            self.delete(job_id)
+            return None
+        self._drop_document(job_id)
         return ending
 
     # What anyone reads.
@@ -286,8 +301,11 @@ class Store:
         self._dictionary.pop(_record_key(job_id), None)
 
     def expired(self) -> list[str]:
-        """The IDs of the jobs past their expiry, finished or not. A record that
-        cannot be read is logged and left to the Dict's own expiry."""
+        """The IDs of the jobs past their expiry, finished or not.
+
+        A record that cannot be read is logged and left where it is, until the
+        session's Dict is deleted: each listing reads it, so the Dict's expiry
+        of an entry that nothing reads never comes for it."""
         now = self._clock()
         expired: list[str] = []
         for key in self._dictionary.all_keys():
@@ -319,6 +337,17 @@ class Store:
     def _write_record(self, job_id: str, record: JobRecord) -> None:
         self._dictionary.put(_record_key(job_id), record.to_json())
 
+    def _drop_document(self, job_id: str) -> None:
+        """Deletes the document of a job whose ending is written. A failure is
+        logged, not raised: the ending stands, a caller could not write it again,
+        and the document stays until the job is deleted."""
+        try:
+            self._delete_value(f"document:{job_id}")
+        except StoreError as error:
+            # The failure's type alone: nothing of what the job holds.
+            cause = type(error.__cause__).__name__
+            _logger.warning("job %s: its document was not deleted: %s", job_id, cause)
+
     def _failed(self, record: JobRecord, message: str) -> JobRecord:
         return record.moved_to(
             JobStatus.FAILED,
@@ -343,7 +372,7 @@ class Store:
         value = self._dictionary.get(key)
         if value is None or isinstance(value, bytes):
             return value
-        if value not in _COUNTS:
+        if not isinstance(value, str) or value not in _COUNTS:
             raise UnreadableError(f"{key} holds neither a value nor a count of parts")
         parts: list[bytes] = []
         for n in range(_COUNTS[value]):

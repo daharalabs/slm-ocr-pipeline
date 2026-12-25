@@ -1,13 +1,15 @@
 """The store: what each process writes to it, what is read back and what expires."""
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import modal
 import modal.exception
 import pytest
+from grpclib.exceptions import StreamTerminatedError
+from h2.exceptions import ProtocolError
 
 from fake_dict import FakeDict
 from slm_ocr_modal.target.jobs import (
@@ -408,8 +410,22 @@ def test_deleting_takes_the_record_last(
 
     store.delete(JOB)
 
-    # A deletion cut short leaves the record, so it is made again.
-    assert fake.popped[-1] == f"job:{JOB}"
+    # A deletion cut short leaves the record, so it is made again: it is popped
+    # once, after every other key.
+    assert fake.popped.index(f"job:{JOB}") == len(fake.popped) - 1
+
+
+@pytest.mark.parametrize("kind", ["document", "result"])
+def test_deleting_takes_a_values_count_before_its_parts(
+    store: Store, fake: FakeDict, kind: str
+) -> None:
+    store.create(JOB)
+
+    store.delete(JOB)
+
+    # So that no count is left naming parts that have gone.
+    popped = [key for key in fake.popped if key.startswith(f"{kind}:")]
+    assert popped[0] == f"{kind}:{JOB}"
 
 
 def test_the_expired_jobs_are_listed(
@@ -528,6 +544,105 @@ def test_a_claim_on_a_job_deleted_under_it_writes_no_record(
 
     assert store.claim_ending(JOB, "the call was lost") is None
 
+    assert fake.values == {}
+
+
+@pytest.mark.parametrize("finished", [False, True])
+def test_a_claim_on_an_expired_job_deletes_it(
+    store: Store, clock: Clock, fake: FakeDict, finished: bool
+) -> None:
+    _running(store, clock)
+    if finished:
+        _finish(store, JobStatus.SUCCEEDED)
+    clock.pass_time(DAY + timedelta(hours=6))
+    fake.written.clear()
+
+    assert store.claim_ending(JOB, "the call was lost") is None
+
+    # Deleted, not ended and given another day.
+    assert fake.written == []
+    assert fake.values == {}
+
+
+@pytest.mark.parametrize(
+    ("hook", "moment"),
+    [
+        ("before_put", f"ending:{JOB}"),
+        ("before_get", f"ending:{JOB}"),
+        ("before_put", f"job:{JOB}"),
+    ],
+)
+def test_a_claim_that_a_sweep_deletes_under_leaves_no_key(
+    store: Store, clock: Clock, fake: FakeDict, hook: str, moment: str
+) -> None:
+    """The job expires while it is being claimed, and a sweep that sees that
+    deletes it between two of the claim's operations."""
+    _running(store, clock)
+
+    def nothing(key: str) -> None:
+        pass
+
+    def sweep(key: str) -> None:
+        if key == moment:
+            setattr(fake, hook, nothing)
+            clock.pass_time(DAY)
+            store.delete(JOB)
+
+    setattr(fake, hook, sweep)
+
+    assert store.claim_ending(JOB, "the call was lost") is None
+
+    assert fake.values == {}
+
+
+ENDINGS: list[Callable[[Store], JobRecord | None]] = [
+    lambda store: store.finish_with_result(JOB, JobStatus.SUCCEEDED, b"{}"),
+    lambda store: store.fail(JOB, "it failed"),
+    lambda store: store.claim_ending(JOB, "the call was lost"),
+]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        StreamTerminatedError("Connection lost"),
+        modal.exception.DeserializationError("Failed to deserialize"),
+    ],
+)
+@pytest.mark.parametrize("end", ENDINGS, ids=["finish", "fail", "claim"])
+def test_an_ending_stands_when_its_document_cannot_be_deleted(
+    store: Store,
+    clock: Clock,
+    fake: FakeDict,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    end: Callable[[Store], JobRecord | None],
+    failure: Exception,
+) -> None:
+    _running(store, clock)
+    pop = fake.pop
+
+    def keep_the_document(key: str, default: object) -> object:
+        if key.startswith("document:"):
+            raise failure
+        return pop(key, default)
+
+    monkeypatch.setattr(fake, "pop", keep_the_document)
+
+    with caplog.at_level(logging.WARNING):
+        ended = end(store)
+
+    assert ended is not None
+    assert ended.status.finished
+    assert store.read(JOB) == ended
+    [logged] = caplog.records
+    assert JOB in logged.getMessage()
+    assert "%PDF" not in caplog.text
+
+    # The document stays until the job is deleted.
+    assert store.read_document(JOB) == b"%PDF-1.7 ..."
+    monkeypatch.setattr(fake, "pop", pop)
+    store.delete(JOB)
     assert fake.values == {}
 
 
@@ -678,6 +793,13 @@ def test_a_dictionary_that_fails_makes_the_store_unavailable(
     assert raised.value.__cause__ is fake.failure
 
 
+# A call, and a stream.
+A_CALL_AND_A_STREAM: list[Callable[[Store], object]] = [
+    lambda store: store.create(JOB),
+    lambda store: store.expired(),
+]
+
+
 @pytest.mark.parametrize(
     "failure",
     [
@@ -685,15 +807,40 @@ def test_a_dictionary_that_fails_makes_the_store_unavailable(
         modal.exception.NotFoundError("no such Dict"),
         modal.exception.RequestSizeError("Dict.put request is too large"),
         OSError("reset"),
+        # What the client lets out that is not its own: a lost connection, the
+        # last attempt of a call or a stream, which is not retried.
+        StreamTerminatedError("Connection lost"),
+        ProtocolError("Invalid input ConnectionInputs.SEND_HEADERS"),
+        # grpclib's own failure on a connection that closed under a call.
+        AttributeError("'NoneType' object has no attribute '_write_appdata'"),
     ],
 )
+@pytest.mark.parametrize("operation", A_CALL_AND_A_STREAM, ids=["create", "expired"])
 def test_every_failure_of_the_client_makes_the_store_unavailable(
-    store: Store, fake: FakeDict, failure: Exception
+    store: Store,
+    fake: FakeDict,
+    operation: Callable[[Store], object],
+    failure: Exception,
 ) -> None:
     fake.failure = failure
 
+    with pytest.raises(StoreUnavailableError) as raised:
+        operation(store)
+
+    assert raised.value.__cause__ is failure
+
+
+def test_a_listing_of_the_keys_cut_part_of_the_way_makes_the_store_unavailable(
+    store: Store, fake: FakeDict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def cut() -> Iterator[object]:
+        yield f"job:{JOB}"
+        raise StreamTerminatedError("Stream reset by remote party")
+
+    monkeypatch.setattr(fake, "keys", cut)
+
     with pytest.raises(StoreUnavailableError):
-        store.create(JOB)
+        store.expired()
 
 
 def test_a_value_the_client_cannot_read_is_unreadable(
@@ -731,6 +878,19 @@ def test_a_count_of_parts_that_no_value_has_is_unreadable(
     store: Store, fake: FakeDict, count: str
 ) -> None:
     fake.values[f"result:{JOB}"] = count
+
+    with pytest.raises(UnreadableError):
+        store.read_result(JOB)
+
+
+@pytest.mark.parametrize("value", [1, ["1"], {"1": 1}])
+def test_a_value_that_is_neither_bytes_nor_a_count_is_unreadable(
+    store: Store, fake: FakeDict, monkeypatch: pytest.MonkeyPatch, value: object
+) -> None:
+    def get(key: str) -> object:
+        return value
+
+    monkeypatch.setattr(fake, "get", get)
 
     with pytest.raises(UnreadableError):
         store.read_result(JOB)
