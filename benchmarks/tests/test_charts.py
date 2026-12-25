@@ -400,6 +400,8 @@ def test_the_concurrency_64_run_is_in_the_throughput_table(root: Path) -> None:
     assert draw(root) == 0
 
     table = section(page(root), "### Throughput and engine cost")
+    # The pipeline's concurrency counts requests, not pages.
+    assert "| Recognition requests in flight, at most |" in table
     assert f"](../results/{OURS_32})" in row(table, "concurrency 32")
     at_64 = row(table, "concurrency 64")
     assert f"](../results/{OURS_64})" in at_64

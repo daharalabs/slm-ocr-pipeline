@@ -8,10 +8,10 @@ to the results.
 
 A **point** is one system on one engine and recogniser revision: its accuracy
 from its OmniDocBench accuracy run, its engine cost from its throughput run
-with 32 pages in flight at most, our pipeline's concurrency and the SDK's
-``max_workers``. A diagnostic run, or one without the figure, gives no point. A run is
-retired by moving its file into a ``superseded/`` folder beside it, where it is
-not read.
+with 32 recognition requests in flight at most, our pipeline's concurrency and
+the SDK's ``max_workers``. A diagnostic run, or one without the figure, gives
+no point. A run is retired by moving its file into a ``superseded/`` folder
+beside it, where it is not read.
 
 The generator refuses, naming the file, a file that is not a valid result file,
 one whose engine is not ``modal``, one of a benchmark it does not know, and an
@@ -53,7 +53,8 @@ _OTHER_FORMATS = frozenset({"cold-start", "schema", "smoke"})
 _CHARTED = "omnidocbench"
 _BENCHMARKS = {_CHARTED: "OmniDocBench", "olmocr-bench": "olmOCR-bench"}
 
-# Pages in flight of the runs the chart's costs come from (C122).
+# Recognition requests in flight, at most, of the runs the chart's costs come from
+# (C122).
 _CHARTED_IN_FLIGHT = 32
 
 
@@ -249,8 +250,8 @@ def _may_stand_beside(run: Run, figure: Published) -> None:
 
 
 def _in_flight(result: ResultFile, measured: Throughput) -> int | None:
-    """The most pages a throughput run's system kept in flight, by the bound its
-    kind of system has."""
+    """The most recognition requests a throughput run's system kept in flight, by
+    the bound its kind of system has."""
     if result.system.kind == "pipeline":
         return measured.concurrency
     return measured.max_workers
@@ -843,7 +844,7 @@ def _points_section(report: Report) -> list[str]:
             *out,
             "No point yet: a point needs a system's OmniDocBench accuracy run, with "
             f"an overall score, and its throughput run with {_CHARTED_IN_FLIGHT} "
-            "pages in flight.",
+            "recognition requests in flight at most.",
             "",
         ]
     names = _point_names(report.points)
@@ -1087,7 +1088,7 @@ def _throughput_section(report: Report) -> list[str]:
     return out + _table(
         (
             "System",
-            "Pages in flight",
+            "Recognition requests in flight, at most",
             "Pages per second",
             "Window",
             "Engine cost per 1,000 pages, at requests",

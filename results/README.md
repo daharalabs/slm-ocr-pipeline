@@ -19,7 +19,7 @@ The day is the one the run started on, in the time zone of its `started_at`. `ju
 
 ## Retiring a run
 
-A point of the chart is one system on one engine and recogniser revision, and takes one accuracy run and one throughput run with 32 requests in flight. When such a run is made again on the same engine and recogniser revision, as after a new release, move the older file, unchanged, into a `superseded/` folder beside it (`git mv`). The generator reads only `results/<benchmark>/<system>/*.json`, so a retired run is in no chart or table, and it stays here as what it was. A run is never marked as a diagnostic to take it off the chart.
+A point of the chart is one system on one engine and recogniser revision, and takes one accuracy run and one throughput run with 32 recognition requests in flight at most. When such a run is made again on the same engine and recogniser revision, as after a new release, move the older file, unchanged, into a `superseded/` folder beside it (`git mv`). The generator reads only `results/<benchmark>/<system>/*.json`, so a retired run is in no chart or table, and it stays here as what it was. A run is never marked as a diagnostic to take it off the chart.
 
 A run on another engine or recogniser revision retires nothing: once it has both its runs it is a point of its own.
 
