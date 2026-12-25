@@ -33,6 +33,7 @@ from slm_ocr_bench.pages import (
     drive,
     records_of,
     runs_directory,
+    sha256,
 )
 
 HASH = "1" * 64
@@ -279,6 +280,60 @@ def test_a_retried_page_is_given_up_after_three_runs(
     assert record.message is not None
     assert "500" in record.message
     assert (tmp_path / "run" / "predictions" / "red.md").read_bytes() == b""
+
+
+class _SecondRefused(Engine):
+    """Reads a red image and refuses a blue one."""
+
+    async def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/health":
+            return await super().__call__(request)
+        content = json.loads(request.content)["messages"][0]["content"]
+        data = base64.b64decode(content[0]["image_url"]["url"].partition(",")[2])
+        with Image.open(BytesIO(data)) as image:
+            pixel = image.convert("RGB").getpixel((0, 0))
+        assert isinstance(pixel, tuple)
+        if pixel[2] > pixel[0]:
+            return httpx.Response(400)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "Read."}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            },
+        )
+
+
+def _red_then_blue() -> bytes:
+    buffer = BytesIO()
+    Image.new("RGB", (64, 64), "red").save(
+        buffer,
+        format="PDF",
+        save_all=True,
+        append_images=[Image.new("RGB", (64, 64), "blue")],
+    )
+    return buffer.getvalue()
+
+
+def test_a_partial_page_given_up_keeps_the_markdown_it_has(
+    documents: Path, tmp_path: Path
+) -> None:
+    # A document of two pages, of which the engine always refuses the second.
+    path = documents / "two.pdf"
+    path.write_bytes(_red_then_blue())
+    pages = [Page("two.pdf", path, "two.md")]
+
+    for _ in range(3):
+        run(_SecondRefused(), pages, tmp_path / "run")
+
+    (record,) = RunDirectory(tmp_path / "run").records()
+    assert (record.terminal, record.kind) == (True, "retries_exhausted")
+    assert (record.outcome, record.exit_code) == ("failed", 3)
+    prediction = (tmp_path / "run" / "predictions" / "two.md").read_text("utf-8")
+    # What `slm-ocr parse` writes: the page it read, and a comment in place of
+    # the one it did not (C117).
+    assert prediction.startswith("Read.\n\n<!-- ")
+    assert record.prediction_sha256 == sha256(prediction.encode())
 
 
 def test_a_page_read_after_it_was_retried_keeps_that_it_was(

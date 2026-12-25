@@ -546,10 +546,10 @@ class _Driving:
         record = record.model_copy(update=update)
         prediction = None
         if record.terminal:
-            # A page given up on predicts nothing, as a failed parse does.
-            prediction = (
-                b"" if record.kind == "retries_exhausted" else attempt.prediction
-            )
+            # A page given up on keeps its last outcome (C118), so it predicts
+            # what `slm-ocr parse` would write of it (C117): nothing if the parse
+            # failed as a whole.
+            prediction = attempt.prediction
             digest = hashlib.sha256(prediction).hexdigest()
             record = record.model_copy(update={"prediction_sha256": digest})
         self.run.write(attempt.page, record, prediction)
