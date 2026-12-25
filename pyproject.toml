@@ -150,6 +150,9 @@ markers = [
 ]
 addopts = [
   "--import-mode=importlib",
+  # core/tests/onnx_runtime_off.py: no test runs with ONNX Runtime's telemetry.
+  "-p",
+  "onnx_runtime_off",
   "--strict-markers",
   "--strict-config",
   # Say why a test was skipped.

@@ -6,7 +6,8 @@ y0, x1, y1, order]``, with the box in the page image's pixels and ``order`` the
 guess's place in the reading order. Thresholds and the removal of duplicate and
 nested boxes are ``slm_ocr.pipeline.layout``'s.
 
-ONNX Runtime is reached through this module only.
+ONNX Runtime is reached through this module only: it is the one place that
+imports it, and what needs the module itself takes it from here.
 """
 
 import os
@@ -32,7 +33,8 @@ _started_with_telemetry = "onnxruntime" in sys.modules and os.environ.get(
 ).strip().lower() not in {"1", "true", "yes", "on", "y"}  # What it takes as true.
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
-import onnxruntime  # noqa: E402 - only once the variable is set
+# Only once the variable is set. The alias exports it.
+import onnxruntime as onnxruntime  # noqa: E402
 
 if _started_with_telemetry:
     warnings.warn(
