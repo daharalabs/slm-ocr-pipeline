@@ -87,6 +87,9 @@ class Run(_Part):
     id: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
     kind: Literal["accuracy", "throughput"]
     commands: Annotated[tuple[_Text, ...], Field(min_length=1)]
+    harness_commit: _Commit
+    """This repository's commit the run was made from, whatever system ran: a
+    baseline's figures depend on its driver and settings too."""
     started_at: AwareDatetime
     ended_at: AwareDatetime
     diagnostic: _Text | None = _optional()
@@ -141,6 +144,7 @@ class BaselineSystem(_Part):
     kind: Literal["baseline"]
     name: _Slug
     version: _Text
+    layout_model_revision: _Text | None = _optional()
     configuration: _Configuration
 
 

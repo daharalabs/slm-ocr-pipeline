@@ -22,6 +22,7 @@ def _run(kind: str) -> dict[str, Any]:
         "id": "0a1b2c3d",
         "kind": kind,
         "commands": ["slm-ocr-bench omnidocbench"],
+        "harness_commit": _COMMIT,
         "started_at": "2027-01-05T10:00:00Z",
         "ended_at": "2027-01-05T11:00:00Z",
     }
@@ -138,6 +139,7 @@ def throughput_run() -> dict[str, Any]:
             "kind": "baseline",
             "name": "glmocr",
             "version": "0.1.5",
+            "layout_model_revision": _COMMIT,
             "configuration": {"pipeline": {"max_workers": 32}},
         },
         "engine": _engine(),

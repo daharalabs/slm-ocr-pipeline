@@ -206,6 +206,7 @@ def _set(*path: str) -> Callable[[object], Change]:
         _set("system", "name")("a/b"),
         _set("system", "kind")("other"),
         _set("system", "commit")("main"),
+        _set("run", "harness_commit")("main"),
         _set("engine", "image_digest")("latest"),
         _set("predictions_sha256")("abc"),
         _set("scores", "overall", "value")("1.0"),
@@ -233,3 +234,15 @@ def test_a_throughput_run_states_one_of_its_two_bounds_on_pages_in_flight(
     del throughput_run["throughput"]["concurrency"]
     del throughput_run["throughput"]["max_workers"]
     refused_by_both(throughput_run, schema)
+
+
+@pytest.mark.parametrize("run", ["accuracy_run", "throughput_run"])
+def test_every_run_names_the_commit_of_this_repository_that_ran_it(
+    run: str, request: pytest.FixtureRequest, schema: Validator
+) -> None:
+    # A baseline's figures depend on this repository too: its driver, the
+    # engine's settings and the price table.
+    document: Run = request.getfixturevalue(run)
+    del document["run"]["harness_commit"]
+
+    refused_by_both(document, schema)

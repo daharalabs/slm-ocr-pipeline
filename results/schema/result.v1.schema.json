@@ -94,7 +94,7 @@
     "run": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "kind", "commands", "started_at", "ended_at"],
+      "required": ["id", "kind", "commands", "harness_commit", "started_at", "ended_at"],
       "properties": {
         "id": {
           "description": "With the day the run started, the file's name.",
@@ -107,6 +107,10 @@
           "type": "array",
           "minItems": 1,
           "items": { "$ref": "#/$defs/text" }
+        },
+        "harness_commit": {
+          "description": "This repository's commit the run was made from, whatever system ran: a baseline's figures depend on its driver and settings too.",
+          "$ref": "#/$defs/commit"
         },
         "started_at": { "$ref": "#/$defs/timestamp" },
         "ended_at": { "$ref": "#/$defs/timestamp" },
@@ -220,6 +224,10 @@
         "kind": { "const": "baseline" },
         "name": { "$ref": "#/$defs/slug" },
         "version": { "$ref": "#/$defs/text" },
+        "layout_model_revision": {
+          "description": "The revision of the layout model the baseline ran. Absent when it ran none.",
+          "$ref": "#/$defs/text"
+        },
         "configuration": { "$ref": "#/$defs/configuration" }
       }
     },
