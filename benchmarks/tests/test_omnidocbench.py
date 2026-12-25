@@ -34,9 +34,10 @@ from slm_ocr.pipeline.documents import (
 from slm_ocr.pipeline.parsing import ParseOutcome, Pipeline
 from slm_ocr_bench import cli, datasets, omnidocbench
 from slm_ocr_bench.omnidocbench_scorer import Answer as ScorerAnswer
-from slm_ocr_bench.omnidocbench_scorer import Scored, ScoringError
+from slm_ocr_bench.omnidocbench_scorer import Scored
 from slm_ocr_bench.pages import Page, RunDirectory
 from slm_ocr_bench.results import FormulaRenders, RenderCounts, ResultFile
+from slm_ocr_bench.scorer_environment import ScoringError
 
 MODEL = "test/recogniser"
 PROXY_VALUE = "Bearer a-made-up-value-of-the-proxy"
