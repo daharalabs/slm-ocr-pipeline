@@ -98,9 +98,11 @@ Keep a key file and the configuration outside the workspace: an agent that can r
 
 - `file_path` is relative to the workspace. An absolute path, an empty one, and on Windows a drive, a share or an alternate data stream (`:`) are refused.
 - The path is resolved, following symbolic links, and refused unless the result is inside the workspace. So `..` and a link that stay inside are allowed, and those that lead outside are refused. A refusal names the path as it was given and nothing outside the workspace.
-- The open cannot be raced out of the workspace. On Linux and macOS the file is opened from the workspace's own directory, one component at a time, following no link. On Windows the opened file is refused unless its final path is inside the workspace.
+- A path cannot be raced out of the workspace. On Linux and macOS the file is opened from the workspace's own directory, one component at a time, following no link. On Windows the opened file is refused unless its final path is inside the workspace.
 - Only a regular file is read: a directory, a FIFO and a device are refused.
 - A file with **more than one hard link is refused**, even when its other names are inside the workspace: one of them could be outside, and they cannot be found cheaply. Copy the file into the workspace.
+- Links are counted on the name before it is opened and on the open file, which must be the same file with the same change time, so removing the name after the open does not pass a hard link. A file that changes in that moment is refused too.
+- **A narrow window remains on Linux and macOS**, against a process that races the call. The system looks a name up before it reads the link count, so a hard link removed between the two is counted as a lone file. To pass, a process has to hit that moment, link the name again before the open and remove it again before the check, without the file's change time differing, which the clock for file times may allow: many Linux systems step it only every few milliseconds. On Windows the last step cannot happen, as a name of the open file cannot be removed.
 
 ## Limits
 
@@ -109,23 +111,25 @@ Keep a key file and the configuration outside the workspace: an agent that can r
 | Size of a file | At most 10 MiB (10,485,760 bytes), the contract's limit, checked before anything is sent. |
 | Type | A PDF, a PNG or a JPEG, judged by the file's first bytes and never by its name. |
 | Pages and pixels | The target's to judge; its refusal is passed on. |
-| Length of an answer | `SLM_OCR_MCP_MAX_CHARS` characters of Markdown, failed elements and elements together. Markdown is taken first, and elements are cut at whole elements. The summary says what was cut and how long it all is. |
+| Length of an answer | `SLM_OCR_MCP_MAX_CHARS` characters of Markdown, the lines of failed elements and the array of elements together, its brackets and commas included. Markdown is taken first, and elements are cut at whole elements; with no room for an empty array, there is none. The summary says what was cut and how long it all is. |
 
 ## Waiting, retries and repeated calls
 
 A target that scales to zero takes minutes to start, so a call waits up to its deadline, 900 seconds by default. It reads the job after one second, then at pauses that grow by half each time to at most ten seconds, and sends a progress notification with the job's status each time, when the agent asked for progress. An agent with a time limit of its own on a tool call has to allow at least the deadline, or reset its limit on progress.
 
-Each request has its own time limits: 10 s to connect and for a connection from the pool, 30 s between bytes written, and, to read the answer, 75 s for a submission and 30 s for a read.
+Each request has its own time limits: 10 s to connect and for a connection from the pool, 30 s between bytes written, and, to read the answer, 75 s for a submission and 30 s for a read. A submission as a whole, from its first byte to the last of its answer, is given 180 s.
 
 A read of a job or of its result is repeated, with back-off, when the connection fails or times out, or the answer is 429, 502, 503 or 504.
 
-A **submission is sent again only when it certainly made no job**: when no connection could be made, on a 429 from the perimeter, and on a 503 with the code `service_unavailable`, which a target answers before it writes anything. After a 429 the tool waits the time the answer asks for. Any other failure, such as a lost or late answer, a 500, or a 503 without that code, leaves the outcome unknown: a job may exist, which on Modal is paid for, so the tool does not send the document again and says so. Calling it again submits it anew.
+A **submission is sent again** when no connection could be made, on a 429 from the perimeter, and on a 503 with the code `service_unavailable`. After a 429 the tool waits the time the answer asks for. The first two made no job. **A 503 does not show that none was made**: the Kubernetes target's API also answers it when the job was written and the reply to the write was lost ([job store](job-store.md#submitting-a-job)), so sending again can make a second job there, until the API answers that case differently ([#194](https://github.com/daharalabs/slm-ocr-pipeline/issues/194)). Once a submission has been answered 503, an error says that a job may have been made, and never that none was; the tool has no ID for such a job.
 
-When the deadline passes, the answer is an error that gives the job ID. The job runs on. **Calling `parse_document` again with the same file continues that job** without submitting it again: the server keeps, while it runs, the job of each unfinished call by the file's content (its SHA-256). Restarting the server forgets them. A job that finished, failed or expired is forgotten, so a later call submits the file anew. A cancelled call stops reading the job; the contract has no way to cancel the job itself.
+Any other failure, such as a lost or late answer, no whole answer within the 180 s, a 500, or a 503 without that code, leaves the outcome unknown: a job may exist, which on Modal is paid for, so the tool does not send the document again and says so. Calling it again submits it anew.
+
+When the deadline passes, the answer is an error that gives the job ID. The job runs on. **Calling `parse_document` again with the same file continues that job** without submitting it again: the server keeps, while it runs, the job of each unfinished call by the file's content (its SHA-256). Restarting the server forgets them. A job that finished, failed or expired is forgotten, so a later call submits the file anew. A cancelled call stops reading the job; the contract has no way to cancel the job itself. One cancelled while its document is being submitted first waits for the answer, within the 180 s, so that it keeps the job's ID.
 
 ## Credentials
 
-A credential is sent only to the target in `SLM_OCR_MCP_URL`: over `https`, or over `http` to this machine, for which no proxy of the environment is used. Redirects are not followed. It is kept out of every answer, progress message and log line, even when a target or a document repeats it. The server writes its logs to standard error, and nothing but the protocol to standard output.
+A credential is sent only to the target in `SLM_OCR_MCP_URL`: over `https`, or over `http` to this machine, for which no proxy of the environment is used. Redirects are not followed. It is kept out of every answer, progress message and log line, even when a target or a document repeats it: such text is redacted before it is cut or written as JSON. The match is exact, so an echo that encodes the credential, or splits it across lines, is not caught. The server writes its logs to standard error, and nothing but the protocol to standard output.
 
 ## How it is tested
 
