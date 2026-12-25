@@ -1,0 +1,88 @@
+# The job store: Valkey, one server with its append-only file on a volume (C97),
+# unmodified from its publisher (ADR 0005). Its users are in users.acl.template.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: valkey
+  labels:
+    app.kubernetes.io/name: valkey
+spec:
+  # One server: the job store's scripts span keys that Redis Cluster would split.
+  replicas: 1
+  serviceName: valkey
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: valkey
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: valkey
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        slm-ocr.dev/pool: cpu
+      # So that the server can finish writing on SIGTERM.
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        # The volume and the users file are the server's group's.
+        fsGroup: 999
+      containers:
+        - name: valkey
+          image: valkey/valkey:9.2.2@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
+          # Not the image's entrypoint, which would change ownership as root.
+          command: [valkey-server, /etc/valkey/valkey.conf]
+          ports:
+            - name: resp
+              containerPort: 6379
+          env:
+            # The probe's password, which valkey-cli reads.
+            - name: VALKEYCLI_AUTH
+              valueFrom:
+                secretKeyRef:
+                  name: valkey-probe
+                  key: probe
+          livenessProbe:
+            tcpSocket:
+              port: resp
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              # -e, so that an error reply, as of a wrong password or a server
+              # still loading, exits 1.
+              command: [valkey-cli, -e, --user, probe, PING]
+            periodSeconds: 5
+            timeoutSeconds: 3
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /etc/valkey
+              readOnly: true
+            - name: users
+              mountPath: /etc/valkey-users
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: valkey-config
+        - name: users
+          secret:
+            secretName: valkey-users
+            defaultMode: 0440
+  volumeClaimTemplates:
+    # Each overlay sets the claim's size, at least 4 x maxmemory.
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]

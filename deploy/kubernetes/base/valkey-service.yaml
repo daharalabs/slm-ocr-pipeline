@@ -1,0 +1,14 @@
+# The job store's Service, which the API, the worker and the scaler reach.
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey
+  labels:
+    app.kubernetes.io/name: valkey
+spec:
+  selector:
+    app.kubernetes.io/name: valkey
+  ports:
+    - name: resp
+      port: 6379
+      targetPort: resp

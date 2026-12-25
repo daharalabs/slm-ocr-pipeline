@@ -1,0 +1,29 @@
+# The kind cluster (C94): a control plane, a node with fake GPUs (C95) and a CPU
+# node. `just kind-up` creates it, gives the GPU node its GPUs and taint, and
+# points each node's containerd at the local registry (C109).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: slm-ocr
+containerdConfigPatches:
+  # Registry hosts from /etc/containerd/certs.d, which `just kind-up` writes.
+  - |-
+    [plugins."io.containerd.cri.v1.images".registry]
+      config_path = "/etc/containerd/certs.d"
+kubeadmConfigPatches:
+  # So that a process over its container's memory limit is killed alone, not the
+  # whole container (C103): a requirement of any cluster that runs the stack.
+  - |
+    kind: KubeletConfiguration
+    apiVersion: kubelet.config.k8s.io/v1beta1
+    singleProcessOOMKill: true
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    labels:
+      slm-ocr.dev/pool: gpu
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    labels:
+      slm-ocr.dev/pool: cpu

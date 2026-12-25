@@ -1,0 +1,5 @@
+# The account Prometheus scrapes as.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus

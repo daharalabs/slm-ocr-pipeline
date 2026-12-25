@@ -1,0 +1,15 @@
+# KEDA 2.21.2 from its release manifest, every image by digest.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - downloads/keda-2.21.2.yaml
+images:
+  - name: ghcr.io/kedacore/keda
+    newTag: "2.21.2"
+    digest: sha256:23a924c8e5af169e337d6dd2615428b568e7512aeafb09cf292805ddd623a9f0
+  - name: ghcr.io/kedacore/keda-metrics-apiserver
+    newTag: "2.21.2"
+    digest: sha256:312450410c89ef0e0aa0d3f93457f6ffa474d34931da2050d45e4ff63fe7c3ca
+  - name: ghcr.io/kedacore/keda-admission-webhooks
+    newTag: "2.21.2"
+    digest: sha256:6cdf87de6a64d0822bc575d6a630d77256ebc5ec64a8e4de3b3d021192ab8804

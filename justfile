@@ -124,6 +124,33 @@ sim:
 valkey:
     docker compose --profile valkey up valkey
 
+# The kind cluster of deploy/ (docs/kubernetes.md); each recipe needs Docker, and
+# downloads the pinned kind and kubectl once.
+
+# Create the kind cluster, its local registry and its platform
+kind-up:
+    uv run --locked --directory deploy python -m slm_kube up
+
+# Write the job store's passwords and users into files that git ignores
+kind-secrets:
+    uv run --locked --directory deploy python -m slm_kube secrets
+
+# Apply the kind overlay to the kind cluster (needs just kind-up and kind-secrets)
+kind-deploy:
+    uv run --locked --directory deploy python -m slm_kube deploy
+
+# Run the tests on the kind cluster, which change its job store
+kind-test $SLM_OCR_REQUIRE_KIND="1":
+    uv run --locked pytest deploy/tests -m kubernetes --no-cov
+
+# Measure the job store on the kind cluster; it empties it (docs/kubernetes.md)
+kind-measure:
+    uv run --locked --directory deploy python -m slm_kube measure
+
+# Delete the kind cluster; with --all, the local registry and the network too
+kind-down *options:
+    uv run --locked --directory deploy python -m slm_kube down {{options}}
+
 # The API's limits on unfinished jobs and submissions here fit the 512 MiB of
 # `just valkey` with results of up to 2 MiB (docs/job-store.md, Memory); a
 # variable that is already set is kept.

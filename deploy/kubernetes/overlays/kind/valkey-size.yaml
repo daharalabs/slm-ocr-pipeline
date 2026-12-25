@@ -1,0 +1,15 @@
+# kind's job store: a volume of 4 x its maxmemory of 512 MiB (C97), and memory to
+# rewrite the append-only file in (docs/kubernetes.md, "Sizing").
+- op: add
+  path: /spec/volumeClaimTemplates/0/spec/resources
+  value:
+    requests:
+      storage: 2Gi
+- op: add
+  path: /spec/template/spec/containers/0/resources
+  value:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
