@@ -70,7 +70,7 @@ class DocumentError(Exception):
 
 
 class DocumentTooLargeError(DocumentError):
-    """The document is larger than ``MAX_DOCUMENT_BYTES``."""
+    """The document is larger than ``DocumentConfig.max_document_bytes``."""
 
     code = ErrorCode.DOCUMENT_TOO_LARGE
 
@@ -95,6 +95,11 @@ class TooManyPagesError(DocumentError):
 
 class DocumentConfig(ConfigModel):
     """How a document is checked and rasterised."""
+
+    max_document_bytes: int = Field(default=MAX_DOCUMENT_BYTES, ge=1)
+    """A larger document is refused. The default is the contract's limit. Only a
+    library caller can set another: no flag or variable of ``slm-ocr parse`` or of
+    the worker does, and the API has its own (C117)."""
 
     max_pages: int = Field(default=500, ge=1)
     """A PDF with more pages is refused."""
@@ -227,19 +232,16 @@ class Document:
             )
 
 
-def too_large(size: int) -> DocumentTooLargeError:
-    """Why a document of ``size`` bytes, more than ``MAX_DOCUMENT_BYTES``, is
-    refused."""
-    return DocumentTooLargeError(
-        f"the document is {size} bytes, more than {MAX_DOCUMENT_BYTES}"
-    )
+def too_large(size: int, limit: int) -> DocumentTooLargeError:
+    """Why a document of ``size`` bytes, more than ``limit``, is refused."""
+    return DocumentTooLargeError(f"the document is {size} bytes, more than {limit}")
 
 
 def open_document(data: bytes, config: DocumentConfig | None = None) -> Document:
     """The document in ``data``, checked. Raises ``DocumentError``."""
     config = config or DocumentConfig()
-    if len(data) > MAX_DOCUMENT_BYTES:
-        raise too_large(len(data))
+    if len(data) > config.max_document_bytes:
+        raise too_large(len(data), config.max_document_bytes)
     document_type = next(
         (name for name, start in _SIGNATURES.items() if data.startswith(start)), None
     )

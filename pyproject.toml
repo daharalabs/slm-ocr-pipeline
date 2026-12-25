@@ -24,6 +24,8 @@ dev = [
 [tool.ruff]
 target-version = "py312"
 src = [
+  "benchmarks/envs",
+  "benchmarks/scripts",
   "benchmarks/src",
   "benchmarks/tests",
   "core/src",
@@ -74,6 +76,8 @@ select = [
 
 [tool.pyright]
 include = [
+  "benchmarks/envs",
+  "benchmarks/scripts",
   "benchmarks/src",
   "benchmarks/tests",
   "core",
@@ -91,6 +95,7 @@ venv = ".venv"
 # As pytest's `pythonpath`: the shared test support modules.
 extraPaths = [
   "benchmarks/tests",
+  "core/scripts",
   "core/tests",
   "docs/assets",
   "scripts",
@@ -121,6 +126,7 @@ pythonpath = [
   "services/worker/tests",
 ]
 markers = [
+  "scorer: runs a benchmark's official scorer in its environment (just bench-envs); added to every test that uses one",
   "simulator: needs the engine simulator, which runs in Docker; added to every test that uses the fixture",
   "layout_model: needs the layout model's weights (just fetch-models); added to every test that uses the fixture",
 ]

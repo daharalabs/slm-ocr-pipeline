@@ -75,6 +75,20 @@ fetch-models:
 bench-fetch benchmark:
     uv run --locked slm-ocr-bench fetch {{benchmark}}
 
+# Run a system on a benchmark and score it, for example
+# `just bench-run omnidocbench slm-ocr --engine engine.json` (docs/benchmarks.md)
+bench-run benchmark system *options:
+    uv run --locked slm-ocr-bench {{benchmark}} --system {{system}} {{options}}
+
+# Install the scorers' isolated environments, under benchmarks/envs/
+bench-envs:
+    uv sync --project benchmarks/envs/omnidocbench --locked
+
+# Run the fixtures through the official scorers, as CI's benchmarks job does
+# (needs `just bench-envs`, and Docker and the weights for the pipeline's runs)
+test-scorers:
+    uv run --locked pytest benchmarks/tests -m scorer --no-cov
+
 # Run a pinned local engine for a recogniser profile on a Mac; not a benchmark
 mac-engine profile:
     @uv run --locked python scripts/mac_engine.py {{profile}}

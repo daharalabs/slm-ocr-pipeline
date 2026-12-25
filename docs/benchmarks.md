@@ -60,7 +60,7 @@ Every file has its size and SHA-256 in a committed manifest, in [`benchmarks/src
 
 ### OmniDocBench's pages over 10 MiB
 
-Eight of OmniDocBench's page images are larger than the largest document the pipeline accepts by default, 10 MiB (10,485,760 bytes), which the API and `slm-ocr parse` also refuse. Parsed as they are, they would count against this project's pipeline and not against a system without the limit. The benchmark runs are therefore to raise the limit for them, so that every system reads the same input, and each result file will list them with the limit used (C117 in the [breakdown](../plans/milestone-05-evaluation-harness.md)). The list comes from the manifest's sizes:
+Eight of OmniDocBench's page images are larger than the largest document the pipeline accepts by default, 10 MiB (10,485,760 bytes), which the API and `slm-ocr parse` also refuse. Parsed as they are, they would count against this project's pipeline and not against a system without the limit. A benchmark run therefore raises the limit to 32 MiB (33,554,432 bytes), through `DocumentConfig.max_document_bytes`, which only a library caller can set, so that every system reads the same input; the API and `slm-ocr parse` keep 10 MiB. Each result file lists the pages over 10 MiB and the limit used (C117 in the [breakdown](../plans/milestone-05-evaluation-harness.md)). The list comes from the manifest's sizes:
 
 | Page image | Bytes |
 |---|---|
@@ -72,3 +72,89 @@ Eight of OmniDocBench's page images are larger than the largest document the pip
 | `page-4540d82a-19d8-44ef-8f18-6d42fdb2a2de.png` | 13,193,506 |
 | `page-7a8cfa1e-c76b-4449-a38f-497648074cd1.png` | 17,381,439 |
 | `page-8f6792bd-b5e4-435e-b1b0-1b2daa3f7234.png` | 11,559,162 |
+
+## Running OmniDocBench
+
+`slm-ocr-bench omnidocbench` parses OmniDocBench's page images with this project's **pipeline** (two-stage by default), scores the predictions with the official scorer and writes a result file. It runs from a clone of the repository, whose commit the result records, so a tree with uncommitted changes is refused (a result file not yet committed does not count as a change).
+
+The pipeline is configured by the same `SLM_OCR_*` variables as [`slm-ocr parse`](pipeline.md), and what is scored is what that command writes: the result's Markdown, escaped as it is, with page furniture left out. The **engine** is described by a JSON file holding the fields a result file's `engine` has, for example for the [simulator](simulator.md):
+
+```json
+{"kind": "simulator", "engine": "llm-d-inference-sim", "version": "v1.1.0", "served_name": "test/recogniser"}
+```
+
+A Modal engine also names its `image_digest`, `recogniser` (`repository` and `revision`), `app`, `function`, `gpu` and `max_containers`. Its `served_name` has to be `SLM_OCR_MODEL`.
+
+```
+just bench-fetch omnidocbench
+just bench-envs
+docker pull ghcr.io/zeng-weijun/omnidocbench-eval@sha256:6116ad72172e763b5c43e963d5efebf2093f2362b975f58156ce4f6c9142e617
+just bench-run omnidocbench slm-ocr --engine engine.json
+```
+
+The image is 13.65 GB compressed, and the harness never pulls it: without it, pass `--no-cdm` for a run without the formula metric and so without an overall score. On a Mac, start a long run under `caffeinate -i`, so that the machine does not sleep.
+
+| Option | What it does |
+|---|---|
+| `--run-id ID` | Resumes that run, or names a new one |
+| `--limit N`, `--page NAME` | Runs a subset, scored against a ground truth of exactly those pages; the result marks it, and no comparison with a published figure may use it |
+| `--documents-at-once N` | Pages parsed side by side (default 8) |
+| `--wait-ready SECONDS` | How long to wait for the engine before the first page (default `SLM_OCR_WAIT_READY`, or 900) |
+| `--no-cdm` | Scores in the scorer's uv environment, without CDM |
+| `--workers N` | The scorer's page-matching, table and formula workers (default a third of the processors, at most 13) |
+| `--dataset DIR` | A dataset other than the pinned one, with a `dataset.json` naming it, as the fixtures have |
+| `--results DIR`, `--runs DIR` | Where the result file and the run directories go |
+
+### Resuming, and which outcomes are final
+
+Each run keeps a directory under `~/.cache/slm-ocr/runs/<run id>/`, outside the repository, with a prediction and a record for every page parsed. The predictions hold the dataset's text, so they are never committed (C127).
+
+- A page is **final** when it succeeded, when the document was refused, or when every region that failed was cut off by the token limit: those are the recogniser's or the document's own outcomes.
+- It is **retried** when a region failed otherwise (the engine refused, timed out or could not be reached) or the pipeline faulted. A later run parses it again, and after three runs that retried it, its last outcome is kept as a failure.
+- A run **stops** when the engine stops answering ready, or after five pages in a row end in a retried failure. A page an earlier run retried does not count towards the five: it is already known to fail, and pages the engine always refuses would otherwise stop every run once only they are left. It writes no record for those pages, so an interruption leaves no failure in the result, and it says how many pages remain.
+- A record counts only for the same page bytes and the same configuration: the commit, the engine's image digest, the recogniser's and the layout model's revisions, the document limit and the pipeline's configuration. The engine's URL and headers, which change from one session to the next, are left out.
+
+The result file is written only once every page has a final record under one configuration, and a run directory that holds records of two is refused: start a new run. Before anything is scored, every page must have its prediction; a missing one is reported, never scored as an empty page.
+
+A result file of a Modal engine over the pinned dataset is written to `results/omnidocbench/slm-ocr/`; any other stays in its run directory, as nothing from the simulator, a laptop or a fixture is a result.
+
+### The scorer and its pins
+
+| Part | Pin |
+|---|---|
+| Benchmark | OmniDocBench v1.6, at the dataset revision above |
+| Scorer | [`opendatalab/OmniDocBench`](https://github.com/opendatalab/OmniDocBench/tree/66489b1cba746369d3312e8238248143e086d130) at `66489b1cba746369d3312e8238248143e086d130`, package version 1.6.0 |
+| Environment | [`benchmarks/envs/omnidocbench`](../benchmarks/envs/omnidocbench/pyproject.toml): a uv project of its own, Python 3.11, the versions the scorer's requirements pin and `uv.lock` for the rest |
+| Image for CDM | `ghcr.io/zeng-weijun/omnidocbench-eval:repro-ubuntu2204`, built 2026-04-08, at digest `sha256:6116ad72172e763b5c43e963d5efebf2093f2362b975f58156ce4f6c9142e617` (linux/amd64) |
+| Settings | the scorer's `configs/end2end.yaml` metrics with `quick_match`; match timeouts of 420 s and 300 s (truncated search), a TEDS timeout of 120 s, and the worker counts recorded in each result |
+
+The scorer's requirements leave `evaluate`'s own dependencies open, and later releases of one break the NumPy 1.24 they pin, so the environment resolves everything else as of the day the image was built. `lxml==4.9.1` has no wheel for CPython 3.11 on macOS; it builds from source there, so no override was needed.
+
+The overall score is the scorer's `overall_notebook`, the leaderboard's: ((1 − text edit distance) × 100 + table TEDS + formula CDM) ÷ 3, reported with TEDS-S and the reading-order edit distance. The scorer's open [bug #238](https://github.com/opendatalab/OmniDocBench/issues/238), which drops a predicted table where the ground truth has only text, applies to every figure published from it while it is open. The scorer's README has a 2026-04-30 line naming v1.7, with no v1.7 data, scorer change or table; these pins are v1.6 (checked 2026-12-25).
+
+Two behaviours of the scorer worth knowing:
+
+- It leaves a matched table out of the predicted reading order, so predictions written from a ground truth do not score a reading-order distance of 0.
+- Without a working TeX installation it scores every formula 0 and still prints an overall score. So CDM runs only in the pinned image, and every run counts the formulas that could not be rendered.
+
+### Formula renders (CDM)
+
+The image runs with `--network none`, and only four mounts: the scorer's code with the harness's [driver](../benchmarks/envs/omnidocbench/driver.py), the ground truth and the predictions, read-only, and one output directory. It is not redistributed. The scorer gives each `pdflatex` and ImageMagick command 30 s, and a formula that fails or times out to render scores 0, which emulation on a Mac makes likelier. The driver counts those renders, for the ground truth and for the predictions apart, and the result file holds both counts. A run in which a ground-truth render failed or timed out is written to its run directory only, and is not committed as a reproduction or a comparison.
+
+### Licences of the measuring tools
+
+The scorer runs only to measure, in its own environment, and nothing the project ships imports it ([ADR 0005](adr/0005-licence-and-terms-constraints.md), sixth amendment). It is under Apache-2.0. Its dependencies, as installed by the lock:
+
+| Licence | Packages |
+|---|---|
+| GPL-2.0-or-later | `Levenshtein` |
+| LGPL-2.1 | `func-timeout` |
+| MPL-2.0 (some with MIT) | `certifi`, `tqdm` |
+| Apache-2.0 (some with MIT, BSD-2-Clause or CNRI-Python) | `aiohttp`, `aiosignal`, `datasets`, `evaluate`, `frozenlist`, `hf-xet`, `huggingface-hub`, `multidict`, `nltk`, `packaging`, `propcache`, `pyarrow`, `regex`, `requests`, `tzdata`, `yarl` |
+| MIT, BSD, ISC, PSF or HPND | the others, among them `apted`, `beautifulsoup4`, `lxml`, `numpy`, `pandas`, `Pillow`, `pylatexenc`, `rapidfuzz` and `scipy` |
+
+The image for CDM carries, beside Python's packages, TeX Live 2025, ImageMagick 7.1.1 and Ghostscript 9.55 (AGPL-3.0).
+
+### The fixtures
+
+[`benchmarks/tests/fixtures/omnidocbench/`](../benchmarks/tests/fixtures/omnidocbench/OmniDocBench.json) holds two pages in OmniDocBench's format, with formulas and tables, made by [`make_omnidocbench_fixture.py`](../benchmarks/scripts/make_omnidocbench_fixture.py) from the project's own pages; nothing is copied from the dataset. CI's `benchmarks` job runs them through the official scorer (`just test-scorers`): predictions written from the ground truth score a text edit distance of 0 and table TEDS of 100, and a run of the pipeline against the simulator writes a result file.

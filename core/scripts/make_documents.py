@@ -201,7 +201,7 @@ def scanned_page() -> bytes:
     return pdf([PdfPage(A4, picture=PdfImage(picture))])
 
 
-_LEFT_COLUMN = [
+LEFT_COLUMN = [
     [
         "A page is read by first finding its regions and",
         "then recognising each one. The two steps fail",
@@ -221,7 +221,7 @@ _LEFT_COLUMN = [
     ],
 ]
 
-_RIGHT_COLUMN = [
+RIGHT_COLUMN = [
     [
         "Each region is cut out of the page and sent on",
         "its own. Small crops are quick to read and can",
@@ -239,7 +239,7 @@ _RIGHT_COLUMN = [
     ],
 ]
 
-_TABLE = [
+TABLE = [
     ["Step", "Pages", "Seconds", "Share"],
     ["Rasterise", "128", "3.1", "4 %"],
     ["Layout", "128", "41.7", "49 %"],
@@ -275,22 +275,22 @@ def text_page() -> bytes:
     table with its caption, and a displayed formula."""
     content = text(112, 780, "Reading a Page Region by Region", 22, "F2")
     content += text(56, 735, "1. Finding the regions", 12, "F2")
-    content += lines(56, 716, _LEFT_COLUMN[0])
-    content += lines(56, 612, _LEFT_COLUMN[1])
+    content += lines(56, 716, LEFT_COLUMN[0])
+    content += lines(56, 612, LEFT_COLUMN[1])
     content += text(312, 735, "2. Reading them", 12, "F2")
-    content += lines(312, 716, _RIGHT_COLUMN[0])
-    content += lines(312, 625, _RIGHT_COLUMN[1])
+    content += lines(312, 716, RIGHT_COLUMN[0])
+    content += lines(312, 625, RIGHT_COLUMN[1])
 
     content += text(56, 480, "Table 1. Time spent in each step for one document.")
     columns, top, height = [56, 236, 341, 441, 539], 468, 24
-    for row, cells in enumerate(_TABLE):
+    for row, cells in enumerate(TABLE):
         for left, cell in zip(columns, cells, strict=False):
             font = "F2" if row == 0 else "F1"
             content += text(left + 8, top - height * row - 16, cell, 10, font)
-    for row in range(len(_TABLE) + 1):
+    for row in range(len(TABLE) + 1):
         content += rule(56, top - height * row, 539, top - height * row)
     for left in columns:
-        content += rule(left, top, left, top - height * len(_TABLE))
+        content += rule(left, top, left, top - height * len(TABLE))
 
     content += text(56, 325, "The spread of the times is their variance:")
     content += _formula(200, 275)
