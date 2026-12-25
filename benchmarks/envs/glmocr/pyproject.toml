@@ -23,7 +23,20 @@ package = false
 exclude-newer = "2026-04-09T00:00:00Z"
 # PyTorch's index dates the builds of 2.11.0 without CUDA to their upload of
 # 2026-04-28; torchvision 0.26.0 pins that version.
-exclude-newer-package = { torch = "2026-04-29T00:00:00Z" }
+# The releases that fix an advisory (#164) are later too: each is let in up to
+# the day after its own.
+exclude-newer-package = { torch = "2026-04-29T00:00:00Z", anyio = "2026-07-13T00:00:00Z", certifi = "2026-10-19T00:00:00Z", filelock = "2026-11-23T00:00:00Z", fsspec = "2026-06-17T00:00:00Z", idna = "2026-05-13T00:00:00Z", urllib3 = "2026-09-16T00:00:00Z" }
+# Versions fixed for published advisories (#164), each the lowest that fixes all
+# of its package's. None of them reads a page or detects its layout; the
+# packages that do stay as locked, and docs/benchmarks.md says why.
+constraint-dependencies = [
+    "anyio>=4.14.2",
+    "certifi>=2026.10.18",
+    "filelock>=4.3.0",
+    "fsspec>=2026.6.0",
+    "idna>=3.15",
+    "urllib3>=2.8.0",
+]
 
 # A root of its own, though it lies inside the repository's workspace.
 [tool.uv.workspace]
