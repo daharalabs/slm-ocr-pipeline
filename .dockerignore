@@ -6,6 +6,7 @@
 !pyproject.toml
 !uv.lock
 !benchmarks/pyproject.toml
+!clients/mcp/pyproject.toml
 !contract-suite/pyproject.toml
 !core/pyproject.toml
 !core/src
