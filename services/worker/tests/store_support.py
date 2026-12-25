@@ -41,6 +41,10 @@ class Rigged(JobStore):
             self.lost_replies.remove(step)
             raise redis.ConnectionError("the reply was lost")
 
+    async def ping(self) -> None:
+        await self._step("ping")
+        await super().ping()
+
     async def ensure_group(self) -> None:
         await self._step("ensure_group")
         await super().ensure_group()

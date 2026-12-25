@@ -3,6 +3,7 @@
 import asyncio
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import cast
 
@@ -328,6 +329,26 @@ def test_the_pool_holds_three_connections_more_than_the_jobs_at_once(
     during = run(config_for(valkey_url, WORKER_MAX_JOBS="2"), read_together)
 
     assert during == 5
+
+
+def test_a_ping_waits_for_no_connection_that_the_jobs_are_using(
+    valkey: Server, valkey_url: str
+) -> None:
+    async def ping_while_every_connection_reads(store: JobStore) -> float:
+        await store.ensure_group()
+        reads = [
+            asyncio.create_task(store.read_new(f"w{number}", 2)) for number in range(4)
+        ]
+        await asyncio.sleep(0.25)
+        since = time.monotonic()
+        await asyncio.gather(*(store.ping() for _ in range(5)))
+        took = time.monotonic() - since
+        await asyncio.gather(*reads)
+        return took
+
+    took = run(config_for(valkey_url), ping_while_every_connection_reads)
+
+    assert took < 0.5
 
 
 def error_from(command: list[str], valkey_url: str) -> redis.RedisError:

@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import socket
 import subprocess
 import sys
 from collections.abc import Iterator, Mapping
@@ -10,8 +11,9 @@ from pathlib import Path
 
 import pytest
 
+from loop_support import ScriptedParser
 from slm_ocr_worker import cli
-from worker_support import STREAM, Server, submit
+from worker_support import STREAM, Server, status, submit
 
 PIPELINE = {
     "SLM_OCR_ENGINE_URL": "http://127.0.0.1:18000",
@@ -74,6 +76,7 @@ def test_the_worker_takes_no_job_when_its_parse_process_does_not_pass_the_check(
     tmp_path: Path,
 ) -> None:
     variables.setenv("WORKER_REDIS_URL", valkey_url)
+    variables.setenv("WORKER_LISTEN_ADDR", "127.0.0.1:0")
     variables.setenv(
         "WORKER_PARSER", parser_saying(tmp_path, '{"outcome": "memory_limit"}')
     )
@@ -86,6 +89,46 @@ def test_the_worker_takes_no_job_when_its_parse_process_does_not_pass_the_check(
     assert "WORKER_PARSER" in fault["message"]
     # The group a job is taken through was never made.
     assert valkey.xinfo_groups(STREAM) == []
+
+
+def test_the_worker_stops_on_an_address_it_cannot_listen_on(
+    variables: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    valkey: Server,
+    valkey_url: str,
+) -> None:
+    variables.setenv("WORKER_REDIS_URL", valkey_url)
+    submit(valkey)
+
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        variables.setenv("WORKER_LISTEN_ADDR", f"127.0.0.1:{port}")
+
+        assert cli.main(ScriptedParser()) == 1
+
+    [fault] = [line for line in lines(capsys) if line["level"] == "ERROR"]
+    assert fault["message"].startswith(
+        f"WORKER_LISTEN_ADDR: cannot listen on 127.0.0.1:{port}: "
+    )
+    assert status(valkey) == "queued"
+
+
+def test_the_worker_stops_on_an_address_that_is_no_host_name(
+    variables: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    valkey_url: str,
+) -> None:
+    variables.setenv("WORKER_REDIS_URL", valkey_url)
+    variables.setenv("WORKER_LISTEN_ADDR", "a..b:8081")
+
+    assert cli.main(ScriptedParser()) == 1
+
+    [fault] = [line for line in lines(capsys) if line["level"] == "ERROR"]
+    assert fault["message"].startswith(
+        "WORKER_LISTEN_ADDR: cannot listen on a..b:8081: "
+    )
 
 
 def parser_saying(tmp_path: Path, answer: str) -> str:

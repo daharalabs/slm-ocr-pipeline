@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from http_support import free_port, get, samples
 from loop_support import Engine
 from simulator_support import MODEL, Simulator
 from slm_ocr.result import Result
@@ -54,6 +55,7 @@ def worker(url: str, engine: str, **variables: str) -> Generator[subprocess.Pope
             "SLM_OCR_MODEL": MODEL,
             "SLM_OCR_PROFILE": "glm-ocr",
             "WORKER_REDIS_URL": url,
+            "WORKER_LISTEN_ADDR": "127.0.0.1:0",
         }
         | variables,
         stdout=subprocess.PIPE,
@@ -92,9 +94,16 @@ def test_the_worker_parses_a_job_in_a_parse_process(
     submit(valkey)
     valkey.set(document("job-1"), TWO_PAGES.read_bytes(), ex=50)
 
+    port = free_port()
     # Above the echo of the largest image the document gives.
-    with worker(valkey_url, simulator.url, SLM_OCR_MAX_TOKENS="1000000") as process:
+    with worker(
+        valkey_url,
+        simulator.url,
+        SLM_OCR_MAX_TOKENS="1000000",
+        WORKER_LISTEN_ADDR=f"127.0.0.1:{port}",
+    ) as process:
         wait_until(lambda: status(valkey) == "succeeded", "the job did not succeed")
+        scraped = get(port, "/metrics")
         _, output = stopped(process)
 
     assert process.returncode == 0, output
@@ -107,6 +116,21 @@ def test_the_worker_parses_a_job_in_a_parse_process(
         if "report" in line
     ]
     assert report["pages"] == 2
+    # The stages' times come from the report the parse process sent.
+    assert scraped.status == 200
+    assert scraped.headers["content-type"].startswith("text/plain; version=0.0.4")
+    metrics = samples(scraped.body)
+    for stage, seconds in report["seconds"].items():
+        if stage != "total":
+            of_stage = (("stage", stage),)
+            assert metrics[("slm_ocr_worker_stage_seconds_count", of_stage)] == 1
+            found = metrics[("slm_ocr_worker_stage_seconds_sum", of_stage)]
+            assert found == pytest.approx(seconds)
+    assert metrics[("slm_ocr_worker_pages_total", ())] == 2
+    assert (
+        metrics[("slm_ocr_worker_recognition_requests_total", ())]
+        == (report["recognition_requests"])
+    )
 
 
 def stand_in(tmp_path: Path, hangs_at: str) -> str:
