@@ -9,8 +9,7 @@ comes back as a file.
 """
 
 import shutil
-import subprocess
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -18,6 +17,14 @@ from typing import Protocol
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 from slm_ocr_bench.results import FormulaRenders
+from slm_ocr_bench.scorer_environment import (
+    Execute,
+    ScoringError,
+    driver_command,
+    execute,
+    passed_on,
+    uv_directories,
+)
 
 # The scorer of C114. Its environment locks this commit.
 REPOSITORY = "https://github.com/opendatalab/OmniDocBench"
@@ -31,16 +38,8 @@ IMAGE_TAG = f"{IMAGE_NAME}:repro-ubuntu2204"
 IMAGE_DIGEST = "sha256:6116ad72172e763b5c43e963d5efebf2093f2362b975f58156ce4f6c9142e617"
 IMAGE = f"{IMAGE_NAME}@{IMAGE_DIGEST}"
 
-# The variables passed on to the scorer's commands, besides the locale's: no
-# others, so that no credential reaches third-party code and none of the
-# scorer's own settings changes what it measures.
-_PASSED = ("PATH", "LANG", "TMPDIR")
 # What Docker's client, and not the container, also needs to find its daemon.
 _DOCKER = ("HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "XDG_RUNTIME_DIR")
-
-
-class ScoringError(Exception):
-    """The predictions could not be scored."""
 
 
 class Answer(BaseModel):
@@ -82,50 +81,6 @@ class Scorer(Protocol):
         ...
 
 
-# Runs a command with an environment, writes its output to a log, and returns
-# what it wrote on standard output.
-Execute = Callable[[Sequence[str], Mapping[str, str], Path], str]
-
-
-def execute(command: Sequence[str], environment: Mapping[str, str], log: Path) -> str:
-    """``command``, which has to succeed."""
-    try:
-        done = subprocess.run(  # noqa: S603 - a list, no shell
-            list(command), env=dict(environment), capture_output=True, text=True
-        )
-    except OSError as error:
-        raise ScoringError(f"cannot run {command[0]}: {error}") from error
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open("a", encoding="utf-8") as written:
-        written.write(f"$ {' '.join(command)}\n{done.stdout}{done.stderr}")
-    if done.returncode != 0:
-        raise ScoringError(
-            f"{command[0]} exited {done.returncode}; its output is in {log}"
-        )
-    return done.stdout
-
-
-def _passed_on(environ: Mapping[str, str], *more: str) -> dict[str, str]:
-    return {
-        name: value
-        for name, value in environ.items()
-        if name in (*_PASSED, *more) or name.startswith("LC_")
-    }
-
-
-def _uv_directories(environ: Mapping[str, str]) -> dict[str, str]:
-    """Where uv keeps its cache and its interpreters, which it would otherwise
-    look for in the home directory it is given."""
-    home = Path(environ.get("HOME") or Path.home())
-    cache = Path(environ.get("XDG_CACHE_HOME") or home / ".cache")
-    data = Path(environ.get("XDG_DATA_HOME") or home / ".local" / "share")
-    return {
-        "UV_CACHE_DIR": environ.get("UV_CACHE_DIR") or str(cache / "uv"),
-        "UV_PYTHON_INSTALL_DIR": environ.get("UV_PYTHON_INSTALL_DIR")
-        or str(data / "uv" / "python"),
-    }
-
-
 def _read_answer(path: Path, *, cdm: bool) -> Answer:
     try:
         answer = Answer.model_validate_json(path.read_bytes())
@@ -150,8 +105,8 @@ class _InEnvironment:
         self, repository: Path, environ: Mapping[str, str], run: Execute
     ) -> None:
         self.project = repository / ENVIRONMENT
-        self.environ = _passed_on(environ) | _uv_directories(environ)
-        self.docker_environ = _passed_on(environ, *_DOCKER)
+        self.environ = passed_on(environ) | uv_directories(environ)
+        self.docker_environ = passed_on(environ, *_DOCKER)
         self.run = run
 
     def driver(self, arguments: Sequence[str], log: Path) -> str:
@@ -160,16 +115,7 @@ class _InEnvironment:
         home = log.parent / "home"
         home.mkdir(parents=True, exist_ok=True)
         return self.run(
-            [
-                "uv",
-                "run",
-                "--project",
-                str(self.project),
-                "--locked",
-                "python",
-                str(self.project / "driver.py"),
-                *arguments,
-            ],
+            driver_command(self.project, arguments),
             self.environ | {"HOME": str(home)},
             log,
         )

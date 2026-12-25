@@ -26,7 +26,6 @@ def test_help_lists_every_subcommand(capsys: pytest.CaptureFixture[str]) -> None
 @pytest.mark.parametrize(
     ("command", "task"),
     [
-        ("olmocrbench", "5.4"),
         ("baseline-glmocr", "5.5"),
         ("throughput", "5.6"),
         ("cost", "5.6"),
