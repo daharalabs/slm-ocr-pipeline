@@ -31,9 +31,12 @@ IMAGE_TAG = f"{IMAGE_NAME}:repro-ubuntu2204"
 IMAGE_DIGEST = "sha256:6116ad72172e763b5c43e963d5efebf2093f2362b975f58156ce4f6c9142e617"
 IMAGE = f"{IMAGE_NAME}@{IMAGE_DIGEST}"
 
-# Variables that would change what the scorer does, or hand it the run's
-# secrets.
-_WITHHELD = ("SLM_OCR_", "OMNIDOCBENCH_", "CDM_", "PYTHON", "VIRTUAL_ENV")
+# The variables passed on to the scorer's commands, besides the locale's: no
+# others, so that no credential reaches third-party code and none of the
+# scorer's own settings changes what it measures.
+_PASSED = ("PATH", "LANG", "TMPDIR")
+# What Docker's client, and not the container, also needs to find its daemon.
+_DOCKER = ("HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "XDG_RUNTIME_DIR")
 
 
 class ScoringError(Exception):
@@ -102,9 +105,24 @@ def execute(command: Sequence[str], environment: Mapping[str, str], log: Path) -
     return done.stdout
 
 
-def _passed_on(environ: Mapping[str, str]) -> dict[str, str]:
+def _passed_on(environ: Mapping[str, str], *more: str) -> dict[str, str]:
     return {
-        name: value for name, value in environ.items() if not name.startswith(_WITHHELD)
+        name: value
+        for name, value in environ.items()
+        if name in (*_PASSED, *more) or name.startswith("LC_")
+    }
+
+
+def _uv_directories(environ: Mapping[str, str]) -> dict[str, str]:
+    """Where uv keeps its cache and its interpreters, which it would otherwise
+    look for in the home directory it is given."""
+    home = Path(environ.get("HOME") or Path.home())
+    cache = Path(environ.get("XDG_CACHE_HOME") or home / ".cache")
+    data = Path(environ.get("XDG_DATA_HOME") or home / ".local" / "share")
+    return {
+        "UV_CACHE_DIR": environ.get("UV_CACHE_DIR") or str(cache / "uv"),
+        "UV_PYTHON_INSTALL_DIR": environ.get("UV_PYTHON_INSTALL_DIR")
+        or str(data / "uv" / "python"),
     }
 
 
@@ -126,16 +144,21 @@ def _checked_commit(commit: str | None) -> None:
 
 
 class _InEnvironment:
-    """A command in the scorer's uv project."""
+    """The commands of the scorer's uv project, and of Docker."""
 
     def __init__(
         self, repository: Path, environ: Mapping[str, str], run: Execute
     ) -> None:
         self.project = repository / ENVIRONMENT
-        self.environ = _passed_on(environ)
+        self.environ = _passed_on(environ) | _uv_directories(environ)
+        self.docker_environ = _passed_on(environ, *_DOCKER)
         self.run = run
 
     def driver(self, arguments: Sequence[str], log: Path) -> str:
+        """Run the driver, which imports the scorer, with an empty home
+        directory beside ``log``."""
+        home = log.parent / "home"
+        home.mkdir(parents=True, exist_ok=True)
         return self.run(
             [
                 "uv",
@@ -147,9 +170,12 @@ class _InEnvironment:
                 str(self.project / "driver.py"),
                 *arguments,
             ],
-            self.environ,
+            self.environ | {"HOME": str(home)},
             log,
         )
+
+    def docker(self, arguments: Sequence[str], log: Path) -> str:
+        return self.run(["docker", *arguments], self.docker_environ, log)
 
 
 class EnvironmentScorer:
@@ -220,10 +246,8 @@ class ImageScorer:
 
     def check(self) -> None:
         try:
-            self._environment.run(
-                ["docker", "image", "inspect", "--format", "{{.Id}}", IMAGE],
-                self._environment.environ,
-                self._log,
+            self._environment.docker(
+                ["image", "inspect", "--format", "{{.Id}}", IMAGE], self._log
             )
         except ScoringError as error:
             raise ScoringError(
@@ -242,9 +266,8 @@ class ImageScorer:
         # The pinned scorer's code, from its environment, and our driver.
         written = self._environment.driver(["stage", str(code)], log)
         _checked_commit(written.strip().rpartition("\n")[2])
-        self._environment.run(
+        self._environment.docker(
             [
-                "docker",
                 "run",
                 "--rm",
                 "--pull",
@@ -278,7 +301,6 @@ class ImageScorer:
                 "--workers",
                 str(workers),
             ],
-            self._environment.environ,
             log,
         )
         answer = _read_answer(output / "answer.json", cdm=True)

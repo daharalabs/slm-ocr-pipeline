@@ -30,6 +30,21 @@ ENVIRON = {
     "CDM_PDFLATEX": "/elsewhere",
     "PYTHONPATH": "/elsewhere",
     "VIRTUAL_ENV": "/elsewhere",
+    "AWS_SECRET_ACCESS_KEY": "secret",
+    "HF_TOKEN": "secret",
+    "MODAL_TOKEN_SECRET": "secret",
+    "LANG": "en_GB.UTF-8",
+    "LC_ALL": "C.UTF-8",
+    "TMPDIR": "/a/temporary/directory",
+    "DOCKER_HOST": "unix:///run/docker.sock",
+}
+
+# What the scorer's code is given of that environment.
+LOCALE = {
+    "PATH": "/usr/bin",
+    "LANG": "en_GB.UTF-8",
+    "LC_ALL": "C.UTF-8",
+    "TMPDIR": "/a/temporary/directory",
 }
 
 
@@ -108,7 +123,16 @@ def test_without_cdm_the_driver_runs_in_the_scorers_uv_project(
     assert command[7] == "score"
     assert command[command.index("--workers") + 1] == "3"
     assert "--cdm" not in command
-    assert commands.environments == [{"PATH": "/usr/bin", "HOME": "/home/someone"}]
+    assert commands.environments == [
+        LOCALE
+        | {
+            # A home of its own, so that no credential in the user's is at hand.
+            "HOME": str(tmp_path / "work" / "home"),
+            "UV_CACHE_DIR": "/home/someone/.cache/uv",
+            "UV_PYTHON_INSTALL_DIR": "/home/someone/.local/share/uv/python",
+        }
+    ]
+    assert (tmp_path / "work" / "home").is_dir()
     assert scored.environment == "benchmarks/envs/omnidocbench"
     assert scored.image_digest is None
 
@@ -150,6 +174,46 @@ def test_with_cdm_the_pinned_image_runs_with_no_network_and_only_its_mounts(
     assert "--cdm" in run
     assert run[run.index("--scorer") + 1] == "/code"
     assert (scored.environment, scored.image_digest) == (IMAGE_TAG, IMAGE_DIGEST)
+    # Docker's client needs its own settings to find the daemon; the container
+    # is given no variable at all.
+    docker = LOCALE | {
+        "HOME": "/home/someone",
+        "DOCKER_HOST": "unix:///run/docker.sock",
+    }
+    inspected, staged, ran = commands.environments
+    assert (inspected, ran) == (docker, docker)
+    assert staged["HOME"] == str(work / "home")
+    assert "DOCKER_HOST" not in staged
+    assert not {"--env", "-e", "--env-file"} & set(run)
+
+
+@pytest.mark.parametrize(
+    ("set_to", "cache", "pythons"),
+    [
+        (
+            {"UV_CACHE_DIR": "/a/cache", "UV_PYTHON_INSTALL_DIR": "/a/python"},
+            "/a/cache",
+            "/a/python",
+        ),
+        (
+            {"XDG_CACHE_HOME": "/x/cache", "XDG_DATA_HOME": "/x/data"},
+            "/x/cache/uv",
+            "/x/data/uv/python",
+        ),
+    ],
+    ids=["set for uv", "XDG"],
+)
+def test_the_scorers_project_keeps_uvs_cache_and_interpreters(
+    tmp_path: Path, set_to: dict[str, str], cache: str, pythons: str
+) -> None:
+    commands = Commands(answer(cdm=False))
+    scorer = EnvironmentScorer(REPOSITORY, ENVIRON | set_to, commands)
+
+    scorer.score(tmp_path / "gt", tmp_path / "p", tmp_path / "work", 1)
+
+    (environment,) = commands.environments
+    assert environment["UV_CACHE_DIR"] == cache
+    assert environment["UV_PYTHON_INSTALL_DIR"] == pythons
 
 
 def test_an_image_that_is_not_there_is_not_pulled(tmp_path: Path) -> None:
