@@ -1,0 +1,32 @@
+# The evaluation harness (C111). Not released: it is a tool of this repository,
+# run from it. It imports no scorer and no baseline: those run in isolated
+# environments of their own under benchmarks/envs/ (C113).
+
+[project]
+name = "slm-ocr-bench"
+version = "0.0.0"
+description = "The evaluation harness: benchmark runners and their result files."
+license = "Apache-2.0"
+requires-python = "==3.12.*"
+dependencies = [
+    "pydantic>=2.14.4",
+    # The pipeline, called as a library.
+    "slm-ocr",
+    # The price table the budget guard reads, so that the guard and the cost of
+    # a run read one table.
+    "slm-ocr-modal",
+]
+classifiers = [
+  "Private :: Do Not Upload",
+]
+
+[project.scripts]
+slm-ocr-bench = "slm_ocr_bench.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+slm-ocr = { workspace = true }
+slm-ocr-modal = { workspace = true }
