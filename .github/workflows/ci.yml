@@ -98,9 +98,11 @@ jobs:
   # The worker's tests, which run it against a Valkey, wait out its timeouts and
   # its stops, and run its parse process against the simulator. A job of their
   # own, so that neither they nor the rest of the Python tests run short of time.
+  # The exit evidence (test_exit_evidence.py) is some minutes of it: it waits out
+  # real time limits and claim idle times, set from the runner's own speed.
   worker:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
