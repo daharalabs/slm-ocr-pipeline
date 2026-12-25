@@ -269,6 +269,13 @@ def test_with_the_job_store_stopped_the_replicas_stay_until_it_is_back() -> None
             # Past the cool-down, within which nothing would be removed anyway.
             with _sampling(_replicas) as samples:
                 time.sleep(bound + 10)
+            # How KEDA sees the outage, for the log.
+            for name in ("worker", "engine"):
+                status = get("scaledobject", name, IN)["status"]
+                [fallback] = [
+                    c["status"] for c in status["conditions"] if c["type"] == "Fallback"
+                ]
+                print(f"{name}: fallback {fallback}, health {status.get('health')}")
         finally:
             scale("statefulset/valkey", 1)
         print(f"{len(samples)} samples with the job store stopped: {samples[-1]}")

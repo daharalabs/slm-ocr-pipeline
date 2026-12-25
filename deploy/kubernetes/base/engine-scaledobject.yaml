@@ -12,8 +12,8 @@ spec:
     scalingModifiers:
       # One engine while any job is unfinished, however many are: XLEN can pass
       # the API's limit by the submissions in progress, so a plain target would
-      # ask for two. With the job store unreadable, jobs is nil, and one engine
-      # is kept.
+      # ask for two. Where KEDA reads jobs as nil, as after a fallback, one
+      # engine is kept.
       formula: "(jobs ?? 1) > 0 ? 1 : 0"
       target: "1"
   # After three failures a trigger is nil to the formula, instead of an error
