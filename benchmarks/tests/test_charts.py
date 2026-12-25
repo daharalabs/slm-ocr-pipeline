@@ -475,9 +475,7 @@ def test_published_figures_are_only_labelled_reference_marks(root: Path) -> None
                 assert "published" in line.lower(), line
                 assert source in line, line
     # The scorer bug that goes with every OmniDocBench figure while it is open.
-    assert "issues/238" in row(section(written, "### OmniDocBench"), "95.22") or (
-        "issues/238" in section(written, "### OmniDocBench")
-    )
+    assert "issues/238" in section(written, "### OmniDocBench")
     assert "Excluding Headers & Footers" in section(written, "### olmOCR-bench")
 
 

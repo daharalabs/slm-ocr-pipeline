@@ -15,7 +15,7 @@ results/
   <benchmark>/<system>/superseded/                   retired runs
 ```
 
-The day is the one the run started on, in the time zone of its `started_at`. `just check` reads every file that matches `results/<benchmark>/<system>/*.json`, retired ones too, against both the schema and the models, and fails on one that either refuses, whose engine is not `modal`, or that does not sit where its own contents say. So no figure from the simulator or from a laptop can be committed as a result.
+The day is the one the run started on, in the time zone of its `started_at`. `just check` reads every file that matches `results/<benchmark>/<system>/*.json`, retired ones too, against both the schema and the models, and fails on one that either refuses, whose engine is not `modal`, or that does not sit where its own contents say. So no figure from the simulator or from a laptop can be committed as a result. It also fails on a file under `results/` whose name, run, system, dataset or recogniser says it is a fixture or made up, as the files the tests draw from do.
 
 ## Retiring a run
 
