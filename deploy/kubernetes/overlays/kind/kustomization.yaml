@@ -6,7 +6,29 @@ namespace: slm-ocr
 resources:
   - namespace.yaml
   - ../../base
+# The tags of the project's images, which `just kind-deploy` writes (C93), in a
+# file git ignores.
+components:
+  - image-tag
+replicas:
+  - name: api
+    count: 1
 patches:
+  - path: api-size.yaml
+  - path: worker-size.yaml
+  - path: engine-size.yaml
+  # Answers after 1.5 s, so that a job takes some seconds and scaling can be
+  # seen (C96); under 2 s, which C101 asks of the engine's drain.
+  - target:
+      kind: Deployment
+      name: engine
+    patch: |-
+      - op: test
+        path: /spec/template/spec/containers/0/args/7
+        value: --time-to-first-token=0s
+      - op: replace
+        path: /spec/template/spec/containers/0/args/7
+        value: --time-to-first-token=1500ms
   - path: valkey-size.yaml
     target:
       kind: StatefulSet
@@ -16,18 +38,25 @@ configMapGenerator:
     behavior: merge
     files:
       - size.conf
-  # The API's and the worker's settings that the job store's memory is sized
-  # from (C99); their Deployments come in task 9.4.
   - name: api-config
+    behavior: merge
     literals:
       - API_MAX_UNFINISHED=32
       - API_MAX_SUBMISSIONS=8
+      # Set, never left to the node's CPUs: a check holds up to 1.75 GiB (C103).
+      - API_MAX_CHECKS=2
     options:
       annotations:
         slm-ocr.dev/api-replicas: "1"
   - name: worker-config
+    behavior: merge
     literals:
       - WORKER_MAX_RESULT_BYTES=2097152
+      # As contract-api's workers, so that the contract suite's PDF of 500 pages
+      # ends at once (C91).
+      - SLM_OCR_MAX_PAGES=10
+      # So that the tests can make a hand-back happen with jobs of seconds (C100).
+      - WORKER_SHUTDOWN_TIMEOUT=5
 secretGenerator:
   - name: valkey-users
     files:
