@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Version | v1.3 — 2026-12-23 (D1: the repository is now under `daharalabs`) |
+| Version | v1.4 — 2026-12-26 (D17: the launcher's deployed session may deploy a commit on `main`) |
 | Source | Three rounds of design review with the project owner, 2026-11-15 to 2026-11-16 |
 | Status | Every row is agreed. Changing one is the owner's call: raise it, then update this file and bump the version. |
 
@@ -43,7 +43,7 @@ Terms in **bold** are defined in `GLOSSARY.md`. Defect IDs (R1, A2, …) refer t
 | ID | Decision |
 |---|---|
 | D16 | Modal is the only GPU cloud. Workspace budget $50 per month. No GPU container is ever kept warm. Expected total for the project: roughly $80–130 before free credits. |
-| D17 | CI runs everything GPU-free automatically. GPU **benchmarks** run only on a manual trigger behind a budget check. Modal deploys happen only on release tags, with the owner's approval. |
+| D17 | CI runs everything GPU-free automatically. GPU **benchmarks** run only on a manual trigger behind a budget check. A Modal deployment that outlives the session that made it is made only from a release tag, with the owner's approval. The launcher's deployed session, which stops the app and deletes its stored jobs before it ends, may deploy a commit on `main`, with the owner's approval in that session. (Reworded by the owner on 2026-12-26: [milestone 6](milestone-06-modal-target.md), owner question 1.) |
 
 ## Evaluation
 
