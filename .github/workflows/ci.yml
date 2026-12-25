@@ -714,9 +714,8 @@ jobs:
   # the runner.
   kubernetes:
     runs-on: ubuntu-24.04
-    # About three times what the job took on this runner with the measurements,
-    # 9 min 32 s when it was set (pull request #154).
-    timeout-minutes: 30
+    # Provisional, until this job's first runs with the programs on the cluster.
+    timeout-minutes: 45
     env:
       # List every test, and show what the passing ones print.
       PYTEST_ADDOPTS: --verbose -rP
