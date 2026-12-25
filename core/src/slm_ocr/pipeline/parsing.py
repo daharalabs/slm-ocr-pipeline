@@ -325,9 +325,10 @@ class Pipeline:
 
     def refuse_size(self, size: int) -> ParseOutcome:
         """What ``parse`` gives for a document of ``size`` bytes, which has to
-        be more than ``MAX_DOCUMENT_BYTES``, for a caller that has not read it.
+        be more than the configured ``max_document_bytes``, for a caller that has
+        not read it.
         """
-        error = too_large(size)
+        error = too_large(size, self._config.documents.max_document_bytes)
         return self._failed(_Tally(), error.code, str(error))
 
     def _failed(self, tally: _Tally, code: ErrorCode, message: str) -> ParseOutcome:

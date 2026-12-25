@@ -61,6 +61,19 @@ pictures, charts and seals kept. It is written anew; no source code is copied.
 
 ---
 
+OmniDocBench's official scorer, by opendatalab, licensed under the Apache
+License, Version 2.0:
+
+    https://github.com/opendatalab/OmniDocBench
+    at commit 66489b1cba746369d3312e8238248143e086d130
+
+benchmarks/envs/omnidocbench/driver.py takes its match settings from the
+scorer's configs/end2end.yaml and works out each page's figures by the rules of
+the scorer's aggregation; no source code is copied. The scorer itself is not
+included: its environment installs it from its repository.
+
+---
+
 Logos in docs/assets/logos/, used in the README's figures, copied byte for byte
 from Simple Icons 16.41.0, released under CC0 1.0 Universal:
 

@@ -1,0 +1,25 @@
+# The environment OmniDocBench's official scorer runs in (C113, C114): a uv
+# project of its own, not a member of the workspace, so that nothing the project
+# ships can import the scorer or its dependencies, some under licences ADR 0005
+# allows for tools run only to measure. The scorer's own requirements pin every
+# version it declares; uv.lock pins the rest.
+
+[project]
+name = "slm-ocr-env-omnidocbench"
+version = "0.0.0"
+description = "OmniDocBench's official scorer, isolated."
+requires-python = "==3.11.*"
+dependencies = ["omnidocbench-eval"]
+
+[tool.uv]
+package = false
+# What the scorer's requirements leave open is resolved as of the day the image
+# of C115 was built (2026-04-08). Later releases break them: pyarrow 27, which
+# `evaluate` brings in, needs NumPy 2, and the scorer pins NumPy 1.24.
+exclude-newer = "2026-04-09T00:00:00Z"
+
+# A root of its own, though it lies inside the repository's workspace.
+[tool.uv.workspace]
+
+[tool.uv.sources]
+omnidocbench-eval = { git = "https://github.com/opendatalab/OmniDocBench", rev = "66489b1cba746369d3312e8238248143e086d130" }

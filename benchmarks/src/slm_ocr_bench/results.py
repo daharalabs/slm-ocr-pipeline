@@ -138,7 +138,9 @@ class Run(_Part):
     commands: Annotated[tuple[_Text, ...], Field(min_length=1)]
     harness_commit: _Commit
     """This repository's commit the run was made from, whatever system ran: a
-    baseline's figures depend on its driver and settings too."""
+    baseline's figures depend on its driver and settings too. Where a run's
+    predictions were scored again, it is the commit they were scored at, and a
+    pipeline's ``system.commit`` is the one that parsed."""
     started_at: _Timestamp
     ended_at: _Timestamp
     diagnostic: _Text | None = _optional()
@@ -460,8 +462,8 @@ def configuration_hash(
     *,
     config: PipelineConfig,
     commit: str,
-    engine_image_digest: str,
-    recogniser: Recogniser,
+    engine_image_digest: str | None,
+    recogniser: Recogniser | None,
     layout_model_revision: str | None,
     max_document_bytes: int,
 ) -> str:
@@ -472,7 +474,7 @@ def configuration_hash(
     covered = {
         "commit": commit,
         "engine_image_digest": engine_image_digest,
-        "recogniser": recogniser.model_dump(mode="json"),
+        "recogniser": recogniser.model_dump(mode="json") if recogniser else None,
         "layout_model_revision": layout_model_revision,
         "max_document_bytes": max_document_bytes,
         "configuration": config.model_dump(
@@ -560,15 +562,15 @@ def _names_a_secret(key: str) -> bool:
     )
 
 
-def _without_secret_keys(value: JsonValue) -> JsonValue:
+def without_secret_keys(value: JsonValue) -> JsonValue:
     if isinstance(value, dict):
         return {
-            key: _without_secret_keys(child)
+            key: without_secret_keys(child)
             for key, child in value.items()
             if not _names_a_secret(key)
         }
     if isinstance(value, list):
-        return [_without_secret_keys(child) for child in value]
+        return [without_secret_keys(child) for child in value]
     return value
 
 
@@ -644,7 +646,7 @@ def _shortened(value: JsonValue, machine: _Machine) -> JsonValue:
     return value
 
 
-def _replace(path: Path, content: str) -> None:
+def write_atomically(path: Path, content: str) -> None:
     """Put ``content`` at ``path`` whole, or leave what was there."""
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
@@ -711,7 +713,7 @@ class Writer:
             cast(dict[str, JsonValue], data["benchmark"]).get("scorer"),
         ):
             if isinstance(owner, dict):
-                owner["configuration"] = _without_secret_keys(owner["configuration"])
+                owner["configuration"] = without_secret_keys(owner["configuration"])
         system = cast(dict[str, JsonValue], data["system"])
         if system["kind"] == "pipeline":
             # Where a session keeps the weights changes nothing that is computed.
@@ -731,7 +733,7 @@ class Writer:
             / result.system.name
             / f"{result.run.started_at:%Y-%m-%d}-{result.run.id}.json"
         )
-        _replace(path, text)
+        write_atomically(path, text)
         return path
 
     def write_log(self, log: str, path: Path) -> None:
@@ -739,4 +741,4 @@ class Writer:
         directory written as ``~``, and any other home directory's path and the
         machine's name replaced."""
         shortened = self._machine.shorten(self._secrets.redact(log))
-        _replace(path, self._machine.redact(shortened))
+        write_atomically(path, self._machine.redact(shortened))

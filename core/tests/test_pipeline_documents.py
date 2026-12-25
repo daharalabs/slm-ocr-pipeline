@@ -180,6 +180,21 @@ def test_a_document_over_10_mib_is_too_large(document: bytes) -> None:
     assert "10485761 bytes" in str(error)
 
 
+def test_a_library_caller_can_raise_the_limit_on_a_documents_size() -> None:
+    document = png_of_size(10_485_761)
+
+    opened = open_document(document, DocumentConfig(max_document_bytes=10_485_761))
+
+    assert opened.pages
+
+
+def test_a_document_over_a_configured_limit_is_refused_naming_that_limit() -> None:
+    error = refusal(png_of_size(20_001), DocumentConfig(max_document_bytes=20_000))
+
+    assert error.code == ErrorCode.DOCUMENT_TOO_LARGE
+    assert str(error) == "the document is 20001 bytes, more than 20000"
+
+
 def test_the_page_limit_is_500_by_default() -> None:
     assert len(open_document(blank_pdf(500)).pages) == 500
 

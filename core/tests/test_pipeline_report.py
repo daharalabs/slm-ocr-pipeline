@@ -96,6 +96,7 @@ async def test_the_report_names_the_package_the_profile_and_the_configuration() 
     assert report.configuration["shape"] == "two-stage"
     assert report.configuration["concurrency"] == 32
     assert report.configuration["documents"] == {
+        "max_document_bytes": 10485760,
         "max_pages": 500,
         "dpi": 72.0,
         "max_long_side": 3500,
