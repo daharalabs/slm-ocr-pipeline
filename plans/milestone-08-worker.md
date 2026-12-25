@@ -13,15 +13,15 @@ Tasks run in the order of the table, with these exceptions. 8.1 comes first: it 
 
 | Task | Issue | Runs beside | Status |
 |---|---|---|---|
-| 8.0 Write the milestone 8 task breakdown | #105 | — | Open |
-| 8.1 The worker package, its configuration and the job store's scripts | #106 | — | Open |
-| 8.2 Taking, holding and finishing jobs | #107 | 8.3 | Open |
-| 8.3 The parse process and its bounds | #108 | 8.2, 8.4 | Open |
-| 8.4 Health and metrics | #109 | 8.3, 8.6 | Open |
-| 8.5 The exit evidence: a killed worker and a poisoned job | #110 | 8.6 | Open |
-| 8.6 The worker in place of the stand-in in the contract suite's CI | #111 | 8.4, 8.5, 8.7 | Open |
-| 8.7 The API's limit on unfinished jobs | #115 | 8.1–8.6 | Open |
-| 8.8 Close the milestone | #112 | — | Open |
+| 8.0 Write the milestone 8 task breakdown | #105 | — | Done (#113) |
+| 8.1 The worker package, its configuration and the job store's scripts | #106 | — | Done (#117) |
+| 8.2 Taking, holding and finishing jobs | #107 | 8.3 | Done (#119) |
+| 8.3 The parse process and its bounds | #108 | 8.2, 8.4 | Done (#120) |
+| 8.4 Health and metrics | #109 | 8.3, 8.6 | Done (#123) |
+| 8.5 The exit evidence: a killed worker and a poisoned job | #110 | 8.6 | Done (#122) |
+| 8.6 The worker in place of the stand-in in the contract suite's CI | #111 | 8.4, 8.5, 8.7 | Done (#121) |
+| 8.7 The API's limit on unfinished jobs | #115 | 8.1–8.6 | Done (#116) |
+| 8.8 Close the milestone | #112 | — | Done (#124) |
 
 GitHub issues are the live record of status; this table is a convenience and may lag.
 
