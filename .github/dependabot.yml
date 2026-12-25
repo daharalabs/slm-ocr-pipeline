@@ -53,6 +53,35 @@ updates:
       prefix: build
       include: scope
 
+  # The bases and build stages of the API's and the worker's images. NOTICE names
+  # each by digest, and a test keeps it so: an update adds the new digest there.
+  # A new minor version of Python, of Rust (with rust-toolchain.toml) or of uv
+  # (within what uv_build accepts) is taken by hand, with what goes with it.
+  - package-ecosystem: docker
+    directories:
+      - /services/api
+      - /services/worker
+    schedule:
+      interval: weekly
+    groups:
+      docker:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: python
+        update-types:
+          ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: rust
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      - dependency-name: "*astral-sh/uv"
+        update-types:
+          ["version-update:semver-major", "version-update:semver-minor"]
+    commit-message:
+      prefix: build
+      include: scope
+
   - package-ecosystem: pre-commit
     directory: /
     schedule:

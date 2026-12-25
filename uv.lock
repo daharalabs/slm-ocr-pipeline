@@ -5,6 +5,7 @@ requires-python = "==3.12.*"
 [manifest]
 members = [
     "slm-ocr",
+    "slm-ocr-bench",
     "slm-ocr-contract",
     "slm-ocr-modal",
     "slm-ocr-worker",
@@ -1462,6 +1463,23 @@ requires-dist = [
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pypdfium2", specifier = ">=5.16.0" },
+]
+
+[[package]]
+name = "slm-ocr-bench"
+version = "0.0.0"
+source = { editable = "benchmarks" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "slm-ocr" },
+    { name = "slm-ocr-modal" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "slm-ocr", editable = "core" },
+    { name = "slm-ocr-modal", editable = "targets/modal" },
 ]
 
 [[package]]

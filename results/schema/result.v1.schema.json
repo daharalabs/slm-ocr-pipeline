@@ -1,0 +1,541 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Result file",
+  "description": "One run of a system over a benchmark's pages: what ran, on what, and what was measured. It holds no recognised text, no secret, no engine address, and no home directory or name of the machine. A field whose value is not known is absent, never estimated or null. Version 1; results/README.md gives the layout.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run",
+    "benchmark",
+    "system",
+    "engine",
+    "client",
+    "pages",
+    "failures",
+    "pages_over_10_mib"
+  ],
+  "properties": {
+    "schema_version": {
+      "description": "The version of this schema that the writer followed.",
+      "enum": ["1.0.0"]
+    },
+    "run": { "$ref": "#/$defs/run" },
+    "benchmark": { "$ref": "#/$defs/benchmark" },
+    "system": {
+      "oneOf": [
+        { "$ref": "#/$defs/pipeline_system" },
+        { "$ref": "#/$defs/baseline_system" }
+      ]
+    },
+    "engine": { "$ref": "#/$defs/engine" },
+    "client": { "$ref": "#/$defs/client" },
+    "scores": { "$ref": "#/$defs/scores" },
+    "elapsed": { "$ref": "#/$defs/elapsed" },
+    "pages": {
+      "description": "A record for each page of the run.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/page" }
+    },
+    "failures": { "$ref": "#/$defs/failures" },
+    "pages_over_10_mib": {
+      "description": "The pages larger than the pipeline's document limit of 10 MiB. For the pipeline, system.max_document_bytes is the limit the run used.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/large_page" }
+    },
+    "throughput": { "$ref": "#/$defs/throughput" },
+    "engine_cost": { "$ref": "#/$defs/engine_cost" },
+    "predictions_sha256": {
+      "description": "The SHA-256 of a deterministic archive of the predictions that were scored. The predictions themselves are not committed.",
+      "$ref": "#/$defs/sha256"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["run"],
+        "properties": { "run": { "required": ["kind"], "properties": { "kind": { "const": "accuracy" } } } }
+      },
+      "then": {
+        "required": ["scores", "predictions_sha256"],
+        "properties": { "benchmark": { "required": ["scorer"] } }
+      }
+    },
+    {
+      "if": {
+        "required": ["run"],
+        "properties": { "run": { "required": ["kind"], "properties": { "kind": { "const": "throughput" } } } }
+      },
+      "then": { "required": ["throughput"] }
+    }
+  ],
+  "$defs": {
+    "slug": {
+      "description": "A name that is also a folder's name.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+      "not": { "pattern": "\\n" }
+    },
+    "text": { "type": "string", "minLength": 1 },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "not": { "pattern": "\\n" } },
+    "commit": {
+      "description": "A Git commit, or a repository revision on the Hugging Face Hub.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$",
+      "not": { "pattern": "\\n" }
+    },
+    "image_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "not": { "pattern": "\\n" } },
+    "count": { "type": "integer", "minimum": 0 },
+    "positive_count": { "type": "integer", "minimum": 1 },
+    "amount": { "type": "number", "minimum": 0 },
+    "timestamp": {
+      "description": "An RFC 3339 date-time with Z or an offset.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$",
+      "not": { "pattern": "\\n" }
+    },
+    "configuration": {
+      "description": "A tool's effective configuration. The writer leaves out every key that names a header, a key, a token or a URL.",
+      "type": "object"
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "commands", "harness_commit", "started_at", "ended_at"],
+      "properties": {
+        "id": {
+          "description": "With the day the run started, the file's name.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+          "not": { "pattern": "\\n" }
+        },
+        "kind": { "enum": ["accuracy", "throughput"] },
+        "commands": {
+          "description": "The command lines of the run, in order.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/text" }
+        },
+        "harness_commit": {
+          "description": "This repository's commit the run was made from, whatever system ran: a baseline's figures depend on its driver and settings too.",
+          "$ref": "#/$defs/commit"
+        },
+        "started_at": { "$ref": "#/$defs/timestamp" },
+        "ended_at": { "$ref": "#/$defs/timestamp" },
+        "diagnostic": {
+          "description": "Present when the run is a diagnostic and not a figure of the system as it runs: what was changed.",
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "benchmark": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "dataset", "page_set"],
+      "properties": {
+        "name": { "$ref": "#/$defs/slug" },
+        "version": { "$ref": "#/$defs/text" },
+        "dataset": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "revision"],
+          "properties": {
+            "repository": { "$ref": "#/$defs/text" },
+            "revision": { "$ref": "#/$defs/commit" }
+          }
+        },
+        "page_set": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sha256", "pages", "subset"],
+          "properties": {
+            "sha256": {
+              "description": "The SHA-256 that identifies which pages were run.",
+              "$ref": "#/$defs/sha256"
+            },
+            "pages": { "$ref": "#/$defs/positive_count" },
+            "subset": {
+              "description": "Whether these are fewer than the benchmark's pages. A subset is never compared with a published figure.",
+              "type": "boolean"
+            }
+          }
+        },
+        "scorer": { "$ref": "#/$defs/scorer" }
+      }
+    },
+    "scorer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "commit", "environment", "pins", "configuration"],
+      "properties": {
+        "repository": { "$ref": "#/$defs/text" },
+        "commit": { "$ref": "#/$defs/commit" },
+        "environment": {
+          "description": "The isolated environment that scored the run.",
+          "$ref": "#/$defs/text"
+        },
+        "image_digest": {
+          "description": "The image that part or all of the scoring ran in.",
+          "$ref": "#/$defs/image_digest"
+        },
+        "pins": {
+          "description": "The tools outside the environment's lock file, each with the version or build it ran at.",
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/text" }
+        },
+        "configuration": { "$ref": "#/$defs/configuration" }
+      }
+    },
+    "pipeline_system": {
+      "description": "This project's pipeline.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name",
+        "version",
+        "commit",
+        "shape",
+        "profile",
+        "max_document_bytes",
+        "configuration",
+        "configuration_sha256"
+      ],
+      "properties": {
+        "kind": { "const": "pipeline" },
+        "name": { "$ref": "#/$defs/slug" },
+        "version": { "$ref": "#/$defs/text" },
+        "commit": { "$ref": "#/$defs/commit" },
+        "shape": { "enum": ["two-stage", "single-stage"] },
+        "profile": { "description": "The recogniser profile.", "$ref": "#/$defs/text" },
+        "layout_model_revision": {
+          "description": "Absent when no layout model ran.",
+          "$ref": "#/$defs/text"
+        },
+        "max_document_bytes": {
+          "description": "The largest document the run accepted.",
+          "$ref": "#/$defs/positive_count"
+        },
+        "configuration": { "$ref": "#/$defs/configuration" },
+        "configuration_sha256": {
+          "description": "The configuration hash: one over the commit, the engine's image digest, the recogniser, the layout model's revision, the document limit and the effective configuration, without the engine's address and headers and without models_dir.",
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "baseline_system": {
+      "description": "A tool reproduced from someone else's published setup.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name", "version", "configuration"],
+      "properties": {
+        "kind": { "const": "baseline" },
+        "name": { "$ref": "#/$defs/slug" },
+        "version": { "$ref": "#/$defs/text" },
+        "layout_model_revision": {
+          "description": "The revision of the layout model the baseline ran. Absent when it ran none.",
+          "$ref": "#/$defs/text"
+        },
+        "configuration": { "$ref": "#/$defs/configuration" }
+      }
+    },
+    "engine": {
+      "description": "What served the run. It is identified by its app, function, image digest and served name, never by an address.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "engine", "served_name"],
+      "properties": {
+        "kind": {
+          "description": "Only a modal run may be committed under results/.",
+          "enum": ["modal", "simulator", "mac-local"]
+        },
+        "engine": { "$ref": "#/$defs/text" },
+        "version": { "$ref": "#/$defs/text" },
+        "image_digest": { "$ref": "#/$defs/image_digest" },
+        "recogniser": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "revision"],
+          "properties": {
+            "repository": { "$ref": "#/$defs/text" },
+            "revision": { "$ref": "#/$defs/commit" }
+          }
+        },
+        "served_name": { "$ref": "#/$defs/text" },
+        "app": { "$ref": "#/$defs/text" },
+        "function": { "$ref": "#/$defs/text" },
+        "gpu": { "description": "As Modal reports it.", "$ref": "#/$defs/text" },
+        "max_containers": { "$ref": "#/$defs/positive_count" }
+      },
+      "if": { "required": ["kind"], "properties": { "kind": { "const": "modal" } } },
+      "then": {
+        "required": ["version", "image_digest", "recogniser", "app", "function", "gpu", "max_containers"]
+      }
+    },
+    "client": {
+      "description": "The machine that sent the pages and, for a two-stage pipeline, ran layout detection.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["architecture", "operating_system"],
+      "properties": {
+        "architecture": {
+          "description": "The processor's architecture, such as arm64. No field holds the machine's name.",
+          "$ref": "#/$defs/text"
+        },
+        "processor": {
+          "description": "The processor's model.",
+          "$ref": "#/$defs/text"
+        },
+        "operating_system": { "$ref": "#/$defs/text" }
+      }
+    },
+    "score": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value"],
+      "properties": {
+        "value": { "type": "number" },
+        "interval": {
+          "description": "The confidence interval, where the scorer gives one.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["low", "high", "level"],
+          "properties": {
+            "low": { "type": "number" },
+            "high": { "type": "number" },
+            "level": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
+            "resamples": { "$ref": "#/$defs/positive_count" },
+            "seed": { "type": "integer" }
+          }
+        }
+      }
+    },
+    "scores": {
+      "description": "What the official scorer reports, under its own names.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metrics", "categories", "attributes"],
+      "properties": {
+        "overall": {
+          "description": "Absent when the run cannot carry one, for instance when a sub-metric did not run.",
+          "$ref": "#/$defs/score"
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/score" }
+        },
+        "categories": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/score" }
+        },
+        "attributes": {
+          "description": "By page attribute, then by its value, then by metric.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": { "type": "number" }
+            }
+          }
+        }
+      }
+    },
+    "elapsed": {
+      "description": "An accuracy run's own wall time and rate. Not the throughput figure.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seconds", "pages_per_second"],
+      "properties": {
+        "seconds": { "$ref": "#/$defs/amount" },
+        "pages_per_second": { "$ref": "#/$defs/amount" }
+      }
+    },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "outcome", "metrics"],
+      "properties": {
+        "name": { "$ref": "#/$defs/text" },
+        "outcome": {
+          "description": "succeeded; cut_off, where the token limit ended a region's answer; refused, where the document was refused; failed, where it could not be read.",
+          "enum": ["succeeded", "cut_off", "refused", "failed"]
+        },
+        "seconds": { "$ref": "#/$defs/amount" },
+        "metrics": {
+          "description": "The page's metrics, under the scorer's names. No recognised text.",
+          "type": "object",
+          "additionalProperties": { "type": "number" }
+        }
+      }
+    },
+    "counts": {
+      "description": "A count for each kind.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/count" }
+    },
+    "render_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["failed", "timed_out"],
+      "properties": {
+        "failed": { "$ref": "#/$defs/count" },
+        "timed_out": { "$ref": "#/$defs/count" }
+      }
+    },
+    "failures": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["terminal", "retried"],
+      "properties": {
+        "terminal": {
+          "description": "Failures that are a page's final outcome.",
+          "$ref": "#/$defs/counts"
+        },
+        "retried": {
+          "description": "Failures after which the page was run again.",
+          "$ref": "#/$defs/counts"
+        },
+        "failed_requests": {
+          "description": "A baseline's requests that failed.",
+          "$ref": "#/$defs/count"
+        },
+        "unfinished_pages": {
+          "description": "A baseline's pages that never finished.",
+          "$ref": "#/$defs/count"
+        },
+        "formula_renders": {
+          "description": "The formulas the formula metric could not render.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ground_truth", "predictions"],
+          "properties": {
+            "ground_truth": { "$ref": "#/$defs/render_counts" },
+            "predictions": { "$ref": "#/$defs/render_counts" }
+          }
+        },
+        "scorer_fallbacks": {
+          "description": "The fallbacks and timeouts the scorer's run summary counts.",
+          "$ref": "#/$defs/counts"
+        }
+      }
+    },
+    "large_page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "bytes"],
+      "properties": {
+        "name": { "$ref": "#/$defs/text" },
+        "bytes": { "type": "integer", "minimum": 10485761 }
+      }
+    },
+    "percentiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["p50", "p90", "p99"],
+      "properties": {
+        "p50": { "$ref": "#/$defs/amount" },
+        "p90": { "$ref": "#/$defs/amount" },
+        "p99": { "$ref": "#/$defs/amount" }
+      }
+    },
+    "distribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min", "mean", "p50", "p90", "max"],
+      "properties": {
+        "min": { "$ref": "#/$defs/amount" },
+        "mean": { "$ref": "#/$defs/amount" },
+        "p50": { "$ref": "#/$defs/amount" },
+        "p90": { "$ref": "#/$defs/amount" },
+        "max": { "$ref": "#/$defs/amount" }
+      }
+    },
+    "saturation": {
+      "description": "The engine's running and waiting requests, sampled over the window.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["samples", "max_num_seqs", "share_saturated", "saturated", "running", "waiting"],
+      "properties": {
+        "samples": { "$ref": "#/$defs/positive_count" },
+        "max_num_seqs": { "$ref": "#/$defs/positive_count" },
+        "share_saturated": {
+          "description": "The share of the samples in which a request was waiting or the running count was at max_num_seqs.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "saturated": { "type": "boolean" },
+        "running": { "$ref": "#/$defs/distribution" },
+        "waiting": { "$ref": "#/$defs/distribution" }
+      }
+    },
+    "throughput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pages_per_second", "warm_up_pages", "window", "saturation"],
+      "properties": {
+        "pages_per_second": { "$ref": "#/$defs/amount" },
+        "warm_up_pages": { "$ref": "#/$defs/count" },
+        "window": {
+          "description": "The completions, counted from 1 in completion order, that the window opens and closes at.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["first_completion", "last_completion", "pages", "seconds"],
+          "properties": {
+            "first_completion": { "$ref": "#/$defs/positive_count" },
+            "last_completion": { "$ref": "#/$defs/positive_count" },
+            "pages": { "$ref": "#/$defs/positive_count" },
+            "seconds": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        },
+        "concurrency": {
+          "description": "The pipeline's stated concurrency.",
+          "$ref": "#/$defs/positive_count"
+        },
+        "max_workers": {
+          "description": "The baseline's own bound on its requests in flight.",
+          "$ref": "#/$defs/positive_count"
+        },
+        "latency_seconds": {
+          "description": "From a page's submission to its result. Absent where the system does not show a page's submission.",
+          "$ref": "#/$defs/percentiles"
+        },
+        "layout_seconds": {
+          "description": "The time layout detection took on the client. It is not priced.",
+          "$ref": "#/$defs/amount"
+        },
+        "saturation": { "$ref": "#/$defs/saturation" }
+      },
+      "oneOf": [{ "required": ["concurrency"] }, { "required": ["max_workers"] }]
+    },
+    "engine_cost": {
+      "description": "The engine container alone, warm and before credits: not the cost of all the compute a page takes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gpu",
+        "prices_source",
+        "prices_checked",
+        "usd_per_second_at_requests",
+        "usd_per_second_at_limits",
+        "usd_per_1000_pages_at_requests",
+        "usd_per_1000_pages_at_limits"
+      ],
+      "properties": {
+        "gpu": { "$ref": "#/$defs/text" },
+        "prices_source": { "$ref": "#/$defs/text" },
+        "prices_checked": { "type": "string", "format": "date", "not": { "pattern": "\\n" } },
+        "usd_per_second_at_requests": { "$ref": "#/$defs/amount" },
+        "usd_per_second_at_limits": { "$ref": "#/$defs/amount" },
+        "usd_per_1000_pages_at_requests": { "$ref": "#/$defs/amount" },
+        "usd_per_1000_pages_at_limits": { "$ref": "#/$defs/amount" },
+        "session_metered_usd": {
+          "description": "What Modal's billing summary says the session cost, as a check beside the computed figure.",
+          "$ref": "#/$defs/amount"
+        }
+      }
+    }
+  }
+}

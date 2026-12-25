@@ -2,7 +2,7 @@
 # development tools and carries the configuration every member shares.
 
 [tool.uv.workspace]
-members = ["core", "contract-suite", "services/worker", "targets/modal"]
+members = ["benchmarks", "core", "contract-suite", "services/worker", "targets/modal"]
 
 [dependency-groups]
 dev = [
@@ -26,6 +26,8 @@ dev = [
 [tool.ruff]
 target-version = "py312"
 src = [
+  "benchmarks/src",
+  "benchmarks/tests",
   "core/src",
   "core/tests",
   "contract-suite/src",
@@ -75,6 +77,8 @@ select = [
 
 [tool.pyright]
 include = [
+  "benchmarks/src",
+  "benchmarks/tests",
   "core",
   "contract-suite",
   "services/worker",
@@ -102,6 +106,7 @@ typeCheckingMode = "strict"
 [tool.pytest.ini_options]
 minversion = "9.2"
 testpaths = [
+  "benchmarks/tests",
   "core/tests",
   "contract-suite/tests",
   "services/worker/tests",
@@ -139,7 +144,13 @@ filterwarnings = ["error"]
 
 [tool.coverage.run]
 branch = true
-source = ["slm_ocr", "slm_ocr_contract", "slm_ocr_modal", "slm_ocr_worker"]
+source = [
+  "slm_ocr",
+  "slm_ocr_bench",
+  "slm_ocr_contract",
+  "slm_ocr_modal",
+  "slm_ocr_worker",
+]
 # The contract suite runs only against a target, under `just contract`.
 omit = ["*/slm_ocr_contract/suite/test_*.py", "*/slm_ocr_contract/suite/conftest.py"]
 
