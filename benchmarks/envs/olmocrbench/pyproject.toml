@@ -1,0 +1,25 @@
+# The environment olmOCR-bench's official scorer runs in (C113, C116): a uv
+# project of its own, not a member of the workspace, so that nothing the project
+# ships can import the scorer or its dependencies, some with data under a licence
+# ADR 0005 allows for tools run only to measure. The scorer is installed with its
+# `bench` extra, and with NumPy, which it imports and the extra does not list.
+
+[project]
+name = "slm-ocr-env-olmocrbench"
+version = "0.0.0"
+description = "olmOCR-bench's official scorer, isolated."
+requires-python = "==3.12.*"
+dependencies = ["olmocr[bench]", "numpy"]
+
+[tool.uv]
+package = false
+# The scorer's dependencies are unpinned, so they are resolved as of the day
+# after the pinned commit (2026-03-25), which keeps releases made since from
+# changing what it measures.
+exclude-newer = "2026-03-27T00:00:00Z"
+
+# A root of its own, though it lies inside the repository's workspace.
+[tool.uv.workspace]
+
+[tool.uv.sources]
+olmocr = { git = "https://github.com/allenai/olmocr", rev = "f7cfe4c22098b154c76b6ec950d1c0a464eecf8d" }
