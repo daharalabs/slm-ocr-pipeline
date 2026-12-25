@@ -28,6 +28,12 @@ def test_notice_credits_olmocr_bench_and_names_its_licence() -> None:
     assert "Open Data Commons Attribution License (ODC-BY) 1.0" in notice
     assert "https://huggingface.co/datasets/allenai/olmOCR-bench" in notice
     assert DATASETS["olmocrbench"].revision in notice
+    # The card's "License" section, which the licence's name alone leaves out.
+    assert (
+        "is intended for research and educational use in accordance with AI2's "
+        "Responsible Use Guidelines" in notice
+    )
+    assert "https://allenai.org/responsible-use" in notice
 
 
 @pytest.mark.parametrize(
