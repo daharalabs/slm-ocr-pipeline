@@ -359,6 +359,7 @@ The plans, decisions and working rules are kept in the repository.
 | [Job store](docs/job-store.md) | Where the API and the worker keep documents and jobs, and the layout both follow |
 | [Simulator](docs/simulator.md) | The engine stand-in that the tests and CI use instead of a GPU |
 | [Result files](results/README.md) | What a benchmark run records, in which format, and what of a run is committed |
+| [Benchmarks](docs/benchmarks.md) | The accuracy-versus-engine-cost chart and the tables, generated from result files; none is committed yet |
 | [Milestone 5 task breakdown](plans/milestone-05-evaluation-harness.md) | A current milestone on track B: the evaluation harness's tasks and their acceptance criteria |
 | [Milestone 4 task breakdown](plans/milestone-04-inference-on-modal.md) | A current milestone on track B: its tasks and their acceptance criteria |
 | [Milestone 8 task breakdown](plans/milestone-08-worker.md) | The completed worker milestone, released as `v0.5.0` |

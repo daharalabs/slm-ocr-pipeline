@@ -164,6 +164,10 @@ readme-gifs:
     vhs docs/assets/tapes/parse.tape
     gifsicle --batch -O3 --lossy=50 --colors 64 docs/assets/terminal/check.gif docs/assets/terminal/simulator.gif docs/assets/terminal/contract.gif docs/assets/terminal/parse.gif
 
-# Check the README's figures and generated text, its logos, tapes and links
+# Draw the accuracy-versus-cost chart and the benchmark page from results/
+bench-chart:
+    uv run --locked slm-ocr-bench charts
+
+# Check the figures, the benchmark page and the README's text, logos, tapes and links
 readme-check:
     uv run --locked python docs/assets/readme_assets.py --check

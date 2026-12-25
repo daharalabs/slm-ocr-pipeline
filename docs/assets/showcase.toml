@@ -158,6 +158,13 @@ source = "ADR 0007: ubuntu-24.04, AMD EPYC 9V45 and 9V74, onnxruntime 1.32.0"
 
 # The fourth tile counts the rows of docs/deviations.md; it is not typed here.
 
+# Figure 7. While `from_results` is false it says what will be measured, and no
+# result file changes it. Task 5.12 sets it to true, which draws the figure from
+# the result files under results/ with the code of the benchmark page's chart
+# (milestone 5, C123).
+[benchmarks_figure]
+from_results = false
+
 # The table of section 05, one row each. "Where it stands" is read from the
 # Status cells of the rows of docs/deviations.md named in `deviations`, so write
 # `ours` so that it reads true whether or not it is built. `evidence` backs the
