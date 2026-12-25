@@ -24,7 +24,9 @@ exclude-newer-package = { aiohttp = "2026-10-06T00:00:00Z", anyio = "2026-07-13T
 # Versions fixed for published advisories (#164), each the lowest that fixes all
 # of its package's. None of these changes a score of the scorer without CDM, the
 # only kind this environment gives; what is left, and why, is in
-# docs/benchmarks.md. yarl and multidict are what aiohttp 3.14.4 asks for.
+# docs/benchmarks.md. multidict moves for its own advisory
+# (GHSA-54p9-h82j-f925, fixed in 6.9.1); only yarl>=1.25.1 is what aiohttp
+# 3.14.4 asks for.
 constraint-dependencies = [
     "aiohttp>=3.14.4",
     "anyio>=4.14.2",
