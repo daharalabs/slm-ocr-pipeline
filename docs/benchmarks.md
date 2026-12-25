@@ -117,6 +117,8 @@ Each run keeps a directory under `~/.cache/slm-ocr/runs/<run id>/`, outside the 
 
 If any selected page has a record made under another configuration, the run is **refused before anything is parsed**, and the message names the commit those records were made at. Go back to that commit, with the same settings and engine, to keep them; or pass `--reparse` to parse those pages again on the engine. Records of another configuration for pages that are not selected are refused even with `--reparse`, since one result file holds one configuration.
 
+A run directory holds one dataset. A `--run-id` that parsed another benchmark's pages, or another revision of the dataset, is refused before anything is parsed, `--reparse` or not: give the run another identifier.
+
 The result file is written only once every page has a final record under one configuration. Before anything is scored, every page must have its prediction, unchanged since it was parsed; a missing or changed one is reported, never scored as an empty page.
 
 A result file of a Modal engine over the pinned dataset is written to `results/omnidocbench/slm-ocr/`; any other stays in its run directory, as nothing from the simulator, a laptop or a fixture is a result.
@@ -187,7 +189,7 @@ The image for CDM carries, beside Python's packages, TeX Live 2025, ImageMagick 
 
 ## Running olmOCR-bench
 
-`slm-ocr-bench olmocrbench` parses olmOCR-bench's PDFs with this project's **pipeline** at 200 DPI (the pipeline's default, and the only resolution it accepts), has the official scorer score the predictions, and writes a result file under the benchmark's name, `olmocr-bench`. It is configured and run as [OmniDocBench is](#running-omnidocbench): the same `SLM_OCR_*` variables and engine file, a tree without uncommitted changes, and the same [rules for resuming](#resuming-and-which-outcomes-are-final) and for [paid runs](#paid-runs).
+`slm-ocr-bench olmocrbench` parses olmOCR-bench's PDFs with this project's **pipeline** at 200 DPI (the pipeline's default, and the only resolution it accepts: it refuses another `SLM_OCR_DPI`, and another `SLM_OCR_MAX_LONG_SIDE`, which can lower the resolution a page is rendered at), has the official scorer score the predictions, and writes a result file under the benchmark's name, `olmocr-bench`. It is configured and run as [OmniDocBench is](#running-omnidocbench): the same `SLM_OCR_*` variables and engine file, a tree without uncommitted changes, and the same [rules for resuming](#resuming-and-which-outcomes-are-final) and for [paid runs](#paid-runs).
 
 ```
 just bench-fetch olmocrbench

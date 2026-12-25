@@ -23,6 +23,7 @@ from engine_server_support import EngineServer, engine_server
 from hub_support import REPOSITORY, REVISION, manifest_of
 from make_olmocrbench_fixture import COLUMNS, RUNNING_HEAD, STEPS, fixture
 from olmocrbench_support import CATEGORIES, FIXTURE, PDFS, prediction_of
+from omnidocbench_support import FIXTURE as OMNIDOCBENCH_FIXTURE
 from runner_support import (
     MODAL_ENGINE,
     SIMULATOR_ENGINE,
@@ -30,7 +31,7 @@ from runner_support import (
     every_page_reads,
     variables,
 )
-from slm_ocr_bench import cli, datasets, olmocrbench
+from slm_ocr_bench import cli, datasets, olmocrbench, omnidocbench
 from slm_ocr_bench.olmocrbench_scorer import (
     Answer,
     Category,
@@ -41,6 +42,7 @@ from slm_ocr_bench.olmocrbench_scorer import (
 from slm_ocr_bench.pages import RunDirectory
 from slm_ocr_bench.results import ResultFile
 from slm_ocr_bench.scorer_environment import ScoringError
+from test_omnidocbench import StandInScorer as OmniDocBenchStandIn
 
 _SCHEMA: Validator = Draft202012Validator(json.loads(SCHEMA_PATH.read_text("utf-8")))
 
@@ -421,11 +423,21 @@ def test_nothing_is_parsed_if_the_scorer_cannot_score(harness: Harness) -> None:
     assert harness.engine.asked == []
 
 
-def test_pdfs_are_parsed_at_200_dpi_and_no_other(harness: Harness) -> None:
-    made = harness.make(environ=variables(harness.engine.base_url, SLM_OCR_DPI="300"))
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    # A smaller long side renders a page below 200 DPI: A4 needs 2,339 pixels.
+    [("SLM_OCR_DPI", "300"), ("SLM_OCR_MAX_LONG_SIDE", "300")],
+)
+def test_pdfs_are_parsed_at_200_dpi_and_no_other(
+    harness: Harness, variable: str, value: str
+) -> None:
+    environ = variables(harness.engine.base_url) | {variable: value}
+
+    made = harness.make(environ=environ)
 
     assert made.code == 1
     assert "200 DPI" in made.said
+    assert variable in made.said
     assert harness.engine.asked == []
 
 
@@ -433,6 +445,80 @@ def _copy(tmp_path: Path) -> Path:
     directory = tmp_path / "dataset"
     shutil.copytree(FIXTURE, directory)
     return directory
+
+
+def _omnidocbench(harness: Harness) -> int:
+    """A run of OmniDocBench under the run identifier the tests here use."""
+    return omnidocbench.run(
+        omnidocbench.Arguments(
+            engine=engine_file(harness.tmp_path, SIMULATOR_ENGINE),
+            command="slm-ocr-bench omnidocbench --run-id one",
+            dataset=OMNIDOCBENCH_FIXTURE,
+            run_id="one",
+            runs=harness.tmp_path / "runs",
+        ),
+        environ=variables(harness.engine.base_url),
+        repository=harness.repository,
+        say=lambda line: None,
+        scorer=lambda run: OmniDocBenchStandIn(),
+    )
+
+
+def test_a_run_directory_of_another_benchmark_is_refused(harness: Harness) -> None:
+    assert _omnidocbench(harness) == 0
+    asked = len(harness.engine.asked)
+
+    made = harness.make()
+
+    assert made.code == 1
+    assert "omnidocbench" in made.said
+    assert "--run-id" in made.said
+    assert len(harness.engine.asked) == asked
+    assert made.results == []
+    # The other benchmark's run is as it was: it can still be scored.
+    assert (
+        omnidocbench.score(
+            omnidocbench.ScoreArguments(
+                run_id="one",
+                command="slm-ocr-bench score --run-id one",
+                dataset=OMNIDOCBENCH_FIXTURE,
+                runs=harness.tmp_path / "runs",
+            ),
+            environ={},
+            repository=harness.repository,
+            say=lambda line: None,
+            scorer=lambda run: OmniDocBenchStandIn(),
+        )
+        == 0
+    )
+
+
+def test_a_run_directory_of_another_revision_of_the_dataset_is_refused(
+    harness: Harness,
+) -> None:
+    dataset = _copy(harness.tmp_path)
+    assert harness.make(dataset=dataset).code == 0
+    held = json.loads((dataset / "dataset.json").read_text())
+    (dataset / "dataset.json").write_text(json.dumps(held | {"revision": "1" * 40}))
+    asked = len(harness.engine.asked)
+
+    made = harness.make(dataset=dataset, reparse=True)
+
+    assert made.code == 1
+    assert "one run directory holds one dataset" in made.said
+    assert len(harness.engine.asked) == asked
+
+
+def test_a_dataset_json_needs_no_version(harness: Harness) -> None:
+    # olmOCR-bench has none: the pinned dataset's result names only its revision.
+    dataset = _copy(harness.tmp_path)
+    held = json.loads((dataset / "dataset.json").read_text())
+    del held["version"]
+    (dataset / "dataset.json").write_text(json.dumps(held))
+
+    made = harness.make(dataset=dataset)
+
+    assert made.result().benchmark.version is None
 
 
 def _without_description(dataset: Path) -> None:

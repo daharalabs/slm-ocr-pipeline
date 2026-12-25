@@ -783,6 +783,12 @@ def _without_an_image(dataset: Path) -> None:
     (dataset / "images" / page_names()[0]).unlink()
 
 
+def _without_a_version(dataset: Path) -> None:
+    held = json.loads((dataset / "dataset.json").read_text())
+    del held["version"]
+    (dataset / "dataset.json").write_text(json.dumps(held))
+
+
 def _of_another_benchmark(dataset: Path) -> None:
     path = dataset / "dataset.json"
     path.write_text(path.read_text().replace("omnidocbench", "another"))
@@ -795,8 +801,9 @@ def _of_another_benchmark(dataset: Path) -> None:
         (_without_ground_truth, "bench-fetch"),
         (_without_an_image, "is not there"),
         (_of_another_benchmark, "holds another"),
+        (_without_a_version, "version"),
     ],
-    ids=["undescribed", "no ground truth", "no image", "another benchmark"],
+    ids=["undescribed", "no ground truth", "no image", "another benchmark", "version"],
 )
 def test_a_dataset_that_is_not_whole_is_refused(
     harness: Harness, change: Callable[[Path], None], said: str

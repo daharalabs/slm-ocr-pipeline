@@ -322,6 +322,21 @@ def run_directory(
     return pages.RunDirectory(path)
 
 
+def _check_same_dataset(run: pages.RunDirectory, described: DescribedDataset) -> None:
+    """Refuse, before anything is parsed, a run directory that parsed another
+    dataset, such as another benchmark's: a result file takes its commands and
+    its elapsed time from the whole directory, and is over one dataset."""
+    for path in sorted((run.path / "parsed").glob("*.json")):
+        held = _read_parsed(path).dataset
+        if held != described:
+            raise RunError(
+                f"{run.path} holds a run of {held.name} over {held.repository} at "
+                f"{held.revision}, and this is one of {described.name} over "
+                f"{described.repository} at {described.revision}: one run directory "
+                "holds one dataset. Nothing is parsed: give this run another --run-id"
+            )
+
+
 def _check_other_configurations(
     run: pages.RunDirectory,
     selected: Sequence[pages.Page],
@@ -373,8 +388,7 @@ def _parsed_path(run: pages.RunDirectory, configuration_sha256: str) -> Path:
     return run.path / "parsed" / f"{configuration_sha256}.json"
 
 
-def _read_parsed(run: pages.RunDirectory, configuration_sha256: str) -> Parsed:
-    path = _parsed_path(run, configuration_sha256)
+def _read_parsed(path: Path) -> Parsed:
     try:
         return Parsed.model_validate_json(path.read_bytes())
     except (OSError, ValidationError) as error:
@@ -386,7 +400,7 @@ def _keep_parsed(run: pages.RunDirectory, parsed: Parsed, hidden: Secrets) -> No
     configuration."""
     path = _parsed_path(run, parsed.system.configuration_sha256)
     if path.is_file():
-        before = _read_parsed(run, parsed.system.configuration_sha256)
+        before = _read_parsed(path)
         every = tuple(dict.fromkeys((*before.pages, *parsed.pages)))
         # One invocation over every category makes the run one over them all.
         categories = (
@@ -603,6 +617,7 @@ def make(
     )
     run = run_directory(arguments.run_id, arguments.runs, repository)
     results = _results_directory(arguments.results, engine, benchmark, repository, run)
+    _check_same_dataset(run, benchmark.described)
     _check_other_configurations(
         run, selected.pages, configuration_sha256, commit, arguments.reparse, log
     )
@@ -665,7 +680,7 @@ def parsed_of(run: pages.RunDirectory) -> Parsed:
             f"{run.path} holds records under the configurations {', '.join(hashes)}: "
             "one result file holds one"
         )
-    return _read_parsed(run, hashes[0])
+    return _read_parsed(_parsed_path(run, hashes[0]))
 
 
 def benchmark_of(run_id: str, runs: Path | None, repository: Path) -> str | None:

@@ -80,6 +80,11 @@ class _OmniDocBench:
             )
         else:
             self.described = runs.described_by(self.directory, NAME)
+            if self.described.version is None:
+                raise runs.RunError(
+                    f"{self.directory / 'dataset.json'} does not say the dataset's "
+                    "version"
+                )
         self._ground_truth = cast("list[dict[str, Any]]", json.loads(data))
         self._ground_truth_bytes = data
         self._scorer = scorer

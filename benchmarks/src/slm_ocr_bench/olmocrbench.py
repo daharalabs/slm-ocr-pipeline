@@ -18,6 +18,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
 from slm_ocr.pipeline.config import PipelineConfig
+from slm_ocr.pipeline.documents import DocumentConfig
 from slm_ocr_bench import datasets, olmocrbench_scorer, pages, runs
 from slm_ocr_bench.olmocrbench_scorer import Answer, Scorer
 from slm_ocr_bench.results import Interval, Score, Scores
@@ -310,6 +311,12 @@ def _at_200_dpi(config: PipelineConfig) -> None:
         raise runs.RunError(
             f"olmOCR-bench's PDFs are parsed at {DPI} DPI (C117), not at "
             f"{config.documents.dpi:g}: unset SLM_OCR_DPI"
+        )
+    # A page is rendered at less than the DPI if its long side would be longer.
+    if config.documents.max_long_side != DocumentConfig().max_long_side:
+        raise runs.RunError(
+            f"olmOCR-bench's PDFs are parsed at {DPI} DPI (C117), which another "
+            "longest side than the default can lower: unset SLM_OCR_MAX_LONG_SIDE"
         )
 
 
