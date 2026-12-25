@@ -90,6 +90,24 @@ class Manifests:
         """Every container, init containers among them."""
         return [c for spec in self.pod_specs() for c in containers_of(spec)]
 
+    def environment(self, container: Mapping[str, Any]) -> dict[str, str]:
+        """The variables a container is given in the manifests: those of its
+        ConfigMaps and those written out. What a Secret holds is not among
+        them."""
+        found: dict[str, str] = {}
+        for source in container.get("envFrom", []):
+            name = source["configMapRef"]["name"]
+            [config] = [
+                o
+                for o in self.objects
+                if o["kind"] == "ConfigMap" and o["metadata"]["name"] == name
+            ]
+            found |= config["data"]
+        for variable in container.get("env", []):
+            if "value" in variable:
+                found[variable["name"]] = variable["value"]
+        return found
+
     def valkey_settings(self) -> dict[str, str]:
         """The directives of the job store's configuration files, ``valkey.conf``
         and the ``size.conf`` it includes."""

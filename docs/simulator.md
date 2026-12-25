@@ -2,7 +2,7 @@
 
 The **simulator** stands in for an **engine**: it answers the OpenAI-compatible API without loading a **recogniser**, so code that talks to an engine can be developed and tested with no GPU ([D15](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/01-decisions.md), row V10 of the [deviations register](deviations.md)). It is [`llm-d-inference-sim`](https://github.com/llm-d/llm-d-inference-sim), Apache-2.0, used as published and pinned in [`compose.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/compose.yaml) by tag and multi-platform digest (`linux/amd64`, `linux/arm64`). Dependabot proposes updates.
 
-It is used by the tests, locally and in CI, and for local work. It is meant to take the engine's place on the Kubernetes **target** too, from milestone 9. It says nothing about recognition quality, speed or cost, so no published figure comes from it.
+It is used by the tests, locally and in CI, and for local work. It takes the engine's place on the Kubernetes **target** too, with the same settings, [slowed on kind](kubernetes.md#the-workloads). It says nothing about recognition quality, speed or cost, so no published figure comes from it.
 
 ## Running it
 
@@ -57,6 +57,20 @@ Both services read [`simulator/config.yaml`](https://github.com/daharalabs/slm-o
 | `engine`, `port` | `vllm`, 8000 | The engine whose API and metrics are imitated, and the port inside the container. |
 
 `GET /admin/config` shows the settings in force. `POST /admin/config` changes some while the simulator runs, latencies among them (`{"latencies": {"time-to-first-token": "500ms"}}`). The request header `X-Return-Error: <status>` makes one chat completion fail with that status. `/metrics` serves vLLM's queue gauges, `vllm:num_requests_running` and `vllm:num_requests_waiting`, and `/health/ready` says when it is ready.
+
+## Memory
+
+The simulator allocates, for each request in flight or waiting, a buffer of one 8-byte slot for each token of `max-model-len`, 32 MB at the project's 4,000,000, and at startup two metric buffers of `max-num-seqs` × `max-model-len` slots, 192 MB, whose pages are touched only as tokens are generated. So its memory grows over its first requests and with the requests in flight, and it is bounded while those are: it is not a leak. The pipeline has up to 32 requests in flight for each parse (`SLM_OCR_CONCURRENCY`). Go's garbage collector lets the heap grow to twice what is live before it collects, which can pass a container's limit and have the simulator killed (seen at 1 GiB); `GOMEMLIMIT`, set to 80% of the limit, makes it collect sooner. On the [Kubernetes target](kubernetes.md#resources) both are set by each overlay.
+
+Measured on kind on an Apple M6 (arm64, macOS 27.2, Docker 29.9.3, kind v0.33.0), the simulator v1.1.0 slowed to 1.5 s before each answer, as `memory.peak` of its container, with two workers and four-page jobs (20 requests each), two at a time:
+
+| Container limit, `GOMEMLIMIT` | What ran | Peak |
+|---|---|---|
+| 1 GiB, 820 MiB | 12 jobs | 674 MiB, no restart |
+| 3 GiB, 2,458 MiB | 12 jobs | 1,341 MiB |
+| 3 GiB, 2,458 MiB | then 128 requests of about 100,000 tokens, 64 at once, the most two workers have | 2,129 MiB |
+
+At 1 GiB the live heap reached 1,171 MB, above the soft limit, so the collector ran almost without pause; 3 GiB leaves it room.
 
 ## Limits
 
