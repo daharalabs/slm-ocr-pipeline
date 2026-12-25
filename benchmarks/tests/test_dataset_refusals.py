@@ -39,6 +39,9 @@ def test_a_url_that_names_no_commit_is_refused(revision: str) -> None:
         "images//one.png",
         "./one.png",
         "images\\one.png",
+        # On Windows a drive, which would leave the cache, or a file's stream.
+        "C:/outside",
+        "images/C:outside",
         "",
     ],
 )

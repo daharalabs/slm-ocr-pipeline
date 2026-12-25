@@ -95,8 +95,9 @@ class Manifest:
             )
         seen: set[str] = set()
         for file in self.files:
-            # A path is relative, and every part of it is a name.
-            if "\\" in file.path or any(
+            # A path is relative, and every part of it is a name, on Windows too,
+            # where "\\" separates and ":" names a drive.
+            if any(mark in file.path for mark in "\\:") or any(
                 part in ("", ".", "..") for part in file.path.split("/")
             ):
                 raise ManifestError(f"{file.path!r} is not a path within a dataset")
