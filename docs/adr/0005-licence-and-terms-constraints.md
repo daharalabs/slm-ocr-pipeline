@@ -63,6 +63,6 @@ Their copyleft may be in the base system (the C library, the shell and core tool
 
 - Unmodified means what it means for an engine image.
 - This does not cover recognisers, layout models or weights, which keep the rule as it stands.
-- An image not on the list is covered only if its copyleft is confined to its base system. Any other needs a further amendment.
+- An image not on the list is not covered; adding one needs a further amendment.
 
 **The project's own images.** An image the project builds from its own Dockerfiles may use an official Debian-based base pinned by digest, as long as the project does not publish the image. Publishing is a separate decision with its own licence review. What the project adds to an image keeps the rule.
