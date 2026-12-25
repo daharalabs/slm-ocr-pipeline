@@ -7,7 +7,7 @@ a stand-in for the SDK's commands and a stand-in engine.
 import json
 import os
 import time
-from collections.abc import Generator
+from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -59,6 +59,23 @@ class Harness:
     engine: EngineServer
     sdk: FakeSdk = field(default_factory=lambda: FakeSdk(pages=one_page_at_a_time))
 
+    def execute(
+        self,
+        command: Sequence[str],
+        environment: Mapping[str, str],
+        directory: Path,
+        stdin: str | None,
+    ) -> Completed:
+        """The stand-in's commands. Of every other page it parses, the raw JSON
+        is dated a minute before the page's last file."""
+        done = self.sdk(command, environment, directory, stdin)
+        if "parse" in command:
+            output = Path(command[command.index("--output") + 1])
+            for page in sorted(output.iterdir())[::2]:
+                early = page.stat().st_mtime - 60
+                os.utime(page / f"{page.name}_model.json", (early, early))
+        return done
+
     def make(
         self,
         pages: int,
@@ -95,7 +112,7 @@ class Harness:
             say=said.append,
             sample_seconds=0.01,
             summary=billing("1") if engine["kind"] == "modal" else no_billing,
-            execute=self.sdk,
+            execute=self.execute,
             **given,
         )
         return Ran(code, "\n".join(said), self.sdk, self.tmp_path / "runs" / "steady")

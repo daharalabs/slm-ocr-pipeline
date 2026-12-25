@@ -86,6 +86,7 @@ def run_throughput(
     run_id: str = "steady",
     system: str = "slm-ocr",
     environ: dict[str, str] | None = None,
+    named_results: Path | None = None,
     **more: Any,
 ) -> Ran:
     dataset = tmp_path / f"dataset-{pages}"
@@ -102,6 +103,7 @@ def run_throughput(
         runs=tmp_path / "runs",
         gone_timeout=1,
         wait_ready=10,
+        results=named_results,
     )
     said: list[str] = []
     more.setdefault("sample_seconds", 0.05)
@@ -293,11 +295,22 @@ def test_a_run_whose_metrics_cannot_be_read_sends_no_page(
     assert not results(tmp_path).exists()
 
 
-def test_a_run_whose_metrics_cannot_be_read_in_the_window_is_refused(
+def test_a_run_whose_metrics_are_missed_for_a_stretch_of_the_window_is_refused(
     tmp_path: Path, repository: Path
 ) -> None:
-    # The first read is the one before any page.
-    engine = StandInEngine(metrics_status=[200] + [500] * 100_000)
+    engine = StandInEngine()
+
+    def answer(number: int) -> Answer:
+        # The 60th page is held until six reads have failed: two samples of three
+        # tries each, both after the 20th completion and before the 120th.
+        if number == 60:
+            engine.metrics_status = [500] * 6
+            deadline = time.monotonic() + 30
+            while engine.metrics_status and time.monotonic() < deadline:
+                time.sleep(0.005)
+        return reads("Text.")
+
+    engine.answer = answer
     with engine_server(engine.post, get=engine.get) as server:
         ran = run_throughput(
             tmp_path,
@@ -309,12 +322,13 @@ def test_a_run_whose_metrics_cannot_be_read_in_the_window_is_refused(
         )
 
     assert ran.code == 1, ran.says
-    assert "could not be read" in ran.says
+    assert "could not be read 2 times in the window" in ran.says
     assert not results(tmp_path).exists()
     # What was measured is kept beside the records.
     kept = json.loads((tmp_path / "runs/steady/throughput.json").read_text("utf-8"))
     assert len(kept["completed"]) == 121
-    assert kept["missed"]
+    assert len(kept["missed"]) == 2
+    assert kept["samples"]
 
 
 def test_a_window_of_fewer_than_100_pages_is_refused_before_any_page(
@@ -349,14 +363,39 @@ def test_a_run_with_a_failed_page_is_no_result(
             engine=MODAL_ENGINE,
             sample_seconds=0.005,
             summary=billing("1"),
+            named_results=tmp_path / "elsewhere",
         )
 
     assert ran.code == 1, ran.says
     assert "1 page failed" in ran.says
-    # Kept in the run directory, to be looked at, and not under results/.
+    # Kept in the run directory, to be looked at, and not where results go.
     result = the_one_result(results(tmp_path))
     assert result["failures"]["retried"] == {"engine": 1}
-    assert not (repository / "results").exists()
+    assert not (tmp_path / "elsewhere").exists()
+
+
+def test_a_run_with_a_refused_page_is_no_result(
+    tmp_path: Path, repository: Path
+) -> None:
+    dataset = image_dataset(tmp_path / "dataset-121", 121)
+    (dataset / "images" / "page040.png").write_bytes(b"not an image")
+    engine = StandInEngine()
+    with engine_server(engine.post, get=engine.get) as server:
+        ran = run_throughput(
+            tmp_path,
+            repository,
+            server.base_url,
+            pages=121,
+            concurrency=1,
+            sample_seconds=0.005,
+            named_results=tmp_path / "elsewhere",
+        )
+
+    assert ran.code == 1, ran.says
+    assert "1 page failed" in ran.says
+    result = the_one_result(results(tmp_path))
+    assert [page["outcome"] for page in result["pages"]].count("refused") == 1
+    assert not (tmp_path / "elsewhere").exists()
 
 
 def test_a_run_that_stops_is_refused_and_not_resumed(
