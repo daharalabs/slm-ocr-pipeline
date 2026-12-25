@@ -81,10 +81,12 @@ def test_throughput_asks_for_the_engine_s_most_requests_at_once(
 def test_the_cost_command_hands_its_options_to_the_record(
     monkeypatch: pytest.MonkeyPatch, more: list[str], before: Decimal | None
 ) -> None:
-    given: list[tuple[Path, Path | None, Decimal | None]] = []
+    given: list[tuple[Path, Path | None, Decimal | None, str]] = []
 
     def record_session(file: Path, **more: Any) -> int:
-        given.append((file, more["runs_directory"], more["metered_before"]))
+        given.append(
+            (file, more["runs_directory"], more["metered_before"], more["command"])
+        )
         more["say"]("recorded")
         return 3
 
@@ -92,7 +94,10 @@ def test_the_cost_command_hands_its_options_to_the_record(
 
     assert cli.main(["cost", "result.json", "--runs", "runs", *more]) == 3
 
-    assert given == [(Path("result.json"), Path("runs"), before)]
+    command = " ".join(
+        ["slm-ocr-bench", "cost", "result.json", "--runs", "runs", *more]
+    )
+    assert given == [(Path("result.json"), Path("runs"), before, command)]
 
 
 @pytest.mark.parametrize("amount", ["-1", "much", "NaN"])

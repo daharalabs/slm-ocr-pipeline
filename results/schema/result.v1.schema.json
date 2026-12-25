@@ -565,6 +565,18 @@
         "session_metered_usd": {
           "description": "What Modal's billing summary says the session cost, as a check beside the computed figure.",
           "$ref": "#/$defs/amount"
+        },
+        "session_metered_before_usd": {
+          "description": "The month's metered cost before the session, from which session_metered_usd is worked out.",
+          "$ref": "#/$defs/amount"
+        },
+        "session_metered_after_usd": {
+          "description": "The month's metered cost when it was read after the session.",
+          "$ref": "#/$defs/amount"
+        },
+        "session_metered_before_given": {
+          "description": "Whether the reading before was given with --metered-before, rather than read when the run started.",
+          "type": "boolean"
         }
       }
     }

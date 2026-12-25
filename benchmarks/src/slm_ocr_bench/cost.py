@@ -6,8 +6,8 @@ guard reads, with its source and date. Layout detection on the client is not in
 it.
 
 ``record_session`` sets the session's metered cost, from Modal's billing summary
-before and after, beside the computed figure in a result file: a check, never
-the figure.
+before and after, beside the computed figure in a result file, with both
+readings and its own command: a check, never the figure.
 """
 
 from collections.abc import Callable
@@ -37,7 +37,9 @@ from slm_ocr_modal.budget import (
 )
 
 # What each engine container of milestone 4 requests and is limited to (C54):
-# (memory=(16384, 24576), cpu=(4, 4)).
+# (memory=(16384, 24576), cpu=(4, 4)). Constants only until the engine
+# specifications of task 4.3 exist: this module will read them from there, so
+# that the price follows the engine that ran.
 _CPU_CORES = 4.0
 _MEMORY_REQUEST_MIB = 16384
 _MEMORY_LIMIT_MIB = 24576
@@ -88,6 +90,8 @@ def engine_cost(
     )
 
 
+# How ``record_session``'s command starts, among a run's.
+_COMMAND = "slm-ocr-bench cost "
 # In a throughput run's directory.
 _BILLING = "billing.json"
 
@@ -154,6 +158,7 @@ def _record(
     file: Path,
     runs_directory: Path,
     metered_before: Decimal | None,
+    command: str,
     summary: Callable[[datetime], CostSummary],
     say: Callable[[str], None],
 ) -> int:
@@ -178,8 +183,22 @@ def _record(
         raise runs.RunError(
             f"the metered cost now, ${after}, is less than the ${before} before the run"
         )
-    priced = priced.model_copy(update={"session_metered_usd": float(after - before)})
-    result = result.model_copy(update={"engine_cost": priced})
+    priced = priced.model_copy(
+        update={
+            "session_metered_usd": float(after - before),
+            "session_metered_before_usd": float(before),
+            "session_metered_after_usd": float(after),
+            "session_metered_before_given": metered_before is not None,
+        }
+    )
+    # The command that gave these, in place of one that gave earlier figures.
+    commands = [c for c in result.run.commands if not c.startswith(_COMMAND)]
+    result = result.model_copy(
+        update={
+            "engine_cost": priced,
+            "run": result.run.model_copy(update={"commands": (*commands, command)}),
+        }
+    )
     say(f"wrote {Writer(Secrets()).write_result(result, file.resolve().parents[2])}")
     say(
         f"engine cost ${priced.usd_per_1000_pages_at_requests:.4f} per 1,000 pages "
@@ -195,6 +214,7 @@ def record_session(
     *,
     runs_directory: Path | None,
     metered_before: Decimal | None,
+    command: str,
     say: Callable[[str], None],
     summary: Callable[[datetime], CostSummary] = modal_summary,
 ) -> int:
@@ -205,6 +225,7 @@ def record_session(
             file,
             runs_directory or pages.runs_directory(),
             metered_before,
+            command,
             summary,
             say,
         ),

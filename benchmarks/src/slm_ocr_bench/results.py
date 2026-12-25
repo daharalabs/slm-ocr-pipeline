@@ -378,6 +378,12 @@ class EngineCost(_Part):
     layout_priced: _False
     """Layout detection on the client is not in the price."""
     session_metered_usd: _Amount | None = _optional()
+    session_metered_before_usd: _Amount | None = _optional()
+    session_metered_after_usd: _Amount | None = _optional()
+    """The two readings of the month's metered cost whose difference it is."""
+    session_metered_before_given: bool | None = _optional()
+    """Whether the reading before was given by hand, not read at the run's
+    start."""
 
 
 class ResultFile(_Part):

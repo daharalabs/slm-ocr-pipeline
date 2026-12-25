@@ -334,11 +334,12 @@ def _throughput(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
     )
 
 
-def _cost(arguments: argparse.Namespace) -> int:
+def _cost(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
     return cost.record_session(
         cast(Path, arguments.result),
         runs_directory=cast("Path | None", arguments.runs),
         metered_before=cast("Decimal | None", arguments.metered_before),
+        command=shlex.join([_PROGRAM, *argv]),
         say=_say("cost"),
     )
 
@@ -407,7 +408,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=_dollars,
         metavar="DOLLARS",
         help="the month's metered cost before the session, as `just modal-spend` "
-        "shows it (default: what was read when the run started)",
+        "shows it (default: what was read when the run started). Give it if "
+        "anything ran in the 24 hours before the run",
     )
     priced.add_argument(
         "--runs",
@@ -439,7 +441,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if command == "throughput":
         return _throughput(arguments, argv)
     if command == "cost":
-        return _cost(arguments)
+        return _cost(arguments, argv)
     return _draw_charts(cast(Path, arguments.root))
 
 
