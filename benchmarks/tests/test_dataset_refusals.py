@@ -3,6 +3,7 @@
 import subprocess
 from pathlib import Path
 
+import httpx
 import pytest
 
 from hub_support import REPOSITORY, REVISION, manifest_of, serve
@@ -12,6 +13,7 @@ from slm_ocr_bench.datasets import (
     Manifest,
     ManifestError,
     fetch,
+    hub_client,
 )
 
 FILES = {"README.md": b"a made-up dataset\n"}
@@ -123,6 +125,98 @@ def test_a_redirect_to_plain_http_elsewhere_is_refused(tmp_path: Path) -> None:
             fetch(manifest_of(FILES), tmp_path, endpoint=hub.url)
 
     assert list(tmp_path.iterdir()) == []
+
+
+def test_an_https_endpoint_cannot_be_downgraded_to_plain_http(
+    tmp_path: Path, certificate: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SSL_CERT_FILE", str(certificate[0]))
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+
+    # The plain server is on this machine, where a stand-in may be asked over
+    # plain HTTP: but not on the word of an HTTPS endpoint.
+    with serve(FILES) as plain, serve(FILES, certificate=certificate) as hub:
+        hub.redirects = {
+            "README.md": f"{plain.url}/datasets/{REPOSITORY}"
+            f"/resolve/{REVISION}/README.md"
+        }
+        with pytest.raises(DownloadError, match="HTTPS"):
+            fetch(manifest_of(FILES), tmp_path, endpoint=hub.url)
+
+    assert plain.requests == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_redirect_to_another_host_is_refused(tmp_path: Path) -> None:
+    with serve(FILES) as hub:
+        hub.redirects = {"README.md": "https://elsewhere.example.test/README.md"}
+        with pytest.raises(DownloadError, match="not a host of the Hub"):
+            fetch(manifest_of(FILES), tmp_path, endpoint=hub.url)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def _redirected(endpoint: str, location: str) -> list[str]:
+    """The URLs asked for when ``endpoint`` answers ``location``. Nothing is
+    sent anywhere: the answers are made here."""
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        if len(asked) == 1:
+            return httpx.Response(302, headers={"Location": location})
+        return httpx.Response(200)
+
+    with hub_client(endpoint, transport=httpx.MockTransport(answer)) as client:
+        client.get(f"{endpoint}/a")
+    return asked
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "location", "followed"),
+    [
+        (
+            "https://huggingface.co",
+            "https://us.aws.cdn.hf.co/x",
+            "https://us.aws.cdn.hf.co/x",
+        ),
+        (
+            "https://huggingface.co",
+            "https://cdn-lfs.hf.co/x",
+            "https://cdn-lfs.hf.co/x",
+        ),
+        ("https://huggingface.co", "/x", "https://huggingface.co/x"),
+        ("https://mirror.example.test", "/x", "https://mirror.example.test/x"),
+        (
+            "https://mirror.example.test",
+            "https://huggingface.co/x",
+            "https://huggingface.co/x",
+        ),
+    ],
+)
+def test_a_redirect_to_a_host_of_the_hub_or_the_same_host_is_followed(
+    endpoint: str, location: str, followed: str
+) -> None:
+    assert _redirected(endpoint, location) == [f"{endpoint}/a", followed]
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://nothf.co/x",
+        "https://hf.co.example.test/x",
+        "https://huggingface.co.example.test/x",
+        "https://cdn.huggingface.co.example.test/x",
+    ],
+)
+def test_a_host_that_only_looks_like_the_hub_s_is_refused(location: str) -> None:
+    with pytest.raises(DownloadError, match="not a host of the Hub"):
+        _redirected("https://huggingface.co", location)
+
+
+def test_a_redirect_to_the_hub_s_hosts_over_plain_http_is_refused() -> None:
+    with pytest.raises(DownloadError, match="HTTPS"):
+        _redirected("https://huggingface.co", "http://us.aws.cdn.hf.co/x")
 
 
 def test_a_redirect_as_the_hub_makes_one_is_followed(tmp_path: Path) -> None:

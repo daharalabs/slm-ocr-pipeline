@@ -41,7 +41,11 @@ _TIMEOUT = httpx.Timeout(60)
 _REPOSITORY = re.compile(r"[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*", re.ASCII)
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
-# A server on this machine, as a test's stand-in is, may speak plain HTTP.
+# The hosts a redirect may lead to, beside the endpoint's own: the Hub and the
+# hosts its files are served from.
+_HUB_HOST = "huggingface.co"
+_HUB_FILE_HOSTS = ".hf.co"
+# An endpoint on this machine, as a test's stand-in is, may speak plain HTTP.
 _LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
 
 
@@ -172,7 +176,7 @@ def fetch(
     base = f"{endpoint}/datasets/{manifest.repository}/resolve/{manifest.revision}"
     downloaded: list[str] = []
     kept: list[str] = []
-    with hub_client() as client:
+    with hub_client(endpoint) as client:
         for file in manifest.files:
             target = directory / file.path
             if _is_right(target, file):
@@ -183,21 +187,34 @@ def fetch(
     return Fetched(tuple(downloaded), tuple(kept))
 
 
-def hub_client() -> httpx.Client:
-    """A client that follows the Hub's redirects and verifies every server."""
+def hub_client(
+    endpoint: str, *, transport: httpx.BaseTransport | None = None
+) -> httpx.Client:
+    """A client for the Hub at ``endpoint``: it verifies every server and follows
+    the Hub's redirects, refusing one that leads anywhere else.
+
+    Plain HTTP is allowed only if ``endpoint`` is itself an ``http://`` URL of
+    this machine, so an HTTPS endpoint is never downgraded.
+    """
+    hub = httpx.URL(endpoint)
+    plain = hub.scheme == "http" and hub.host in _LOOPBACK
+
+    def check(request: httpx.Request) -> None:
+        url = request.url
+        if url.scheme != "https" and not (plain and url.host in _LOOPBACK):
+            raise DownloadError(f"{url} is not HTTPS; nothing is fetched without TLS")
+        if not (
+            url.host in (hub.host, _HUB_HOST) or url.host.endswith(_HUB_FILE_HOSTS)
+        ):
+            raise DownloadError(f"{url} is not a host of the Hub; it is not asked")
+
     return httpx.Client(
         timeout=_TIMEOUT,
         follow_redirects=True,
+        transport=transport,
         # Run for every request, a redirect's included.
-        event_hooks={"request": [_require_tls]},
+        event_hooks={"request": [check]},
     )
-
-
-def _require_tls(request: httpx.Request) -> None:
-    """Refuse to ask for ``request`` without TLS, off this machine."""
-    url = request.url
-    if url.scheme != "https" and url.host not in _LOOPBACK:
-        raise DownloadError(f"{url} is not HTTPS; nothing is fetched without TLS")
 
 
 def _is_right(path: Path, file: DatasetFile) -> bool:

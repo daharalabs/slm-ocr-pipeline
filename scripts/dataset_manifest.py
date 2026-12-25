@@ -40,7 +40,7 @@ def manifest_from_hub(
     """The manifest of ``repository`` at ``revision``, its files in the order of
     their paths."""
     try:
-        with hub_client() as client:
+        with hub_client(endpoint) as client:
             entries = _listing(
                 client, f"{endpoint}/api/datasets/{repository}/tree/{revision}"
             )
