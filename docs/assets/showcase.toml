@@ -10,7 +10,7 @@
 # it, or it is not here.
 
 # The date the status below describes.
-as_of = "2026-12-24"
+as_of = "2026-12-25"
 
 # One entry per milestone in plans/02-milestones.md, which gives the names.
 # status: "done", "current" (one at most on each track) or "planned".
@@ -48,7 +48,8 @@ release = "v0.4.0"
 
 [[milestone]]
 number = 8
-status = "planned"
+status = "done"
+release = "v0.5.0"
 
 [[milestone]]
 number = 9
