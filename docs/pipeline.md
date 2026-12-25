@@ -206,7 +206,9 @@ The module's [docstring](https://github.com/daharalabs/slm-ocr-pipeline/blob/mai
 
 ## ONNX Runtime's telemetry
 
-ONNX Runtime's official builds send telemetry to Microsoft by default, and only `ORT_DISABLE_TELEMETRY=1`, set before ONNX Runtime starts, stops it. The layout adapter sets it before it imports ONNX Runtime, which covers the command. A process that imported ONNX Runtime first can only be warned. So every image of a **target** sets `ORT_DISABLE_TELEMETRY=1` in its environment: the Modal target's (milestone 6) and the worker's (milestone 8), neither of them built yet. A program that uses the library beside other users of ONNX Runtime should set it too. See [ADR 0007](adr/0007-layout-detection-on-onnx-runtime.md).
+ONNX Runtime's official builds send telemetry to Microsoft by default, and only `ORT_DISABLE_TELEMETRY=1`, set before ONNX Runtime starts, stops it. The layout adapter sets it before it imports ONNX Runtime, which covers the command. A process that imported ONNX Runtime first can only be warned. So every image of a **target** sets `ORT_DISABLE_TELEMETRY=1` in its environment, as the API's and the worker's do; the Modal target's (milestone 6) is not built yet. A program that uses the library beside other users of ONNX Runtime should set it too. See [ADR 0007](adr/0007-layout-detection-on-onnx-runtime.md).
+
+In the repository, the layout adapter is the only module that imports ONNX Runtime, and the test session sets the variable; [a test](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/core/tests/test_onnx_runtime_imports.py) fails on any other import. No test sees a one-off command: before one such as `python -c "import onnxruntime"`, set the variable. To read the installed version, `importlib.metadata.version("onnxruntime")` imports nothing.
 
 ## What the simulator can and cannot show
 
