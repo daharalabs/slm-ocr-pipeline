@@ -275,7 +275,7 @@ When the API's [metrics](api.md#metrics) are scraped, it asks the server, in one
 | `XLEN slm-ocr:jobs:dead` | The dead-lettered |
 | `INFO memory` | `used_memory` and `maxmemory` |
 
-The API's user of the job store therefore needs `XPENDING` and `XLEN` of the dead-letter stream too, which is the only thing the API does with that stream, and only reads it. Refused one, the API leaves out that gauge and reports `slm_ocr_api_job_store_up` 0; its requests are not affected. Each of the connections kept for this, two at most, is checked with `PING` and `UNWATCH` when used again, as those of the requests are.
+The API's user of the job store therefore also needs `XPENDING` on the job stream, and `XLEN` on the dead-letter stream, which is all the API does with that stream (read only). Refused one, the API leaves out that gauge and reports `slm_ocr_api_job_store_up` 0; its requests are not affected. Each of the connections kept for this, two at most, is checked with `PING` and `UNWATCH` when used again, as those of the requests are.
 
 ## Reading a job
 

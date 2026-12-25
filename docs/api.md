@@ -114,7 +114,7 @@ The labels' values:
 
 | Label | Values |
 |---|---|
-| `operation` | The contract's `submitDocument`, `getJob` and `getJobResult`, `healthz`, `readyz`, and `other` for every other path and method |
+| `operation` | The contract's `submitDocument`, `getJob` and `getJobResult`, `healthz`, `readyz`, and `other` for every other path and method. A `HEAD` counts as a `GET` does, under the same operation |
 | `status` | The answer's HTTP status |
 | `reason` | The contract's code for a document at fault: `missing_document`, `multiple_documents`, `document_too_large`, `unsupported_document_type`, `unreadable_document` or `too_many_pages`. Else `no_turn`, `no_verdict` (the [check gave none](#document-checks)), `unfinished_limit` ([`API_MAX_UNFINISHED`](job-store.md#unfinished-jobs-are-limited)), `memory_high_water` ([`API_REDIS_HIGH_WATER`](job-store.md#memory)), `job_store_unavailable` or `internal_error` |
 | `verdict` | `accepted`, `document_too_large`, `unsupported_document_type`, `unreadable_document`, `too_many_pages`, or `no_verdict` |
