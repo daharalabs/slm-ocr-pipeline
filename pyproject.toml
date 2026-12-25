@@ -93,6 +93,7 @@ venvPath = "."
 venv = ".venv"
 # As pytest's `pythonpath`: the shared test support modules.
 extraPaths = [
+  "benchmarks/tests",
   "core/tests",
   "deploy",
   "deploy/tests",
@@ -118,6 +119,7 @@ testpaths = [
 # Lets tests import the shared support modules that sit beside them, the README
 # figure generator and the scripts.
 pythonpath = [
+  "benchmarks/tests",
   "core/tests",
   "deploy",
   "deploy/tests",

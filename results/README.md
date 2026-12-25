@@ -55,7 +55,7 @@ Not committed, and not published anywhere:
 - **The raw JSON output of the GLM-OCR SDK.** It holds the text recognised from the dataset's pages.
 - **olmOCR-bench's predictions.** ODC-BY would allow them with attribution; they stay out until milestone 10 decides on publishing raw outputs.
 
-Each result file records the SHA-256 of a deterministic archive of the predictions it scored, so that a later rescoring can be matched to them. The datasets are downloaded at run time and never redistributed. A result file, like every figure, chart or page draft that sets scores side by side, is shown to the owner privately and approved before any commit holding it is pushed.
+Each result file records the SHA-256 of a deterministic archive of the predictions it scored, so that a later rescoring can be matched to them. The datasets are downloaded at run time and never redistributed ([benchmarks](../docs/benchmarks.md#the-datasets)). A result file, like every figure, chart or page draft that sets scores side by side, is shown to the owner privately and approved before any commit holding it is pushed.
 
 ## Secrets
 
