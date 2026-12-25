@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="500" viewBox="0 0 1200 500" role="img" aria-labelledby="title desc">
+<title id="title">OmniDocBench overall score against engine cost per 1,000 pages</title>
+<desc id="desc">An empty accuracy-versus-cost chart: no figures yet, because no system has both an OmniDocBench overall score and an engine cost in the result files.</desc>
+<style>.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
+<rect x="0.5" y="0.5" width="1199" height="499" rx="18" fill="#11161D" stroke="#2B333E"/>
+<text x="40" y="46" class="sans" font-size="20" fill="#ECE8E1" font-weight="600">OmniDocBench overall score against engine cost per 1,000 pages</text>
+<path d="M110 78V408H1160" fill="none" stroke="#A0A8B3" stroke-width="1.6"/>
+<text x="1150" y="450" class="sans" font-size="14" fill="#A0A8B3" text-anchor="end">engine cost per 1,000 pages, USD →</text>
+<text x="0" y="0" class="sans" font-size="14" fill="#A0A8B3" text-anchor="end" transform="translate(58 88) rotate(-90)">OmniDocBench overall →</text>
+<text x="58" y="472" class="sans" font-size="13" fill="#A0A8B3">Engine cost: the engine container alone, warm, at its requests; layout detection on the client is not priced.</text>
+<text x="630" y="248" class="sans" font-size="30" fill="#A0A8B3" text-anchor="middle" font-style="italic">No figures yet</text>
+<text x="630" y="278" class="sans" font-size="14" fill="#A0A8B3" text-anchor="middle">a point needs an accuracy run and a throughput run</text>
+</svg>

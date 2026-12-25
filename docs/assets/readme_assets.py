@@ -1,4 +1,5 @@
-"""Build the README's figures from the sources they show, and check them.
+"""Build the README's figures and the benchmark page from the sources they show,
+and check them.
 
     uv run --locked python docs/assets/readme_assets.py          # write every SVG
     uv run --locked python docs/assets/readme_assets.py --check  # change nothing; fail on drift
@@ -11,6 +12,11 @@ rebuilds in memory and compares byte for byte. It also checks that the vendored
 logos are unaltered, that every ``vhs`` tape has its GIF, and that every
 relative link and image in the README and the other showcase documents
 resolves, anchors included.
+
+It writes and checks the accuracy-versus-cost chart and the benchmark page's
+generated block too, which ``slm_ocr_bench.charts`` draws from the result files
+under ``results/``; that module draws figure 7 as well, once ``showcase.toml``
+switches it to the results.
 
 The sources: ``showcase.toml``, ``logos/``, ``plans/02-milestones.md``,
 the defect register in ``plans/00-reference-analysis.md`` (section 5),
@@ -34,6 +40,7 @@ from typing import Any
 
 from slm_ocr.pipeline.markdown import to_markdown
 from slm_ocr.result import Result
+from slm_ocr_bench import charts
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "docs" / "assets"
@@ -47,6 +54,7 @@ LINKED_DOCUMENTS = (
     "CONTRIBUTING.md",
     "docs/assets/README.md",
     "results/README.md",
+    "docs/benchmarks.md",
 )
 
 SERIF = "'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif"
@@ -446,6 +454,8 @@ class Sources:
     icons: dict[str, Icon]
     example: Result
     example_markdown: str
+    # The result files, once showcase.toml switches figure 7 to them.
+    results: charts.Report | None
 
     def milestone(self, number: int) -> Milestone:
         return next(m for m in self.milestones if m.number == number)
@@ -622,6 +632,12 @@ def load_sources() -> Sources:
         if "icon" in entry and entry["icon"] not in icons:
             raise BuildError(f"showcase.toml: no logo {entry['icon']!r} in logos/")
 
+    from_results = data["benchmarks_figure"]["from_results"]
+    if not isinstance(from_results, bool):
+        raise BuildError(
+            "showcase.toml [benchmarks_figure]: from_results must be true or false"
+        )
+
     example = Result.model_validate_json(EXAMPLE.read_text(encoding="utf-8"))
     return Sources(
         as_of=data["as_of"],
@@ -637,6 +653,7 @@ def load_sources() -> Sources:
         icons=icons,
         example=example,
         example_markdown=to_markdown(example.elements),
+        results=charts.load(ROOT) if from_results else None,
     )
 
 
@@ -2233,7 +2250,27 @@ def replicate(sources: Sources, p: Palette) -> Figure:
     return f
 
 
+def measured_benchmarks(results: charts.Report, p: Palette) -> Figure:
+    """Figure 7 drawn from the result files, by the code that draws the
+    benchmark page's chart."""
+    description = charts.description(results)
+    f = Figure(
+        p,
+        WIDTH,
+        440,
+        "Benchmarks: accuracy against engine cost",
+        description,
+        alt=f"Figure 7, benchmarks. {description}",
+    )
+    kicker(f, "Fig. 7 · Benchmarks · accuracy against engine cost")
+    right = 690 if results.points else 1150
+    f.add(*charts.plot(results, p, left=110, top=92, right=right, bottom=360))
+    return f
+
+
 def benchmarks(sources: Sources, p: Palette) -> Figure:
+    if sources.results is not None:
+        return measured_benchmarks(sources.results, p)
     f = Figure(
         p,
         WIDTH,
@@ -2764,7 +2801,7 @@ def render_readme(sources: Sources, markdown: str) -> str:
 
 def build(sources: Sources) -> dict[Path, str]:
     """Every generated file and its content."""
-    files: dict[Path, str] = {}
+    files: dict[Path, str] = charts.build(ROOT)
     for name, draw in THEMED.items():
         for palette in PALETTES:
             files[ASSETS / f"{name}-{palette.name}.svg"] = draw(
@@ -2865,7 +2902,8 @@ def check_links() -> list[str]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Build the README's figures from their sources, or check them."
+        description="Build the README's figures and the benchmark page from their "
+        "sources, or check them."
     )
     parser.add_argument(
         "--check",
@@ -2876,9 +2914,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         sources = load_sources()
         files = build(sources)
-    except BuildError as error:
+    except (BuildError, charts.ChartError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+    figures = sum(path.suffix == ".svg" for path in files)
     generated = sorted(ASSETS.glob("*-light.svg")) + sorted(ASSETS.glob("*-dark.svg"))
     stale = [path for path in generated if path not in files]
     if not options.check:
@@ -2887,7 +2926,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             path.write_text(content, encoding="utf-8", newline="\n")
         for path in stale:
             path.unlink()
-        print(f"wrote {len(files) - 1} figures and the README's generated text")
+        print(f"wrote {figures} figures and the generated text")
         return 0
     problems: list[str] = []
     for path, content in sorted(files.items()):
@@ -2908,8 +2947,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if problems:
         return 1
     print(
-        f"ok: {len(files) - 1} figures and the README's generated text match their "
-        "sources; logos, tapes and links check out"
+        f"ok: {figures} figures and the generated text match their sources; logos, "
+        "tapes and links check out"
     )
     return 0
 
