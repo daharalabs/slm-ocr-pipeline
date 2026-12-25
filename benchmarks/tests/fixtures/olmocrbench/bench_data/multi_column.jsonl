@@ -1,0 +1,4 @@
+{"pdf": "multi_column/fixture_columns.pdf", "page": 1, "id": "fixture_order_1", "type": "order", "before": "A page is read by first finding its regions and", "after": "The order of the regions matters as much as", "max_diffs": 2}
+{"pdf": "multi_column/fixture_columns.pdf", "page": 1, "id": "fixture_order_2", "type": "order", "before": "The order of the regions matters as much as", "after": "Each region is cut out of the page and sent on", "max_diffs": 2}
+{"pdf": "multi_column/fixture_columns.pdf", "page": 1, "id": "fixture_order_3", "type": "order", "before": "Each region is cut out of the page and sent on", "after": "A region that cannot be read is reported as", "max_diffs": 2}
+{"pdf": "multi_column/fixture_columns.pdf", "page": 1, "id": "fixture_order_4", "type": "order", "before": "1. Finding the regions", "after": "2. Reading them", "max_diffs": 2}

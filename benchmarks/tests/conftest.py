@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from layout_model_support import REQUIRE_LAYOUT_MODEL_VARIABLE
+from runner_support import committed_tree
 from simulator_support import (
     REQUIRE_VARIABLE,
     Simulator,
@@ -73,20 +74,35 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             item.add_marker(pytest.mark.scorer)
 
 
-@pytest.fixture(scope="session")
-def omnidocbench_environment() -> Path:
-    """OmniDocBench's scorer's environment, installed (``just bench-envs``).
+@pytest.fixture
+def repository(tmp_path: Path) -> Path:
+    """A committed tree standing in for this repository's."""
+    return committed_tree(tmp_path / "repository")
+
+
+def _scorer_environment(name: str) -> Path:
+    """The environment of the scorer ``name``, installed (``just bench-envs``).
 
     Installing it downloads its dependencies, so a test run does not do that
     unless the scorers are required.
     """
-    project = _REPOSITORY / "benchmarks" / "envs" / "omnidocbench"
+    project = _REPOSITORY / "benchmarks" / "envs" / name
     if not (project / ".venv").is_dir():
         message = f"the scorer's environment is not installed in {project}"
         if os.environ.get(REQUIRE_SCORERS_VARIABLE) == "1":
             return project  # `uv run --locked` installs it.
         pytest.skip(f"{message}: `just bench-envs` installs it")
     return project
+
+
+@pytest.fixture(scope="session")
+def omnidocbench_environment() -> Path:
+    return _scorer_environment("omnidocbench")
+
+
+@pytest.fixture(scope="session")
+def olmocrbench_environment() -> Path:
+    return _scorer_environment("olmocrbench")
 
 
 SCHEMA_PATH = (
