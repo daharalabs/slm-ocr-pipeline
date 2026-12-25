@@ -1,0 +1,42 @@
+# What the two images are built from (services/*/Dockerfile), and nothing else:
+# the manifests, the lock files and the sources.
+*
+!Cargo.lock
+!Cargo.toml
+!pyproject.toml
+!uv.lock
+!contract-suite/pyproject.toml
+!core/pyproject.toml
+!core/src
+!services/api/Cargo.toml
+!services/api/src
+!services/worker/pyproject.toml
+!services/worker/src
+!targets/modal/pyproject.toml
+
+# Then the patterns of .gitignore, so that nothing Git ignores is taken from
+# inside a source directory (deploy/tests/test_images.py).
+**/__pycache__
+**/*.py[cod]
+**/.venv
+**/.pytest_cache
+**/.ruff_cache
+**/.coverage
+**/.coverage.*
+**/htmlcov
+**/dist
+**/build
+**/*.egg-info
+**/target
+**/.env
+**/.env.*
+**/CLAUDE.local.md
+**/.claude/settings.local.json
+**/.cache
+**/data
+**/models
+**/.vscode
+**/.idea
+**/*.swp
+**/.DS_Store
+**/Thumbs.db

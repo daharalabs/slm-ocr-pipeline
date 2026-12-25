@@ -34,6 +34,7 @@ src = [
   "targets/modal/tests",
   "scripts",
   "scripts/tests",
+  "deploy/tests",
 ]
 # Ruff also formats Python code blocks in Markdown by default. The documents
 # quote code verbatim, so keep them out of the Python checks.
@@ -77,6 +78,7 @@ include = [
   "scripts",
   "targets/modal",
   "docs/assets",
+  "deploy/tests",
 ]
 # Resolve slm_ocr from the project environment even when pyright is started
 # outside `uv run`, for example by an editor.
@@ -96,6 +98,7 @@ testpaths = [
   "scripts/tests",
   "targets/modal/tests",
   "docs/assets/tests",
+  "deploy/tests",
 ]
 # Lets tests import the shared support modules that sit beside them, the README
 # figure generator and the scripts.
