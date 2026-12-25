@@ -12,18 +12,26 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
 
-from slm_ocr_bench import charts, datasets, omnidocbench
+from slm_ocr_bench import (
+    baseline_glmocr,
+    charts,
+    datasets,
+    glmocr_sdk,
+    omnidocbench,
+)
 
 _PROGRAM = "slm-ocr-bench"
 
 # The repository the harness runs in, whose commit a run records.
 _REPOSITORY = Path(__file__).resolve().parents[3]
 
+# What ``fetch`` downloads besides the benchmarks' datasets.
+_LAYOUT = "glmocr-layout"
+
 # Each subcommand that is not built yet, what it is for, and the milestone 5 task
 # that builds it.
 _SUBCOMMANDS = (
     ("olmocrbench", "run a system on olmOCR-bench and score it", "5.4"),
-    ("baseline-glmocr", "run the GLM-OCR SDK baseline", "5.5"),
     ("throughput", "measure pages per second and latency", "5.6"),
     ("cost", "compute the engine cost of a throughput run", "5.6"),
     ("charts", "draw the charts and the benchmark page", "5.7"),
@@ -44,14 +52,8 @@ def _seconds(value: str) -> float:
     return seconds
 
 
-def _add_omnidocbench(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--system",
-        choices=[omnidocbench.SYSTEM],
-        default=omnidocbench.SYSTEM,
-        help="what parses the pages: this project's pipeline, configured by the "
-        "SLM_OCR_* variables as `slm-ocr parse` is",
-    )
+def _add_run(parser: argparse.ArgumentParser) -> None:
+    """What a run that parses takes, whichever system parses."""
     parser.add_argument(
         "--engine",
         type=Path,
@@ -78,12 +80,6 @@ def _add_omnidocbench(parser: argparse.ArgumentParser) -> None:
         "--limit", type=_count, help="run only the first N pages, a subset"
     )
     parser.add_argument(
-        "--documents-at-once",
-        type=_count,
-        default=8,
-        help="pages parsed side by side (default: 8)",
-    )
-    parser.add_argument(
         "--wait-ready",
         type=_seconds,
         metavar="SECONDS",
@@ -91,6 +87,34 @@ def _add_omnidocbench(parser: argparse.ArgumentParser) -> None:
         "SLM_OCR_WAIT_READY, or 900)",
     )
     _add_scoring(parser)
+
+
+def _add_omnidocbench(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--system",
+        choices=[omnidocbench.SYSTEM],
+        default=omnidocbench.SYSTEM,
+        help="what parses the pages: this project's pipeline, configured by the "
+        "SLM_OCR_* variables as `slm-ocr parse` is",
+    )
+    parser.add_argument(
+        "--documents-at-once",
+        type=_count,
+        default=8,
+        help="pages parsed side by side (default: 8)",
+    )
+    _add_run(parser)
+
+
+def _add_baseline(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--chunk-size",
+        type=_count,
+        default=baseline_glmocr.CHUNK,
+        help="pages given to the SDK's batch command at a time "
+        f"(default: {baseline_glmocr.CHUNK})",
+    )
+    _add_run(parser)
 
 
 def _add_scoring(parser: argparse.ArgumentParser) -> None:
@@ -146,11 +170,39 @@ def _omnidocbench(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
     )
 
 
+def _baseline(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
+    def say(line: str) -> None:
+        print(f"{_PROGRAM} baseline-glmocr: {line}", file=sys.stderr, flush=True)
+
+    return baseline_glmocr.run(
+        baseline_glmocr.Arguments(
+            engine=cast(Path, arguments.engine),
+            command=shlex.join([_PROGRAM, *argv]),
+            dataset=cast("Path | None", arguments.dataset),
+            run_id=cast("str | None", arguments.run_id),
+            page_names=tuple(cast("list[str]", arguments.page)),
+            limit=cast("int | None", arguments.limit),
+            chunk_size=cast(int, arguments.chunk_size),
+            wait_ready=cast("float | None", arguments.wait_ready),
+            cdm=cast(bool, arguments.cdm),
+            workers=cast("int | None", arguments.workers),
+            results=cast("Path | None", arguments.results),
+            runs=cast("Path | None", arguments.runs),
+            reparse=cast(bool, arguments.reparse),
+        ),
+        environ=os.environ,
+        repository=_REPOSITORY,
+        say=say,
+    )
+
+
 def _score(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
     def say(line: str) -> None:
         print(f"{_PROGRAM} score: {line}", file=sys.stderr, flush=True)
 
-    return omnidocbench.score(
+    unmerged = cast(bool, arguments.unmerged_formula_numbers)
+    scored = baseline_glmocr.diagnose if unmerged else omnidocbench.score
+    return scored(
         omnidocbench.ScoreArguments(
             run_id=cast(str, arguments.run_id),
             command=shlex.join([_PROGRAM, *argv]),
@@ -182,16 +234,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         prog=_PROGRAM, description="The evaluation harness."
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    purpose = "download a benchmark's dataset and check it"
+    purpose = "download a benchmark's dataset, or the baseline's layout model"
     fetch = commands.add_parser("fetch", help=purpose, description=purpose)
-    fetch.add_argument("benchmark", choices=list(datasets.DATASETS))
+    fetch.add_argument("benchmark", choices=[*datasets.DATASETS, _LAYOUT])
     purpose = "run a system on OmniDocBench and score it"
     _add_omnidocbench(
         commands.add_parser("omnidocbench", help=purpose, description=purpose)
     )
+    purpose = "run the GLM-OCR SDK baseline on OmniDocBench and score it"
+    _add_baseline(
+        commands.add_parser("baseline-glmocr", help=purpose, description=purpose)
+    )
     purpose = "score an OmniDocBench run's predictions again, parsing nothing"
     score = commands.add_parser("score", help=purpose, description=purpose)
     score.add_argument("--run-id", required=True, help="the run to score")
+    score.add_argument(
+        "--unmerged-formula-numbers",
+        action="store_true",
+        help="of a baseline run: format its raw JSON again with formula-number "
+        "merging off and score that, as a diagnostic",
+    )
     _add_scoring(score)
     parsers = {
         name: commands.add_parser(name, help=purpose, description=purpose)
@@ -208,6 +270,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     command = cast(str, arguments.command)
     if command == "omnidocbench":
         return _omnidocbench(arguments, argv)
+    if command == "baseline-glmocr":
+        return _baseline(arguments, argv)
     if command == "score":
         return _score(arguments, argv)
     if command == "fetch":
@@ -221,14 +285,20 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _fetch(benchmark: str) -> int:
     try:
-        manifest = datasets.load_manifest(benchmark)
-        directory = datasets.dataset_dir(benchmark)
+        if benchmark == _LAYOUT:
+            manifest = glmocr_sdk.LAYOUT
+            directory, under = glmocr_sdk.layout_dir(), ""
+        else:
+            manifest = datasets.load_manifest(benchmark)
+            directory, under = datasets.dataset_dir(benchmark), "datasets/"
         print(
             f"{benchmark}: {len(manifest.files)} files, {manifest.total_bytes} "
             f"bytes, into {directory}",
             flush=True,
         )
-        report = datasets.fetch(manifest, directory, endpoint=datasets.HUB_ENDPOINT)
+        report = datasets.fetch(
+            manifest, directory, endpoint=datasets.HUB_ENDPOINT, under=under
+        )
     except (datasets.FetchError, OSError) as error:
         print(
             f"{_PROGRAM} fetch: {error}\nOnce that is put right, run it again: "

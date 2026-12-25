@@ -105,7 +105,7 @@ def execute(command: Sequence[str], environment: Mapping[str, str], log: Path) -
     return done.stdout
 
 
-def _passed_on(environ: Mapping[str, str], *more: str) -> dict[str, str]:
+def passed_on(environ: Mapping[str, str], *more: str) -> dict[str, str]:
     return {
         name: value
         for name, value in environ.items()
@@ -113,7 +113,7 @@ def _passed_on(environ: Mapping[str, str], *more: str) -> dict[str, str]:
     }
 
 
-def _uv_directories(environ: Mapping[str, str]) -> dict[str, str]:
+def uv_directories(environ: Mapping[str, str]) -> dict[str, str]:
     """Where uv keeps its cache and its interpreters, which it would otherwise
     look for in the home directory it is given."""
     home = Path(environ.get("HOME") or Path.home())
@@ -150,8 +150,8 @@ class _InEnvironment:
         self, repository: Path, environ: Mapping[str, str], run: Execute
     ) -> None:
         self.project = repository / ENVIRONMENT
-        self.environ = _passed_on(environ) | _uv_directories(environ)
-        self.docker_environ = _passed_on(environ, *_DOCKER)
+        self.environ = passed_on(environ) | uv_directories(environ)
+        self.docker_environ = passed_on(environ, *_DOCKER)
         self.run = run
 
     def driver(self, arguments: Sequence[str], log: Path) -> str:

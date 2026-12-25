@@ -170,14 +170,36 @@ class Fetched:
     kept: tuple[str, ...]
 
 
-def resolve_url(endpoint: str, repository: str, revision: str, path: str) -> str:
+def resolve_url(
+    endpoint: str,
+    repository: str,
+    revision: str,
+    path: str,
+    *,
+    under: str = "datasets/",
+) -> str:
     """Where ``endpoint`` serves the file at ``path`` of ``repository``, as it is
-    at the commit ``revision``."""
-    return f"{endpoint}/datasets/{repository}/resolve/{revision}/{quote(path)}"
+    at the commit ``revision``. ``under`` is where the Hub keeps repositories of
+    its kind: ``datasets/``, or nothing for a model's."""
+    return f"{endpoint}/{under}{repository}/resolve/{revision}/{quote(path)}"
+
+
+def wrong_files(manifest: Manifest, directory: Path) -> tuple[str, ...]:
+    """The files of ``manifest`` that ``directory`` does not hold with their size
+    and SHA-256."""
+    return tuple(
+        file.path
+        for file in manifest.files
+        if not _is_right(directory / file.path, file)
+    )
 
 
 def fetch(
-    manifest: Manifest, directory: Path, *, endpoint: str = HUB_ENDPOINT
+    manifest: Manifest,
+    directory: Path,
+    *,
+    endpoint: str = HUB_ENDPOINT,
+    under: str = "datasets/",
 ) -> Fetched:
     """Write every file of ``manifest`` into ``directory``."""
     downloaded: list[str] = []
@@ -189,7 +211,11 @@ def fetch(
                 kept.append(file.path)
                 continue
             url = resolve_url(
-                endpoint, manifest.repository, manifest.revision, file.path
+                endpoint,
+                manifest.repository,
+                manifest.revision,
+                file.path,
+                under=under,
             )
             _download(client, url, file, target)
             downloaded.append(file.path)

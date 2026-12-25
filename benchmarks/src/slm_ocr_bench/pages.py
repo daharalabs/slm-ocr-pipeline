@@ -138,7 +138,9 @@ class Record(BaseModel):
     engine did not read, ``fault`` for a fault of the pipeline."""
     exit_code: int
     """What ``slm-ocr parse`` would have exited with."""
-    seconds: float
+    seconds: float | None
+    """``None`` where the system does not say how long one page took, as the
+    baseline's batch command does not."""
     message: str | None
     prediction_sha256: str | None
     report: dict[str, JsonValue] | None
@@ -152,6 +154,15 @@ class _Held(BaseModel):
 
     configuration_sha256: str
     names: tuple[str, ...]
+
+
+class _FailedRequests(BaseModel):
+    """The recognition requests that failed, under one configuration."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    configuration_sha256: str
+    count: int
 
 
 class RunDirectory:
@@ -196,6 +207,24 @@ class RunDirectory:
             names=tuple(sorted(self.held(configuration_sha256).union(names))),
         )
         write_atomically(self.path / "held.json", held.model_dump_json(indent=2) + "\n")
+
+    def failed_requests(self, configuration_sha256: str) -> int:
+        """The recognition requests that failed under this configuration, of a
+        system that only says so in its log (C119)."""
+        path = self.path / "failed-requests.json"
+        if not path.is_file():
+            return 0
+        held = _FailedRequests.model_validate_json(path.read_bytes())
+        return held.count if held.configuration_sha256 == configuration_sha256 else 0
+
+    def count_failed_requests(self, configuration_sha256: str, more: int) -> None:
+        held = _FailedRequests(
+            configuration_sha256=configuration_sha256,
+            count=self.failed_requests(configuration_sha256) + more,
+        )
+        write_atomically(
+            self.path / "failed-requests.json", held.model_dump_json(indent=2) + "\n"
+        )
 
     def write(self, page: Page, record: Record, prediction: bytes | None) -> None:
         """Keep ``record``, and ``prediction`` if the page is terminal."""
@@ -255,6 +284,18 @@ def begin_invocation(
         started_at=datetime.now(UTC),
     )
     _write_invocations(run, [*invocations(run), invocation])
+
+
+def copy_invocations_untimed(source: RunDirectory, target: RunDirectory) -> None:
+    """Give ``target`` the invocations that parsed ``source``, without how long
+    they parsed for: ``target``'s predictions were not parsed in that time."""
+    _write_invocations(
+        target,
+        [
+            invocation.model_copy(update={"parse_seconds": None})
+            for invocation in invocations(source)
+        ],
+    )
 
 
 def end_invocation(run: RunDirectory, parse_seconds: float) -> None:
@@ -433,11 +474,11 @@ def terminal_record(
 ) -> Record | None:
     """The page's record, if it counts for this input and configuration and is
     final."""
-    record = _counting(run, page, input_hash, configuration_sha256)
+    record = counting_record(run, page, input_hash, configuration_sha256)
     return record if record is not None and record.terminal else None
 
 
-def _counting(
+def counting_record(
     run: RunDirectory, page: Page, input_hash: str, configuration_sha256: str
 ) -> Record | None:
     record = run.record(page.name)
@@ -548,7 +589,7 @@ class _Driving:
     def write(self, attempt: _Attempt) -> None:
         """Record ``attempt``, with what earlier runs retried of its page."""
         record = attempt.record
-        before = _counting(
+        before = counting_record(
             self.run, attempt.page, record.input_sha256, self.configuration_sha256
         )
         retried = (*(before.retried if before else ()), *record.retried)
@@ -582,7 +623,8 @@ class _Driving:
             # every run, and never be given up. An engine that is gone still
             # stops the run, by the check below.
             if page.name not in self.held_before and (
-                _counting(self.run, page, input_hash, self.configuration_sha256) is None
+                counting_record(self.run, page, input_hash, self.configuration_sha256)
+                is None
             ):
                 self.in_a_row += 1
             self.log(f"{page.name}: retried: {attempt.record.message}")

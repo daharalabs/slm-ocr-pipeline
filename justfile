@@ -71,7 +71,8 @@ parse-limits $SLM_OCR_MEASURE_PARSE="1":
 fetch-models:
     uv run --locked slm-ocr models fetch
 
-# Download a benchmark's dataset (omnidocbench or olmocrbench) and check it
+# Download a benchmark's dataset (omnidocbench or olmocrbench), or the SDK
+# baseline's layout model (glmocr-layout), and check it
 bench-fetch benchmark:
     uv run --locked slm-ocr-bench fetch {{benchmark}}
 
@@ -83,9 +84,11 @@ bench-run benchmark system *options:
 # Install the scorers' isolated environments, under benchmarks/envs/
 bench-envs:
     uv sync --project benchmarks/envs/omnidocbench --locked
+    uv sync --project benchmarks/envs/glmocr --locked
 
-# Run the fixtures through the official scorers, as CI's benchmarks job does
-# (needs `just bench-envs`, and Docker and the weights for the pipeline's runs)
+# Run the fixtures through the official scorers and the SDK baseline, as CI's
+# benchmarks job does (needs `just bench-envs`, and Docker and both layout
+# models' weights for the runs)
 test-scorers:
     uv run --locked pytest benchmarks/tests -m scorer --no-cov
 

@@ -140,7 +140,7 @@ pythonpath = [
   "services/worker/tests",
 ]
 markers = [
-  "scorer: runs a benchmark's official scorer in its environment (just bench-envs); added to every test that uses one",
+  "scorer: runs a tool in its environment under benchmarks/envs/ (just bench-envs), such as an official scorer or the SDK baseline; added to every test that uses one",
   "simulator: needs the engine simulator, which runs in Docker; added to every test that uses the fixture",
   "layout_model: needs the layout model's weights (just fetch-models); added to every test that uses the fixture",
   "kubernetes: needs the kind cluster (just kind-up, just kind-deploy) and changes its job store; run with just kind-test",

@@ -1,0 +1,685 @@
+"""The GLM-OCR SDK, the **baseline**, on OmniDocBench (C119).
+
+``run`` gives the SDK's own batch command the pages still to do, in chunks,
+through a staging directory, waiting for the engine before each chunk. The
+command says that a region was not recognised only in its log, and writes the
+page's Markdown without it, so a page is done only when the log shows no failed
+request for it, its raw JSON holds no unrecognised region and it has output.
+Another page is put back for a later chunk; after three tries it is kept as a
+failure, with an empty prediction. An interruption counts as no try: the engine
+gone, or the SDK not run. The done pages' predictions are the SDK's Markdown,
+flattened to the names the scorer expects, and their raw JSON is kept in the run
+directory. Scoring and the result file are the OmniDocBench runner's
+(``omnidocbench``).
+
+``diagnose`` runs the SDK's result formatter over a run's raw JSON again with
+formula-number merging off (owner question 8), in a run directory of its own,
+and scores that as a diagnostic.
+
+The SDK takes where the engine is from the ``SLM_OCR_ENGINE_URL``,
+``SLM_OCR_MODEL`` and ``SLM_OCR_ENGINE_HEADERS`` variables, as the pipeline
+does; no other ``SLM_OCR_*`` setting applies to it, and no variable of the
+caller's reaches it.
+"""
+
+import asyncio
+import hashlib
+import json
+import re
+import shutil
+import time
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Literal, cast
+
+from pydantic import JsonValue
+
+from slm_ocr.engine import EngineClient, EngineError
+from slm_ocr.pipeline import models, settings
+from slm_ocr_bench import glmocr_sdk, omnidocbench, pages
+from slm_ocr_bench.omnidocbench_scorer import Scorer
+from slm_ocr_bench.results import (
+    BaselineSystem,
+    Engine,
+    Secrets,
+    Writer,
+)
+
+NAME = "glmocr"
+CHUNK = 50
+
+_DIAGNOSTIC = (
+    "formula-number merging off: the SDK's result formatter, run again over the "
+    "raw JSON of run {run_id}"
+)
+_DIAGNOSTIC_SUFFIX = "-unmerged"
+# The variables of ``slm-ocr parse`` that say where the engine is; the SDK has
+# settings of its own for everything else.
+_ENGINE_VARIABLES = frozenset(
+    {
+        "SLM_OCR_ENGINE_URL",
+        "SLM_OCR_MODEL",
+        settings.HEADERS_VARIABLE,
+        "SLM_OCR_WAIT_READY",
+    }
+)
+_GONE = "the engine stopped answering ready"
+
+# The SDK's own lines. A progress bar can stand before one, on the same line.
+_FAILED = re.compile(r"Recognition failed for page (\d+)")
+_LAYOUT_FAILED = re.compile(r"Layout detection failed for pages \[([\d, ]*)\]")
+_SKIPPED = re.compile(r"Skipping source \(unit (\d+)\)")
+_NOT_SAVED = re.compile(r"Failed: (\d+)\.(?:jpg|png):")
+
+_Kind = Literal["failed_request", "no_output"]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Arguments:
+    """What the command line says of a baseline run."""
+
+    engine: Path
+    command: str
+    dataset: Path | None = None
+    run_id: str | None = None
+    page_names: tuple[str, ...] = ()
+    limit: int | None = None
+    chunk_size: int = CHUNK
+    wait_ready: float | None = None
+    gone_timeout: float = 30
+    cdm: bool = True
+    workers: int | None = None
+    results: Path | None = None
+    runs: Path | None = None
+    reparse: bool = False
+
+
+@dataclass(frozen=True)
+class _Engine:
+    """Where the engine is, which the SDK is configured with and the harness asks
+    whether it is ready."""
+
+    base_url: str
+    model: str
+    headers: Mapping[str, str]
+    wait_ready: float | None
+
+    def wait_until_ready(self, timeout: float) -> None:
+        async def waited() -> None:
+            async with EngineClient(
+                self.base_url, self.model, headers=self.headers
+            ) as client:
+                await client.wait_until_ready(timeout=timeout)
+
+        asyncio.run(waited())
+
+
+def _engine_settings(environ: Mapping[str, str]) -> _Engine:
+    try:
+        options = settings.read_options(
+            environ,
+            # The settings of a parse need a profile; the SDK reads GLM-OCR alone.
+            flags={"--profile": "glm-ocr"},
+            ignored=set(settings.VARIABLES) - _ENGINE_VARIABLES,
+        )
+    except settings.SettingsError as error:
+        raise omnidocbench.RunError(str(error)) from error
+    engine = options.config.engine
+    return _Engine(
+        engine.base_url,
+        engine.model,
+        {name: value.get_secret_value() for name, value in engine.headers.items()},
+        options.wait_ready,
+    )
+
+
+@dataclass(frozen=True)
+class _Read:
+    """What one chunk's log says, by the index of the page in the chunk."""
+
+    failed_requests: Counter[int]
+    failed_layout: frozenset[int]
+    not_loaded: frozenset[int]
+    not_saved: frozenset[int]
+
+
+def _read_log(log: str, size: int) -> _Read:
+    not_loaded = frozenset(int(found) for found in _SKIPPED.findall(log))
+    # The SDK numbers the pages it loaded, leaving out those it could not.
+    loaded = [index for index in range(size) if index not in not_loaded]
+
+    def at(page: str) -> int:
+        return loaded[int(page)]
+
+    return _Read(
+        Counter(at(page) for page in _FAILED.findall(log)),
+        frozenset(
+            at(page)
+            for listed in _LAYOUT_FAILED.findall(log)
+            for page in re.findall(r"\d+", listed)
+        ),
+        not_loaded,
+        frozenset(int(found) for found in _NOT_SAVED.findall(log)),
+    )
+
+
+def _unrecognised(raw: Path, skip_labels: frozenset[str]) -> bool:
+    """Whether the raw JSON holds a region that was to be recognised and has no
+    content, which the SDK writes for a request that failed."""
+    written = cast("list[list[dict[str, JsonValue]]]", json.loads(raw.read_bytes()))
+    return any(
+        region["content"] is None and region["label"] not in skip_labels
+        for page in written
+        for region in page
+    )
+
+
+@dataclass(frozen=True)
+class _Judged:
+    prediction: bytes | None
+    """The page's prediction, if it is done."""
+
+    raw: Path | None
+    kind: _Kind | None
+    failed_requests: int
+
+
+def _judge(
+    index: int, output: Path, read: _Read, skip_labels: frozenset[str]
+) -> _Judged:
+    """Whether page ``index`` of a chunk is done, from what the SDK wrote of it."""
+    stem = f"{index:04d}"
+    markdown = output / stem / f"{stem}.md"
+    raw = output / stem / f"{stem}_model.json"
+    failed = read.failed_requests[index]
+    if (
+        failed
+        or index in read.failed_layout
+        or (raw.is_file() and _unrecognised(raw, skip_labels))
+    ):
+        return _Judged(None, None, "failed_request", failed)
+    if index in read.not_loaded or index in read.not_saved:
+        return _Judged(None, None, "no_output", 0)
+    if not (markdown.is_file() and raw.is_file()):
+        return _Judged(None, None, "no_output", 0)
+    return _Judged(markdown.read_bytes(), raw, None, 0)
+
+
+def _record(
+    page: pages.Page,
+    input_hash: str,
+    configuration_sha256: str,
+    judged: _Judged,
+    before: pages.Record | None,
+) -> pages.Record:
+    tried = () if judged.kind is None else (judged.kind,)
+    retried = (*(before.retried if before else ()), *tried)
+    done = judged.kind is None
+    given_up = not done and len(retried) >= pages.RUNS_OF_A_RETRIED_PAGE
+    message = (
+        f"{judged.failed_requests} recognition requests failed"
+        if judged.failed_requests
+        else None
+    )
+    return pages.Record(
+        name=page.name,
+        input_sha256=input_hash,
+        configuration_sha256=configuration_sha256,
+        terminal=done or given_up,
+        outcome="succeeded" if done else "failed",
+        kind="retries_exhausted" if given_up else None,
+        retried=retried,
+        exit_code=0 if done else 1,
+        seconds=None,
+        message=message,
+        prediction_sha256=None,
+        report=None,
+    )
+
+
+@dataclass
+class _Driving:
+    """The state of the chunks of one run."""
+
+    sdk: glmocr_sdk.Sdk
+    skip_labels: frozenset[str]
+    engine: _Engine
+    run: pages.RunDirectory
+    configuration_sha256: str
+    chunk_size: int
+    ready_timeout: float
+    gone_timeout: float
+    writer: Writer
+    log: Callable[[str], None]
+    seconds: float = 0.0
+    """The time the SDK's command ran."""
+    pending: list[tuple[pages.Page, str]] = field(
+        default_factory=list[tuple[pages.Page, str]]
+    )
+
+    def drive(self, selected: Sequence[pages.Page]) -> str | None:
+        """Run the SDK until every page of ``selected`` has a final record, and
+        return why it stopped before that, if it did."""
+        for page in selected:
+            input_hash = pages.input_sha256(page)
+            record = pages.terminal_record(
+                self.run, page, input_hash, self.configuration_sha256
+            )
+            if record is None:
+                self.pending.append((page, input_hash))
+        kept = len(selected) - len(self.pending)
+        self.log(f"{len(self.pending)} pages to parse, {kept} kept")
+        while self.pending:
+            try:
+                self.engine.wait_until_ready(self.ready_timeout)
+            except EngineError as error:
+                return f"the engine was not ready: {error}"
+            chunk = self.pending[: self.chunk_size]
+            del self.pending[: self.chunk_size]
+            if stopped := self._chunk(chunk):
+                return stopped
+        return None
+
+    def _chunk(self, chunk: Sequence[tuple[pages.Page, str]]) -> str | None:
+        staging = self.sdk.directory / "staging"
+        output = self.sdk.directory / "output"
+        for directory in (staging, output):
+            shutil.rmtree(directory, ignore_errors=True)
+            directory.mkdir(parents=True)
+        for index, (page, _) in enumerate(chunk):
+            # A name of the harness's own: it keeps the pages in the order of the
+            # chunk, in which the log numbers them.
+            shutil.copyfile(page.path, staging / f"{index:04d}{page.path.suffix}")
+        number = len(list((self.sdk.directory / "logs").glob("*.log"))) + 1
+        log_path = self.sdk.directory / "logs" / f"chunk-{number:04d}.log"
+        started = time.perf_counter()
+        done = self.sdk.parse(staging, output)
+        self.seconds += time.perf_counter() - started
+        said = done.stdout + done.stderr
+        self.writer.write_log(said, log_path)
+
+        read = _read_log(said, len(chunk))
+        self.run.count_failed_requests(
+            self.configuration_sha256, read.failed_requests.total()
+        )
+        judged = [
+            _judge(index, output, read, self.skip_labels) for index in range(len(chunk))
+        ]
+        finished = 0
+        unfinished: list[tuple[pages.Page, str, _Judged]] = []
+        for (page, input_hash), found in zip(chunk, judged, strict=True):
+            if found.kind is None:
+                self._write(page, input_hash, found)
+                finished += 1
+            else:
+                unfinished.append((page, input_hash, found))
+        self.log(
+            f"chunk {number}: {finished} of {len(chunk)} pages done, "
+            f"{read.failed_requests.total()} failed requests"
+        )
+        if not unfinished:
+            return None
+        return self._put_back(unfinished, finished, done.returncode, output, log_path)
+
+    def _put_back(
+        self,
+        unfinished: Sequence[tuple[pages.Page, str, _Judged]],
+        finished: int,
+        returncode: int,
+        output: Path,
+        log_path: Path,
+    ) -> str | None:
+        """Record a try of each page that is not done and give it a later chunk,
+        unless what stopped it is not the page's, and then say what."""
+        if returncode != 0 and not any(output.rglob("*.json")):
+            return f"the SDK did not run: it exited {returncode}; its log is {log_path}"
+        try:
+            self.engine.wait_until_ready(self.gone_timeout)
+        except EngineError:
+            return _GONE
+        fresh = sum(
+            pages.counting_record(self.run, page, input_hash, self.configuration_sha256)
+            is None
+            for page, input_hash, _ in unfinished
+        )
+        # As the pipeline's runner does, but of pages of one chunk.
+        if not finished and fresh >= pages.RETRIED_IN_A_ROW:
+            return f"no page of a chunk was done; its log is {log_path}"
+        for page, input_hash, found in unfinished:
+            if not self._write(page, input_hash, found).terminal:
+                self.pending.append((page, input_hash))
+        return None
+
+    def _write(
+        self, page: pages.Page, input_hash: str, judged: _Judged
+    ) -> pages.Record:
+        before = pages.counting_record(
+            self.run, page, input_hash, self.configuration_sha256
+        )
+        record = _record(page, input_hash, self.configuration_sha256, judged, before)
+        prediction = None
+        if record.terminal:
+            # A page given up on predicts nothing: what the SDK wrote of it holds
+            # some of its regions and reads as a whole page.
+            prediction = judged.prediction or b""
+            record = record.model_copy(
+                update={"prediction_sha256": hashlib.sha256(prediction).hexdigest()}
+            )
+        if judged.raw is not None:
+            raw = self.run.path / "raw" / Path(page.prediction).with_suffix(".json")
+            raw.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(judged.raw, raw)
+        self.run.write(page, record, prediction)
+        return record
+
+
+def _configuration_sha256(
+    configuration: glmocr_sdk.Configuration, engine: Engine, commit: str
+) -> str:
+    """The hash under which a page's record counts, as the pipeline's: the code,
+    the engine and everything that changes what is computed."""
+    covered = {
+        "commit": commit,
+        "engine_image_digest": engine.image_digest,
+        "recogniser": engine.recogniser.model_dump(mode="json")
+        if engine.recogniser
+        else None,
+        "layout_model_revision": glmocr_sdk.LAYOUT.revision,
+        "system": [NAME, glmocr_sdk.VERSION],
+        "configuration": configuration.recorded,
+    }
+    canonical = json.dumps(covered, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def _made(
+    arguments: Arguments,
+    where: _Engine,
+    *,
+    environ: Mapping[str, str],
+    repository: Path,
+    execute: glmocr_sdk.Execute,
+    scorer: Callable[[pages.RunDirectory], Scorer],
+    weights: Callable[[], Path],
+    log: Callable[[str], None],
+) -> int:
+    hidden = Secrets(where.base_url, where.headers)
+    engine = omnidocbench.engine_of(arguments.engine, where.model)
+    dataset = omnidocbench.open_dataset(arguments.dataset)
+    selected = omnidocbench.selected_pages(
+        dataset, arguments.page_names, arguments.limit
+    )
+    commit = pages.clean_commit(repository)
+    run = omnidocbench.run_directory(arguments.run_id, arguments.runs, repository)
+    results = omnidocbench.results_directory(
+        arguments.results, engine, dataset, repository, run
+    )
+    scoring = scorer(run)
+    scoring.check()
+    weights_directory = weights()
+    sdk = glmocr_sdk.Sdk(repository, environ, run.path / "sdk", execute)
+    sdk.check()
+    configuration = sdk.configure(
+        glmocr_sdk.changes(
+            base_url=where.base_url,
+            headers=where.headers,
+            model=engine.served_name,
+            weights=weights_directory,
+        )
+    )
+    configuration_sha256 = _configuration_sha256(configuration, engine, commit)
+    omnidocbench.check_other_configurations(
+        run, selected, configuration_sha256, commit, arguments.reparse, log
+    )
+    log(f"run {run.path.name}, in {run.path}; --run-id {run.path.name} resumes it")
+
+    parsed = omnidocbench.Parsed(
+        dataset=dataset.described,
+        system=BaselineSystem(
+            kind="baseline",
+            name=NAME,
+            version=glmocr_sdk.VERSION,
+            layout_model_revision=glmocr_sdk.LAYOUT.revision,
+            configuration=configuration.recorded,
+        ),
+        configuration_sha256=configuration_sha256,
+        engine=engine,
+        client=pages.client(),
+        pages=tuple(page.name for page in selected),
+    )
+    omnidocbench.keep_parsed(run, parsed, hidden)
+    pages.begin_invocation(
+        run,
+        hidden.redact(arguments.command),
+        commit=commit,
+        configuration_sha256=configuration_sha256,
+    )
+    driving = _Driving(
+        sdk=sdk,
+        skip_labels=configuration.skip_labels,
+        engine=where,
+        run=run,
+        configuration_sha256=configuration_sha256,
+        chunk_size=arguments.chunk_size,
+        ready_timeout=arguments.wait_ready
+        or where.wait_ready
+        or omnidocbench.READY_TIMEOUT,
+        gone_timeout=arguments.gone_timeout,
+        writer=Writer(hidden),
+        log=log,
+    )
+    stopped = driving.drive(selected)
+    pages.end_invocation(run, driving.seconds)
+    if stopped:
+        remaining = sum(
+            pages.terminal_record(
+                run, page, pages.input_sha256(page), configuration_sha256
+            )
+            is None
+            for page in selected
+        )
+        log(
+            f"stopped: {stopped}. {remaining} pages remain; run again with "
+            f"--run-id {run.path.name} to parse them"
+        )
+        return 1
+
+    return omnidocbench.score_and_write(
+        run=run,
+        dataset=dataset,
+        selected=selected,
+        parsed=parsed,
+        harness_commit=commit,
+        commands=[i.command for i in pages.invocations(run)],
+        scoring=scoring,
+        workers=arguments.workers,
+        results=results,
+        hidden=hidden,
+        log=log,
+    )
+
+
+def _reported(work: Callable[[], int], say: Callable[[str], None]) -> int:
+    def refusing() -> int:
+        try:
+            return work()
+        except glmocr_sdk.SdkError as error:
+            raise omnidocbench.RunError(str(error)) from error
+
+    return omnidocbench.reported(refusing, say)
+
+
+def run(
+    arguments: Arguments,
+    *,
+    environ: Mapping[str, str],
+    repository: Path,
+    say: Callable[[str], None],
+    execute: glmocr_sdk.Execute = glmocr_sdk.execute,
+    scorer: Callable[[pages.RunDirectory], Scorer] | None = None,
+    weights: Callable[[], Path] | None = None,
+) -> int:
+    """Make or resume the baseline run ``arguments`` describe, and return its
+    exit code: 0 once its result file is written, 1 otherwise."""
+
+    def checked_weights() -> Path:
+        configured = environ.get(models.MODELS_DIR_VARIABLE)
+        return glmocr_sdk.check_layout(Path(configured) if configured else None)
+
+    try:
+        where = _engine_settings(environ)
+    except omnidocbench.RunError as error:
+        say(f"error: {error}")
+        return 1
+
+    # A message of the SDK, the engine or a library can quote where the engine is
+    # and what is sent to it.
+    hidden = Secrets(where.base_url, where.headers)
+
+    def log(line: str) -> None:
+        say(hidden.redact(line))
+
+    return _reported(
+        lambda: _made(
+            arguments,
+            where,
+            environ=environ,
+            repository=repository,
+            execute=execute,
+            scorer=scorer
+            or omnidocbench.default_scorer(arguments.cdm, repository, environ),
+            weights=weights or checked_weights,
+            log=log,
+        ),
+        log,
+    )
+
+
+def _reformatted(
+    sdk: glmocr_sdk.Sdk,
+    result_formatter: Mapping[str, JsonValue],
+    finished: omnidocbench.Finished,
+    output: Path,
+) -> dict[str, bytes]:
+    """The prediction of each page from its raw JSON: empty for a page that was
+    given up on, as its own prediction is."""
+    shutil.rmtree(output, ignore_errors=True)
+    sdk.reformat(result_formatter, finished.run.path / "raw", output)
+    predictions: dict[str, bytes] = {}
+    for page in finished.selected:
+        written = output / page.prediction
+        succeeded = finished.records[page.name].outcome == "succeeded"
+        predictions[page.name] = (
+            written.read_bytes() if succeeded and written.is_file() else b""
+        )
+    return predictions
+
+
+def _diagnosed(
+    arguments: omnidocbench.ScoreArguments,
+    *,
+    environ: Mapping[str, str],
+    repository: Path,
+    execute: glmocr_sdk.Execute,
+    scorer: Callable[[pages.RunDirectory], Scorer] | None,
+    say: Callable[[str], None],
+) -> int:
+    finished = omnidocbench.finished_run(
+        arguments.run_id, arguments.runs, arguments.dataset, repository
+    )
+    system = finished.parsed.system
+    if system.kind != "baseline" or finished.parsed.diagnostic is not None:
+        raise omnidocbench.RunError(
+            f"{finished.run.path} is not a run of the SDK baseline, whose raw JSON "
+            "alone can be formatted again"
+        )
+    effective = cast("dict[str, dict[str, JsonValue]]", system.configuration)[
+        "effective"
+    ]
+    pipeline = cast("dict[str, dict[str, JsonValue]]", effective["pipeline"])
+    merging = pipeline["result_formatter"]
+    unmerging = {**merging, "enable_merge_formula_numbers": False}
+
+    target = omnidocbench.run_directory(
+        f"{arguments.run_id}{_DIAGNOSTIC_SUFFIX}", arguments.runs, repository
+    )
+    sdk = glmocr_sdk.Sdk(repository, environ, finished.run.path / "sdk", execute)
+    work = finished.run.path / "diagnostic"
+    # Formatted as the run was, the raw JSON has to give the run's predictions:
+    # only then is what differs below the merging.
+    again = _reformatted(sdk, merging, finished, work / "merged")
+    if differing := [
+        page.name
+        for page in finished.selected
+        if again[page.name] != (finished.run.predictions / page.prediction).read_bytes()
+    ]:
+        raise omnidocbench.RunError(
+            f"formatting the raw JSON of {finished.run.path} again does not give the "
+            f"predictions of the run, such as that of {differing[0]}, so no "
+            "diagnostic is made"
+        )
+    unmerged = _reformatted(sdk, unmerging, finished, work / "unmerged")
+
+    shutil.rmtree(target.path, ignore_errors=True)
+    for page in finished.selected:
+        prediction = unmerged[page.name]
+        record = finished.records[page.name].model_copy(
+            update={"prediction_sha256": hashlib.sha256(prediction).hexdigest()}
+        )
+        target.write(page, record, prediction)
+    configuration_sha256 = finished.parsed.configuration_sha256
+    target.count_failed_requests(
+        configuration_sha256,
+        finished.run.failed_requests(configuration_sha256),
+    )
+    formatted = {**pipeline, "result_formatter": unmerging}
+    parsed = finished.parsed.model_copy(
+        update={
+            "system": system.model_copy(
+                update={
+                    "configuration": {
+                        **system.configuration,
+                        "effective": {**effective, "pipeline": formatted},
+                    }
+                }
+            ),
+            "diagnostic": _DIAGNOSTIC.format(run_id=arguments.run_id),
+        }
+    )
+    omnidocbench.keep_parsed(target, parsed, Secrets())
+    # Without their times: how long the SDK parsed says nothing of this.
+    pages.copy_invocations_untimed(finished.run, target)
+    return omnidocbench.score(
+        replace(arguments, run_id=target.path.name),
+        environ=environ,
+        repository=repository,
+        say=say,
+        scorer=scorer,
+    )
+
+
+def diagnose(
+    arguments: omnidocbench.ScoreArguments,
+    *,
+    environ: Mapping[str, str],
+    repository: Path,
+    say: Callable[[str], None],
+    execute: glmocr_sdk.Execute = glmocr_sdk.execute,
+    scorer: Callable[[pages.RunDirectory], Scorer] | None = None,
+) -> int:
+    """Format a finished baseline run's raw JSON again with formula-number
+    merging off, score it and write its result file, labelled as a diagnostic;
+    return the exit code."""
+    return _reported(
+        lambda: _diagnosed(
+            arguments,
+            environ=environ,
+            repository=repository,
+            execute=execute,
+            scorer=scorer,
+            say=say,
+        ),
+        say,
+    )

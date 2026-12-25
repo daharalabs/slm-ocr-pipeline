@@ -1,9 +1,10 @@
 """A stand-in for the Hugging Face Hub, on this machine, serving files the tests
 make up.
 
-It answers the two requests the harness makes: a file at
-``/datasets/<repository>/resolve/<revision>/<path>``, and the listing of a
-revision at ``/api/datasets/<repository>/tree/<revision>``.
+It answers the requests the harness makes: a file at
+``/datasets/<repository>/resolve/<revision>/<path>``, or without ``datasets``
+for a model's, and the listing of a revision at
+``/api/datasets/<repository>/tree/<revision>``.
 """
 
 import hashlib
@@ -75,6 +76,8 @@ def _handler(hub: Hub) -> type[BaseHTTPRequestHandler]:
                 self._list(parse_qs(urlsplit(self.path).query))
                 return
             marker = f"/datasets/{REPOSITORY}/resolve/{REVISION}/"
+            if path.startswith(model := f"/{REPOSITORY}/resolve/{REVISION}/"):
+                marker = model
             name = path.removeprefix(marker)
             if name in hub.redirects:
                 self.send_response(302)

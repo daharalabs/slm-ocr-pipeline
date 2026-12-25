@@ -184,3 +184,95 @@ The image for CDM carries, beside Python's packages, TeX Live 2025, ImageMagick 
 ### The fixtures
 
 [`benchmarks/tests/fixtures/omnidocbench/`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/tests/fixtures/omnidocbench/OmniDocBench.json) holds two pages in OmniDocBench's format, with formulas and tables, made by [`make_omnidocbench_fixture.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/scripts/make_omnidocbench_fixture.py) from the project's own pages; nothing is copied from the dataset. CI's `benchmarks` job runs them through the official scorer (`just test-scorers`): predictions written from the ground truth score a text edit distance of 0 and table TEDS of 100, and a run of the pipeline against the simulator writes a result file.
+
+## The GLM-OCR SDK baseline
+
+The **baseline** is the [GLM-OCR SDK](https://github.com/zai-org/GLM-OCR), self-hosted, with its own defaults, on the same **engine** and **recogniser** as this project's pipeline (C119 in the [breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-05-evaluation-harness.md)). `slm-ocr-bench baseline-glmocr` runs the SDK's own batch command over OmniDocBench's page images, scores what it writes with the same scorer as the pipeline's runs, and writes a result file whose system is the SDK.
+
+```
+just bench-fetch omnidocbench
+just bench-fetch glmocr-layout
+just bench-envs
+export SLM_OCR_ENGINE_URL=... SLM_OCR_MODEL=glm-ocr SLM_OCR_ENGINE_HEADERS=...
+uv run --locked slm-ocr-bench baseline-glmocr --engine engine.json
+```
+
+It takes where the engine is from `SLM_OCR_ENGINE_URL`, `SLM_OCR_MODEL`, `SLM_OCR_ENGINE_HEADERS` and `SLM_OCR_WAIT_READY`, as the pipeline does; no other `SLM_OCR_*` setting applies to it. `--engine`, `--run-id`, `--reparse`, `--limit`, `--page`, `--wait-ready`, `--no-cdm`, `--workers`, `--dataset`, `--results` and `--runs` are as for [the pipeline's runs](#running-omnidocbench), and `--chunk-size N` (default 50) sets how many pages go to each run of the batch command. `slm-ocr-bench score --run-id ID` scores a baseline run again too.
+
+### The SDK, pinned
+
+| Part | Pin |
+|---|---|
+| SDK | `glmocr[selfhosted]` 0.1.5 (2026-04-08), tag `v0.1.5` at `98ef9846c7045774ff5391a50139e5cbe2850b54` |
+| Environment | [`benchmarks/envs/glmocr`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/envs/glmocr/pyproject.toml): a uv project of its own, Python 3.12, its other versions resolved as of the SDK's release and locked; on Linux, the builds of PyTorch without CUDA |
+| Layout model | [`PaddlePaddle/PP-DocLayoutV3_safetensors`](https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_safetensors/tree/e4f489dc536556fc1be02b973ba06756e0d4a2ac) at `e4f489dc536556fc1be02b973ba06756e0d4a2ac`, each file with its size and SHA-256 in [`glmocr_sdk.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/src/slm_ocr_bench/glmocr_sdk.py) |
+
+`just bench-fetch glmocr-layout` downloads the layout model to `~/.cache/slm-ocr/models/`, beside the pipeline's, and a run checks every file before it starts. The SDK is run with `HF_HUB_OFFLINE=1`, so it downloads nothing itself.
+
+### Its configuration
+
+It is the installed package's own `glmocr/config.yaml`, read at run time, with only these keys changed. In 0.1.5 a file passed with `--config` replaces the shipped one, and a missing key falls back to other defaults, so the whole file is written.
+
+| Kind | Key | Value |
+|---|---|---|
+| Where to send | `pipeline.maas.enabled` | `false`: self-hosted. The shipped default is the vendor's cloud |
+| | `pipeline.maas.api_url` | `https://cloud-disabled.invalid/`, which resolves nowhere, so that no page could reach the vendor even in cloud mode |
+| | `pipeline.ocr_api.api_url` | The engine's chat completions URL, with its port written |
+| | `pipeline.ocr_api.headers` | `SLM_OCR_ENGINE_HEADERS`, such as Modal's proxy token |
+| | `pipeline.ocr_api.model` | The name the engine serves the recogniser under |
+| | `pipeline.layout.device` | `cpu` |
+| | `pipeline.layout.model_dir` | The pinned weights |
+| Transport | `pipeline.ocr_api.verify_ssl` | `true`, for an HTTPS engine: the shipped `false` would give the proxy's token to whoever stands in the way |
+
+Nothing else changes: `max_tokens` 8,192, greedy decoding, a repetition penalty of 1.1, PDF pages at 200 DPI, the layout threshold, the task prompts and label mapping, `max_workers` 32, formula numbers and text blocks merged, and the timeouts and retries are as shipped. Before anything is parsed, the runner reads what the SDK makes of the file (`load_config`, with the arguments the command passes it) and refuses any difference beyond the keys above, or a cloud mode that is on. The result file records the whole effective configuration without the headers, the address and the weights' location, the names of the changed keys, and the versions of PyTorch, Transformers and the other packages that can change a figure.
+
+### No path to the vendor's cloud
+
+With no `--env-file`, the SDK looks upward from its working directory for a `.env` file and applies it over the configuration, and it switches to the vendor's cloud API when the vendor's key is in its environment ([ADR 0002](adr/0002-own-pipeline-not-glm-ocr-sdk.md)). So the runner:
+
+- runs `glmocr parse … --mode selfhosted --env-file <an empty file of the run's own>`;
+- starts it with an environment that holds only `PATH`, the locale, `TMPDIR`, uv's cache directories, an empty `HOME`, `HF_HUB_OFFLINE`, `HF_HUB_DISABLE_TELEMETRY` and `NO_PROXY=*`, so that no `GLMOCR_*` variable and no API key reaches it;
+- points the cloud mode's URL at a name that resolves nowhere.
+
+A test plants a `.env` with `GLMOCR_MODE=maas` and another engine URL above the working directory, sets the vendor's key in the runner's own environment, and checks that nothing arrives at the planted address and that no request carries the key.
+
+The written configuration holds the engine's headers, so it is kept in the run directory only, readable by its owner only (mode 0600). The log the runner keeps of the SDK has the headers and the address replaced.
+
+### Chunks, and which pages are done
+
+The batch command does not skip pages it has already written, and when a region's request fails it only logs `Recognition failed for page …` and writes the page without that region. So the runner gives it the pages still to do in chunks, through a staging directory, and waits for the engine to answer ready before each chunk. A page is **done** only when the log shows no failed request and no failed layout detection for it, its raw JSON holds no unrecognised region, and it has output. Any other page goes to a later chunk, and after three tries it is kept as a failure with an empty prediction, never as a partial page. The result file counts the failed requests and the pages that never finished. It gives no seconds for a page, which the batch command does not say, and the run's elapsed time is that of the batch command over every chunk, its start-up in each included.
+
+An interruption counts as no try. The run stops, and `--run-id` resumes it, when the engine stops answering ready, when the SDK does not run at all, or when a chunk finishes no page and at least five of its pages had not failed before.
+
+### The diagnostic: formula numbers unmerged
+
+The SDK's defaults merge a formula's number into the formula, which the vendor says lowers the formula metric ([GLM-OCR issue #47](https://github.com/zai-org/GLM-OCR/issues/47)). To measure how much, without a second run on a GPU:
+
+```
+uv run --locked slm-ocr-bench score --run-id <run id> --unmerged-formula-numbers
+```
+
+It runs the SDK's result formatter again over the run's raw JSON, which the run directory keeps, with merging off, and writes a second result file, `<run id>-unmerged`, that says it is a diagnostic, so that no chart takes it for the baseline. It first formats the raw JSON with the run's own settings and refuses to go on unless that gives the run's predictions exactly.
+
+### Licences of the SDK and its dependencies
+
+The SDK runs only to measure, in its own environment, and nothing the project ships imports it ([ADR 0005](adr/0005-licence-and-terms-constraints.md), sixth amendment). It is under Apache-2.0. Its dependencies, as installed by the lock:
+
+| Licence | Packages |
+|---|---|
+| AGPL-3.0 (or Artifex's commercial licence) | `PyMuPDF` |
+| MPL-2.0 (some with MIT) | `certifi`, `tqdm` |
+| Apache-2.0 (some with BSD-2-Clause or CNRI-Python) | `accelerate`, `hf-xet`, `huggingface-hub`, `opencv-python-headless`, `packaging`, `requests`, `safetensors`, `sentencepiece`, `tokenizers`, `transformers`, `regex` |
+| BSD-3-Clause or a BSD licence | `torch`, `torchvision`, `numpy`, `pypdfium2`, `networkx`, `psutil`, `python-dotenv`, `portalocker`, `httpx`, `sympy`, among others |
+| MIT, ISC, PSF or HPND | the others, among them `Pillow`, `pydantic`, `PyYAML` and `rich` |
+
+The wheels of OpenCV carry FFmpeg and other libraries under the LGPL, and of `pypdfium2`, PDFium under its own BSD-style licences. The layout model's card declares Apache-2.0, as the ONNX export of the same model does.
+
+### Layout detection on the client
+
+Both systems detect layout on the client's CPU. The SDK's time can be measured for any pages, with the run's configuration:
+
+```
+uv run --project benchmarks/envs/glmocr --locked python benchmarks/envs/glmocr/driver.py \
+  layout-time --config <run directory>/sdk/config.yaml --env-file <run directory>/sdk/empty.env <images>
+```

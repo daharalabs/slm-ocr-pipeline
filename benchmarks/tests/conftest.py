@@ -6,7 +6,8 @@ Every figure in the result files is made up, and plainly so: they are not
 results. Without Docker, the weights or a scorer's environment, the tests that
 need one are skipped. With ``SLM_OCR_REQUIRE_SIMULATOR=1``,
 ``SLM_OCR_REQUIRE_LAYOUT_MODEL=1`` and ``SLM_OCR_REQUIRE_SCORERS=1``, as in CI,
-they fail instead.
+they fail instead. The baseline's tests take the SDK's environment and layout
+model the same way.
 """
 
 import os
@@ -24,6 +25,7 @@ from simulator_support import (
     why_docker_is_unavailable,
 )
 from slm_ocr.pipeline import models
+from slm_ocr_bench import glmocr_sdk
 
 REQUIRE_SCORERS_VARIABLE = "SLM_OCR_REQUIRE_SCORERS"
 
@@ -63,6 +65,18 @@ def layout_weights() -> Path:
         pytest.skip(str(error))
 
 
+@pytest.fixture(scope="session")
+def glmocr_layout_weights() -> Path:
+    """The directory of the SDK's layout model
+    (``just bench-fetch glmocr-layout``)."""
+    try:
+        return glmocr_sdk.check_layout()
+    except glmocr_sdk.SdkError as error:
+        if os.environ.get(REQUIRE_LAYOUT_MODEL_VARIABLE) == "1":
+            pytest.fail(f"{error} ({REQUIRE_LAYOUT_MODEL_VARIABLE}=1)", pytrace=False)
+        pytest.skip(str(error))
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     # Before `-m` selects, mark every test that runs a scorer.
@@ -73,20 +87,32 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             item.add_marker(pytest.mark.scorer)
 
 
-@pytest.fixture(scope="session")
-def omnidocbench_environment() -> Path:
-    """OmniDocBench's scorer's environment, installed (``just bench-envs``).
+def _environment(name: str) -> Path:
+    """A tool's environment under benchmarks/envs/, installed (``just
+    bench-envs``).
 
     Installing it downloads its dependencies, so a test run does not do that
     unless the scorers are required.
     """
-    project = _REPOSITORY / "benchmarks" / "envs" / "omnidocbench"
+    project = _REPOSITORY / "benchmarks" / "envs" / name
     if not (project / ".venv").is_dir():
-        message = f"the scorer's environment is not installed in {project}"
+        message = f"the environment of {name} is not installed in {project}"
         if os.environ.get(REQUIRE_SCORERS_VARIABLE) == "1":
             return project  # `uv run --locked` installs it.
         pytest.skip(f"{message}: `just bench-envs` installs it")
     return project
+
+
+@pytest.fixture(scope="session")
+def omnidocbench_environment() -> Path:
+    """OmniDocBench's scorer's environment."""
+    return _environment("omnidocbench")
+
+
+@pytest.fixture(scope="session")
+def glmocr_bench_environment() -> Path:
+    """The GLM-OCR SDK's environment."""
+    return _environment("glmocr")
 
 
 SCHEMA_PATH = (
