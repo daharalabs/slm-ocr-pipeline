@@ -154,13 +154,16 @@ def _waiting(name: str) -> str | None:
     return None
 
 
-# Public images, one of each upstream, that the local registry does not hold.
+# Public images that the local registry does not hold: one of each mirrored
+# upstream, and one of each of two registries that are not mirrored.
 @pytest.mark.parametrize(
     ("name", "image"),
     [
         ("absent-docker", "docker.io/valkey/valkey:9.2.1"),
         ("absent-ghcr", "ghcr.io/kedacore/keda:2.20.0"),
         ("absent-quay", "quay.io/prometheus/prometheus:v3.16.0"),
+        ("absent-k8s", "registry.k8s.io/pause:3.8"),
+        ("absent-ecr", "public.ecr.aws/docker/library/busybox:1.36.1"),
     ],
 )
 def test_an_image_the_registry_does_not_hold_is_pulled_from_nowhere(
@@ -172,8 +175,9 @@ def test_an_image_the_registry_does_not_hold_is_pulled_from_nowhere(
     apply(pod(name, image))
     message = wait_until(f"{image} to fail", lambda: _waiting(name))
     assert "not found" in message or "Back-off" in message
-    # The node's containerd asked the local registry in the upstream's place, and
+    # The node's containerd asked a local registry in the upstream's place, and
     # was answered 404.
-    log = registries.docker("logs", "--tail", "500", registries.container(upstream))
+    asked = registries.container(registries.mirror(upstream))
+    log = registries.docker("logs", "--tail", "500", asked)
     request = f'"HEAD /v2/{repository}/manifests/{tag}?ns={upstream} HTTP/1.1" 404 '
     assert request in log

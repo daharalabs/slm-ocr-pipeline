@@ -1,7 +1,9 @@
-# A volume of 4 x the maxmemory of 13 GiB (C97), and memory to rewrite the
-# append-only file in: about 1.85 x maxmemory, where the largest peak measured on
-# kind was 1.53 x (docs/kubernetes.md, "Measurements"). The class is the
-# cluster's to name.
+# A volume of 8 x the maxmemory of 13 GiB: C97 asks for at least 4 x, which holds
+# only while the store is written well below the speed the volume rewrites its
+# file at, and production's job store may be written faster than that. And memory
+# to rewrite the append-only file in, about 1.85 x maxmemory, where the largest
+# peak measured on kind was 1.53 x (docs/kubernetes.md, "Sizing"). The storage
+# class is the cluster's to name.
 - op: add
   path: /spec/volumeClaimTemplates/0/spec/storageClassName
   value: replace-with-a-storage-class
@@ -9,7 +11,7 @@
   path: /spec/volumeClaimTemplates/0/spec/resources
   value:
     requests:
-      storage: 52Gi
+      storage: 104Gi
 - op: add
   path: /spec/template/spec/containers/0/resources
   value:

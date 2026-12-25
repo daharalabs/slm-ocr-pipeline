@@ -73,7 +73,7 @@ The platform, from [`platform/kind/`](../deploy/kubernetes/platform/kind/): KEDA
 
 ### The local registry
 
-`kind load` does not work with images pinned by digest, so the nodes pull third-party images from registries on this machine. `just kind-up` runs one CNCF Distribution registry for each upstream, Docker Hub, GitHub's and Quay's, each published on 127.0.0.1 only and attached to the cluster's Docker network, and copies into them, with `docker buildx imagetools create`, every image the manifests name: the whole multi-platform index, under its own digest. Each node's containerd is told, in a `hosts.toml` per upstream, to pull from the local registry and from nothing else, so an image it does not hold fails with `ErrImagePull` and is never pulled from a public registry.
+`kind load` does not work with images pinned by digest, so the nodes pull third-party images from registries on this machine. `just kind-up` runs one CNCF Distribution registry for each upstream, Docker Hub, GitHub's and Quay's, each published on 127.0.0.1 only and attached to the cluster's Docker network, and copies into them, with `docker buildx imagetools create`, every image the manifests name: the whole multi-platform index, under its own digest. Each node's containerd is told, in a `hosts.toml` per upstream, to pull from that upstream's local registry and from nothing else. A `_default/hosts.toml` does the same for every registry that is not mirrored, naming Docker Hub's local registry in its place; without it, containerd goes to such a registry on the internet. So an image the local registries do not hold fails with `ErrImagePull` and is never pulled from a public registry. kind's own images are in its node image and are not pulled.
 
 The registries keep what they hold in volumes, so that a machine fetches each image once; `just kind-down --all` removes them.
 
@@ -95,7 +95,7 @@ The default user is off. Each program has a user of its own, with only the comma
 | `worker` | The [worker](worker.md) | What its [scripts and loop](job-store.md#what-a-worker-does) call, on every key of the prefix |
 | `keda` | The autoscaler | `PING` and the job stream's length |
 | `probe` | The readiness probe | `PING` |
-| `inspect` | Operators and the tests | Read the store, the server's configuration and the commands it refused (`ACL LOG`) |
+| `inspect` | Operators and the tests | Read the store, the server's configuration and the commands it refused (`ACL LOG`), and clear that record (`ACL LOG RESET`) |
 
 `CLIENT SETINFO`, which client libraries send when they connect, is allowed to all but `probe`, so that `ACL LOG` holds only real refusals. A deployment with another `API_KEY_PREFIX` and `WORKER_KEY_PREFIX` changes the key patterns with them.
 
@@ -125,13 +125,13 @@ The default user is off. Each program has a user of its own, with only the comma
 | The margin needed | 100 MiB | 2,640 MiB |
 | `maxmemory` | 512 MiB, a margin of 102.4 MiB | 13 GiB, a margin of 2,662 MiB |
 | Container memory limit | 1 GiB | 24 GiB |
-| Volume claim | 2 GiB | 52 GiB |
+| Volume claim | 2 GiB, 4 × `maxmemory` | 104 GiB, 8 × `maxmemory` |
 
 **The container's memory limit** is above `maxmemory` by what a rewrite of the append-only file takes: the server forks, and every page it writes while the fork runs is copied. The largest peak of anonymous memory [measured](#measurements) was 1.53 × `maxmemory`, writing as fast as the server takes it; the production limit, 24 GiB, is 1.85 ×.
 
-**The volume** holds every write since the last rewrite, deleted documents included. Valkey rewrites the file when it has doubled, writing a new base file beside the old base and increments, and what is written while it rewrites goes to a new increment. With *M* the data held, at most `maxmemory`, and *W* the writes during one rewrite, the peak is about 3 × (*M* + *W*): the old base and increments, up to 2 × (*M* + *W*), and the new base and increment. So the claim, at least 4 × `maxmemory`, which a test checks, holds while the writes during a rewrite stay under a third of `maxmemory`, that is, while the store is written at under a third of the speed the volume rewrites it.
+**The volume** holds every write since the last rewrite, deleted documents included. Valkey rewrites the file when it has doubled, writing a new base file beside the old base and increments, and what is written while it rewrites goes to a new increment. With *M* the data held, at most `maxmemory`, and *W* the writes during one rewrite, the peak is about 3 × (*M* + *W*): the old base and increments, up to 2 × (*M* + *W*), and the new base and increment. So a claim of 4 × `maxmemory` holds while the writes during a rewrite stay under a third of `maxmemory`, and one of 8 × while they stay under five thirds of it. A rewrite takes as long as the volume takes to write the data, so what rate of writes a claim holds depends on the volume's speed, which on a cloud volume may be lower than on the hosts measured. Every claim is at least 4 × `maxmemory`, which a test checks.
 
-The job store is written far slower than that: a document and a result for each job, so at most the rate jobs finish at times about 26 MiB, and the API's limit on unfinished jobs bounds a burst of documents. Faster writes go past the claim: on [the measured](#measurements) hosts the peak was within it at 50 MiB/s, and over it at 88 MiB/s on the slower disk. A deployment that may write that fast should grow the claim.
+**How fast the store may be written.** Nothing configured bounds the rate at which jobs finish. Calculated, not measured: a document may be 10 MiB, [production allows 20 workers](../plans/milestone-09-kubernetes.md#choices-this-breakdown-assumes), and the shortest job costs about a parse process's start with one layout run, 1.0 s to 2.4 s in [What a parse takes](worker.md#what-a-parse-takes): about **80 to 200 MiB/s of documents alone**, and the API bounds it no lower. On [the measured](#measurements) hosts a claim of 4 × held at up to 50 MiB/s and was passed at 88 MiB/s on the slower disk, so **production claims 8 ×** (104 GiB), which no run passed, writing as fast as the server takes it included (at most 7.6 ×). kind claims 4 ×, as its write rates are tiny. Passing a claim also takes a store that holds much data at the time, as a document is deleted when its job finishes.
 
 **A full volume.** With `appendfsync always`, a write to the append-only file that fails stops the server: Valkey cannot take back a reply that may be on its way. Its pod restarts until there is room, and meanwhile the API answers new submissions that the job store is unavailable. Watch the volume's use, and grow the claim, on a storage class that allows it, before it fills.
 
@@ -142,7 +142,7 @@ Taken with `just kind-up`, `just kind-secrets`, `just kind-deploy` and `just kin
 - **Mac:** an Apple M6 MacBook with 32 GB (macOS 27.2.1), in Docker Desktop 29.9.3's virtual machine with 12 CPUs and 7.75 GiB (containerd image store).
 - **CI:** GitHub's `ubuntu-24.04` runner with 4 CPUs and 16 GB, Docker 28.0.4 (classic image store), [run of pull request #154](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51775465879/job/160062456000).
 
-A cloud block volume fsyncs and rewrites differently, so these are figures for kind, not for a production disk. `just kind-measure` prints the same tables on any host, and CI's `kubernetes` job prints its runner's in its log.
+A cloud block volume fsyncs and rewrites differently, so these are figures for kind, not for a production disk. `just kind-measure` prints the same tables on any host, and CI's `kubernetes` job prints its runner's in its log when it [measures](#in-ci).
 
 **A submission's latency**, as the API's writes: `SET` of the document, then `HSET`, `EXPIRE` and `XADD` in one `MULTI`/`EXEC`, run as the user `api` by `valkey-benchmark` with one client from a pod on the server's node, through the Service. 1,000 submissions for each row, in two rounds; milliseconds, the mean of the rounds' percentiles (max: the worst).
 
@@ -196,4 +196,6 @@ Every digest is that of the multi-platform index, so it names the same image on 
 
 ## In CI
 
-The `kubernetes` job of [`ci.yml`](../.github/workflows/ci.yml), which `ci-ok` requires, runs `just kind-up`, `just kind-secrets`, `just kind-deploy`, `just kind-test` and `just kind-measure` on GitHub's runner, and prints every pod's state and logs when one fails. The tests of the rendered manifests run in the Python job.
+The `kubernetes` job of [`ci.yml`](../.github/workflows/ci.yml), which `ci-ok` requires, runs `just kind-up`, `just kind-secrets`, `just kind-deploy` and `just kind-test` on GitHub's runner, and prints every pod's state and logs when one fails. The tests of the rendered manifests run in the Python job.
+
+The measurements take most of the job's time and their figures are [recorded here](#measurements), so it runs `just kind-measure` only when the job store's configuration or the code that measures it changes against the base (the files listed in the workflow's `MEASURED`), or when the workflow is started by hand (`workflow_dispatch`).

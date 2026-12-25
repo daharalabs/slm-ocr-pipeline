@@ -2,6 +2,8 @@
 No cluster: CI's Python job runs these."""
 
 import re
+import shutil
+import subprocess
 from fractions import Fraction
 from pathlib import Path
 
@@ -100,7 +102,7 @@ def test_memory_holds_c99s_arithmetic(overlay: Manifests) -> None:
 
 @pytest.mark.parametrize(
     ("name", "maxmemory", "claim"),
-    [("kind", 512 * 1024**2, 2 * 1024**3), ("production", 13 * 1024**3, 52 * 1024**3)],
+    [("kind", 512 * 1024**2, 2 * 1024**3), ("production", 13 * 1024**3, 104 * 1024**3)],
 )
 def test_the_volume_has_room_for_a_rewrite(
     rendered: dict[str, Manifests], name: str, maxmemory: int, claim: int
@@ -143,6 +145,20 @@ def test_the_production_overlay_holds_no_secret(
 
 
 def test_no_secret_file_is_tracked_by_git() -> None:
+    secrets = "deploy/kubernetes/overlays/kind/secrets"
+    git = shutil.which("git")
+    assert git
+    tracked = subprocess.run(  # noqa: S603 - no shell
+        [git, "ls-files", "--", secrets],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert tracked == [f"{secrets}/.gitignore"]
+
+
+def test_git_ignores_every_new_secret_file() -> None:
     ignore = (ROOT / "deploy/kubernetes/overlays/kind/secrets/.gitignore").read_text(
         encoding="utf-8"
     )

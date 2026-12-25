@@ -1,5 +1,6 @@
 """``just kind-up``, ``just kind-deploy`` and ``just kind-down``."""
 
+import itertools
 import json
 import re
 import shutil
@@ -26,6 +27,25 @@ CONFIG = DEPLOY / "kind" / "cluster.yaml"
 GPUS = 2
 GPU_TAINT = "nvidia.com/gpu=present:NoSchedule"
 _RELOADER = "--prometheus-config-reloader="
+# How a password is among kubectl's arguments: the variable that valkey-cli reads,
+# and valkey-benchmark's flag.
+_AUTH_VARIABLE = "VALKEYCLI_AUTH="
+_AUTH_FLAG = "-a"
+
+
+def _redacted(text: str, arguments: tuple[str, ...]) -> str:
+    """``text`` without the passwords among ``arguments``."""
+    passwords = [
+        argument.removeprefix(_AUTH_VARIABLE)
+        for argument in arguments
+        if argument.startswith(_AUTH_VARIABLE)
+    ]
+    passwords += [
+        value for flag, value in itertools.pairwise(arguments) if flag == _AUTH_FLAG
+    ]
+    for password in filter(None, passwords):
+        text = text.replace(password, "[redacted]")
+    return text
 
 
 def kubectl(
@@ -34,7 +54,8 @@ def kubectl(
     check: bool = True,
     timeout: float = 600,
 ) -> subprocess.CompletedProcess[str]:
-    """``kubectl`` against the kind cluster, and nothing else."""
+    """``kubectl`` against the kind cluster, and nothing else. An error of it
+    leaves out the passwords among ``arguments``."""
     command = [
         str(tools.kubectl()),
         "--kubeconfig",
@@ -43,16 +64,22 @@ def kubectl(
         CONTEXT,
         *arguments,
     ]
-    ran = subprocess.run(  # noqa: S603 - no shell
-        command,
-        input=stdin,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
+    try:
+        ran = subprocess.run(  # noqa: S603 - no shell
+            command,
+            input=stdin,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        # Its message holds the command, so it is raised again without it.
+        shown = _redacted(" ".join(command), arguments)
+        raise subprocess.TimeoutExpired(shown, timeout) from None
     if check and ran.returncode != 0:
-        raise RuntimeError(f"kubectl {' '.join(arguments)} failed:\n{ran.stderr}")
+        failure = f"kubectl {' '.join(arguments)} failed:\n{ran.stderr}"
+        raise RuntimeError(_redacted(failure, arguments))
     return ran
 
 
@@ -138,8 +165,8 @@ def nodes() -> list[str]:
 def _mirror_registries() -> None:
     registries.connect("kind")
     for node in nodes():
-        for upstream in registries.UPSTREAMS:
-            directory = f"/etc/containerd/certs.d/{upstream}"
+        for name, hosts in registries.node_hosts().items():
+            directory = f"/etc/containerd/certs.d/{name}"
             registries.docker(
                 "exec",
                 "--interactive",
@@ -147,7 +174,7 @@ def _mirror_registries() -> None:
                 "sh",
                 "-c",
                 f"mkdir -p {directory} && cat > {directory}/hosts.toml",
-                stdin=registries.hosts_toml(upstream),
+                stdin=hosts,
             )
 
 

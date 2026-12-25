@@ -19,5 +19,6 @@ user keda on #${keda} resetchannels %R~slm-ocr:jobs -@all +ping +xlen +client|se
 user probe on #${probe} resetchannels -@all +ping
 #
 # inspect: operators and the tests, which read the store, the server's
-# configuration and the commands it has refused.
+# configuration and the commands it has refused. It writes nothing but that last
+# record: +acl|log lets it clear it too (ACL LOG RESET), as the tests do.
 user inspect on #${inspect} resetchannels %R~slm-ocr:* -@all +ping +info +exists +type +ttl +pttl +strlen +get +hget +hgetall +xlen +xrange +xrevrange +xpending +xinfo|stream +xinfo|groups +xinfo|consumers +config|get +acl|log +client|setinfo

@@ -33,6 +33,31 @@ BENCH = "job-store-bench"
 _SUBMISSIONS = 1000
 _ROUNDS = 2
 _SIZES = {"100 KiB": 100 * 1024, "1 MiB": 1024 * 1024}
+# A submission's second round trip: the job's record and its stream entry in one
+# MULTI/EXEC. valkey-benchmark takes ";" between commands and counts each of
+# them towards -n.
+_RECORD_AND_ENTRY = (
+    "MULTI",
+    ";",
+    "HSET",
+    "slm-ocr:job:measure-__rand_1st__",
+    "status",
+    "queued",
+    "created_at",
+    "2026-12-25T00:00:00.000Z",
+    ";",
+    "EXPIRE",
+    "slm-ocr:job:measure-__rand_1st__",
+    "600",
+    ";",
+    "XADD",
+    "slm-ocr:jobs",
+    "*",
+    "job_id",
+    "measure-__rand_1st__",
+    ";",
+    "EXEC",
+)
 # Documents of just under 1 MiB, which the server's allocator keeps in 1 MiB, and
 # enough keys of them to fill the server to near its maxmemory.
 _LOAD_SIZE = 1048500
@@ -279,12 +304,16 @@ class Latency:
         return cls(values["p50"], values["p95"], values["p99"], values["max"])
 
 
-def _submission(size: int) -> tuple[Latency, Latency]:
-    """The latency of each of a submission's two round trips."""
-    one_client = ["-c", "1", "-n", str(_SUBMISSIONS // _ROUNDS)]
+def submission(size: int) -> tuple[Latency, Latency]:
+    """The latency of each of a submission's two round trips, over one round's
+    submissions to a job store that holds no job yet."""
+    submissions = _SUBMISSIONS // _ROUNDS
     # Documents of 100 keys, so that they stay within maxmemory.
     document = _benchmark(
-        *one_client,
+        "-c",
+        "1",
+        "-n",
+        str(submissions),
         "-r",
         "100",
         "-d",
@@ -296,30 +325,18 @@ def _submission(size: int) -> tuple[Latency, Latency]:
         "600",
     )
     queued = _benchmark(
-        *one_client,
+        "-c",
+        "1",
+        "-n",
+        str(submissions * (_RECORD_AND_ENTRY.count(";") + 1)),
         "-r",
         "1000000000",
-        "MULTI",
-        ";",
-        "HSET",
-        "slm-ocr:job:measure-__rand_1st__",
-        "status",
-        "queued",
-        "created_at",
-        "2026-12-25T00:00:00.000Z",
-        ";",
-        "EXPIRE",
-        "slm-ocr:job:measure-__rand_1st__",
-        "600",
-        ";",
-        "XADD",
-        "slm-ocr:jobs",
-        "*",
-        "job_id",
-        "measure-__rand_1st__",
-        ";",
-        "EXEC",
+        *_RECORD_AND_ENTRY,
     )
+    # The stream has an entry for each transaction that ran.
+    entries = int(_cli("inspect", "XLEN", "slm-ocr:jobs"))
+    if entries != submissions:
+        raise RuntimeError(f"the round queued {entries} jobs, not {submissions}")
     return Latency.parse(document), Latency.parse(queued)
 
 
@@ -341,7 +358,7 @@ def _latencies() -> None:
                     found = _cli("inspect", "CONFIG", "GET", "appendfsync").split()
                     if found != ["appendfsync", setting]:
                         raise RuntimeError(f"the server has {found}, not {setting}")
-                    results.setdefault((setting, label), []).append(_submission(size))
+                    results.setdefault((setting, label), []).append(submission(size))
     finally:
         _configure(name, original)
         _restart()

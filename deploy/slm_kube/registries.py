@@ -1,8 +1,8 @@
 """The local registries of C109: one CNCF Distribution container for each
 upstream the cluster pulls from, published on 127.0.0.1 only, holding every
 third-party image of the manifests under its own digest. Each node's containerd
-reads ``hosts.toml`` files naming them in place of the upstreams, with nothing to
-fall back to."""
+reads ``hosts.toml`` files naming them in place of the upstreams, and one of them
+in place of every other registry, with nothing to fall back to."""
 
 import json
 import shutil
@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from slm_kube import pins
 
 UPSTREAMS = ("docker.io", "ghcr.io", "quay.io")
+# containerd's directory for every registry that has no directory of its own.
+DEFAULT_HOSTS = "_default"
 _MANIFEST_TYPES = ", ".join(
     [
         "application/vnd.oci.image.index.v1+json",
@@ -180,6 +182,22 @@ def hosts_toml(upstream: str) -> str:
     with no upstream to fall back to."""
     url = f"http://{container(upstream)}:5000"
     return f'server = "{url}"\n\n[host."{url}"]\n  capabilities = ["pull", "resolve"]\n'
+
+
+def mirror(registry: str) -> str:
+    """The upstream whose local registry is asked in the place of ``registry``:
+    its own, or Docker Hub's for a registry that is not mirrored, so that an image
+    from there fails instead of being pulled from the internet."""
+    return registry if registry in UPSTREAMS else UPSTREAMS[0]
+
+
+def node_hosts() -> dict[str, str]:
+    """Each directory of containerd's ``certs.d`` on a node, and its
+    ``hosts.toml``."""
+    return {
+        directory: hosts_toml(mirror(directory))
+        for directory in (*UPSTREAMS, DEFAULT_HOSTS)
+    }
 
 
 def connect(network: str) -> None:
