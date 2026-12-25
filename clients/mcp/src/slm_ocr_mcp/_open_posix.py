@@ -23,6 +23,12 @@ if sys.platform != "win32":  # pragma: no branch
         def __init__(self, root: Path) -> None:
             self._root = os.open(root, _DIRECTORY)
 
+        @staticmethod
+        def identity(status: os.stat_result) -> tuple[int, ...]:
+            """What the name before the open and the open file must agree on: the
+            file, and its change time, which linking and unlinking move."""
+            return (status.st_dev, status.st_ino, status.st_ctime_ns)
+
         def open(
             self, resolved: Path, parts: tuple[str, ...]
         ) -> tuple[int, os.stat_result]:

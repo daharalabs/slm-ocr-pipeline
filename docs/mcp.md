@@ -101,7 +101,7 @@ Keep a key file and the configuration outside the workspace: an agent that can r
 - A path cannot be raced out of the workspace. On Linux and macOS the file is opened from the workspace's own directory, one component at a time, following no link. On Windows the opened file is refused unless its final path is inside the workspace.
 - Only a regular file is read: a directory, a FIFO and a device are refused.
 - A file with **more than one hard link is refused**, even when its other names are inside the workspace: one of them could be outside, and they cannot be found cheaply. Copy the file into the workspace.
-- Links are counted on the name before it is opened and on the open file, which must be the same file with the same change time, so removing the name after the open does not pass a hard link. A file that changes in that moment is refused too.
+- Links are counted on the name before it is opened and on the open file, which must be the same file (on Linux and macOS, with the same change time), so removing the name after the open does not pass a hard link. A file that changes in that moment is refused too.
 - **A narrow window remains on Linux and macOS**, against a process that races the call. The system looks a name up before it reads the link count, so a hard link removed between the two is counted as a lone file. To pass, a process has to hit that moment, link the name again before the open and remove it again before the check, without the file's change time differing, which the clock for file times may allow: many Linux systems step it only every few milliseconds. On Windows the last step cannot happen, as a name of the open file cannot be removed.
 
 ## Limits

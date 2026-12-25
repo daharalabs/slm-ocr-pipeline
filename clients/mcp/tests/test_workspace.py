@@ -186,7 +186,7 @@ def test_a_hard_link_put_at_the_name_as_it_is_opened_is_refused(
     assert not spare.exists()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps no change time")
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows' names stay, open")
 def test_a_file_given_another_name_and_losing_it_as_it_is_read_is_refused(
     layout: Layout,
 ) -> None:

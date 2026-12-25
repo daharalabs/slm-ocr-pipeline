@@ -83,6 +83,14 @@ if sys.platform == "win32":  # pragma: no branch
         def __init__(self, root: Path) -> None:
             self._prefix = _final_path_of_directory(root).rstrip("\\") + "\\"
 
+        @staticmethod
+        def identity(status: os.stat_result) -> tuple[int, ...]:
+            """What the name before the open and the open file must agree on: the
+            file. Not its change time, which Python 3.12 does not read alike from
+            a name and a handle, and which is not needed: a name of the open file
+            cannot be removed."""
+            return (status.st_dev, status.st_ino)
+
         def open(
             self, resolved: Path, parts: tuple[str, ...]
         ) -> tuple[int, os.stat_result]:

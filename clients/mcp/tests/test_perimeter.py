@@ -913,4 +913,6 @@ def test_a_credential_in_a_path_is_not_returned_when_the_path_is_shown_escaped(
 
     [result] = call(env, {"file_path": f"{AWKWARD}\n.pdf"}).results
 
-    assert error(result) == r"'[redacted]\n.pdf': no such file in the workspace"
+    # Windows says why it takes no file by such a name; POSIX, that none is there.
+    assert error(result).startswith(r"'[redacted]\n.pdf'")
+    assert "canary" not in error(result)

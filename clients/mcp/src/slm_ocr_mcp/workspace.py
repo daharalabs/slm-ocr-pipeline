@@ -145,12 +145,8 @@ class Workspace:
             )
         # The name must have held this file, unchanged since. The system reads a
         # name and then its count, so a name removed between the two is counted
-        # as a lone one; linking and unlinking change the file's change time.
-        if (named.st_dev, named.st_ino, named.st_ctime_ns) != (
-            status.st_dev,
-            status.st_ino,
-            status.st_ctime_ns,
-        ):
+        # as a lone one; on POSIX what is compared tells of a link or an unlink.
+        if Opener.identity(named) != Opener.identity(status):
             raise RefusedError(f"{shown} changed while it was being opened: try again")
         too_large = f"{shown} is over the limit of {DOCUMENT_LIMIT} bytes"
         if status.st_size > DOCUMENT_LIMIT:
