@@ -57,6 +57,7 @@ class _Page(HTMLParser):
         super().__init__()
         self.loads: list[str] = []
         self.fetches_repository_facts = False
+        self.draws_mermaid = False
         self._in_style = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -65,6 +66,10 @@ class _Page(HTMLParser):
         self.loads += _in_css(values.get("style", ""))
         if values.get("data-md-component") == "source":
             self.fetches_repository_facts = True
+        # The theme's script draws these with Mermaid, which it fetches from
+        # unpkg.com when the page is read.
+        if "mermaid" in values.get("class", "").split():
+            self.draws_mermaid = True
         if tag == "link" and set(values.get("rel", "").split()) <= _NAMES_A_PAGE:
             return
         for name in _LOADS.get(tag, ()):
@@ -100,7 +105,9 @@ def _problem(site: Path, page: Path, loaded: str, base_path: str) -> str | None:
         target = site / path.removeprefix(base_path)
     else:
         target = page.parent / path
-    if target.is_file():
+    # The site is built inside the checkout: a path with a `..` too many reaches
+    # a file on disk that is not published.
+    if target.is_file() and target.resolve().is_relative_to(site.resolve()):
         return None
     return f"{name} loads {loaded}, which the site does not hold"
 
@@ -119,6 +126,12 @@ def check_site(site: Path, base_path: str) -> list[str]:
                     f"{page.relative_to(site).as_posix()} fetches repository facts "
                     'from GitHub at run time (data-md-component="source"; remove '
                     "repo_url)"
+                )
+            if parsed.draws_mermaid:
+                problems.append(
+                    f"{page.relative_to(site).as_posix()} has a Mermaid diagram, "
+                    "which the theme draws with a script from unpkg.com "
+                    '(class="mermaid")'
                 )
         elif page.suffix == ".css":
             loads = _in_css(page.read_text(encoding="utf-8"))

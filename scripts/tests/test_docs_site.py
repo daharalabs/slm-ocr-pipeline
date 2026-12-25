@@ -174,6 +174,26 @@ def test_a_local_load_that_is_not_in_the_site_is_found(tmp_path: Path) -> None:
     ]
 
 
+def test_a_local_load_that_climbs_out_of_the_site_is_found(tmp_path: Path) -> None:
+    # The site is built inside the checkout, so one `..` too many reaches the
+    # source file, which is on disk and will not be published.
+    a_site(tmp_path, {"GLOSSARY.md": "# Glossary", "assets/here.svg": "<svg/>"})
+    site = a_site(
+        tmp_path / "site",
+        {
+            "page.html": '<img src="../assets/here.svg">',
+            "adr/page.html": '<img src="../../GLOSSARY.md">'
+            f'<img src="{BASE_PATH}../GLOSSARY.md">',
+        },
+    )
+
+    assert docs_site.check_site(site, BASE_PATH) == [
+        "adr/page.html loads ../../GLOSSARY.md, which the site does not hold",
+        f"adr/page.html loads {BASE_PATH}../GLOSSARY.md, which the site does not hold",
+        "page.html loads ../assets/here.svg, which the site does not hold",
+    ]
+
+
 def test_the_theme_fetching_repository_facts_is_found(tmp_path: Path) -> None:
     # Material fetches stars and forks from api.github.com for this element,
     # which `repo_url` in mkdocs.yml adds.
@@ -188,4 +208,18 @@ def test_the_theme_fetching_repository_facts_is_found(tmp_path: Path) -> None:
     assert docs_site.check_site(site, BASE_PATH) == [
         "page.html fetches repository facts from GitHub at run time "
         '(data-md-component="source"; remove repo_url)'
+    ]
+
+
+def test_a_mermaid_diagram_is_found(tmp_path: Path) -> None:
+    # The theme's script draws it with a script it fetches from unpkg.com, which
+    # no `src` in the built page names.
+    site = a_site(
+        tmp_path,
+        {"page.html": '<pre class="mermaid"><code>graph LR; a-->b</code></pre>'},
+    )
+
+    assert docs_site.check_site(site, BASE_PATH) == [
+        "page.html has a Mermaid diagram, which the theme draws with a script "
+        'from unpkg.com (class="mermaid")'
     ]
