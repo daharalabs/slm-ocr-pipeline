@@ -11,7 +11,8 @@ read before the opened file has passed its checks.
 import os
 import stat
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path, PurePath
 
 from slm_ocr_mcp.refusal import RefusedError
@@ -32,6 +33,21 @@ _SIGNATURES = (b"%PDF-", b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")
 def _shown(file_path: str) -> str:
     """The path as it was given, with what would not print made visible."""
     return file_path if file_path.isprintable() else repr(file_path)
+
+
+@contextmanager
+def _refusing(shown: str) -> Generator[None]:
+    """Turn what the system says of a path into a refusal of it."""
+    try:
+        yield
+    except FileNotFoundError:
+        raise RefusedError(f"{shown}: no such file in the workspace") from None
+    except (OSError, ValueError) as error:
+        # The error's own text would name the path the workspace was opened at,
+        # so only the reason is kept. A ``ValueError`` is a name that the system
+        # takes no file by.
+        why = error.strerror if isinstance(error, OSError) else "not a file name"
+        raise RefusedError(f"{shown} could not be opened: {why}") from None
 
 
 class Workspace:
@@ -70,10 +86,16 @@ class Workspace:
         """
         shown = _shown(file_path)
         self._check_name(file_path, shown)
-        resolved = self._resolve(file_path, shown)
+        with _refusing(shown):
+            resolved = Path(os.path.realpath(self.root / file_path))
+        if not resolved.is_relative_to(self.root):
+            raise RefusedError(f"{shown} is outside the workspace")
         if self._before_open is not None:
             self._before_open(resolved)
-        descriptor = self._open(resolved, shown)
+        with _refusing(shown):
+            descriptor = self._opener.open(
+                resolved, resolved.relative_to(self.root).parts
+            )
         try:
             data = self._read_checked(descriptor, resolved, shown)
         finally:
@@ -96,27 +118,6 @@ class Workspace:
         # A NUL byte, and on Windows the colon of an alternate data stream.
         if any(character in file_path for character in Opener.FORBIDDEN):
             raise RefusedError(f"{shown} has a character that a file name cannot")
-
-    def _resolve(self, file_path: str, shown: str) -> Path:
-        try:
-            resolved = Path(os.path.realpath(self.root / file_path))
-        except (OSError, ValueError):
-            raise RefusedError(f"{shown} cannot be resolved") from None
-        if not resolved.is_relative_to(self.root):
-            raise RefusedError(f"{shown} is outside the workspace")
-        return resolved
-
-    def _open(self, resolved: Path, shown: str) -> int:
-        try:
-            return self._opener.open(resolved, resolved.relative_to(self.root).parts)
-        except FileNotFoundError:
-            raise RefusedError(f"{shown}: no such file in the workspace") from None
-        except OSError as error:
-            # The error's own text would name the path the workspace was opened
-            # at, so only the reason is kept.
-            raise RefusedError(
-                f"{shown} could not be opened: {error.strerror}"
-            ) from None
 
     def _read_checked(self, descriptor: int, resolved: Path, shown: str) -> bytes:
         status = os.fstat(descriptor)

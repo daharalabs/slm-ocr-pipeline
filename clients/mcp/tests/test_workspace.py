@@ -1,6 +1,7 @@
 """Confinement to the workspace (C139), and the size and type checks (C140)."""
 
 import os
+import stat
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -150,6 +151,28 @@ def test_a_path_that_does_not_print_is_shown_escaped(layout: Layout) -> None:
 
     assert "\n" not in message
     assert r"'one\ntwo.pdf'" in message
+
+
+def test_a_file_the_system_calls_a_device_is_refused(
+    layout: Layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Windows lets no device be in a folder, so the system's answer stands in.
+    def device(descriptor: int) -> os.stat_result:
+        return os.stat_result((stat.S_IFCHR, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+
+    monkeypatch.setattr(os, "fstat", device)
+
+    with pytest.raises(RefusedError, match=r"^inside\.pdf is not a regular file$"):
+        read(layout, "inside.pdf")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' opener")
+def test_a_folder_that_windows_cannot_open_is_an_error(tmp_path: Path) -> None:
+    if sys.platform == "win32":
+        from slm_ocr_mcp._open_windows import Opener
+
+        with pytest.raises(OSError, match="cannot find"):
+            Opener(tmp_path / "none")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no FIFO here")
