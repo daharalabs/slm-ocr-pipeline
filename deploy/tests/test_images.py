@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Generator
 from io import BytesIO
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -21,6 +22,13 @@ import images
 ROOT = Path(__file__).resolve().parents[2]
 DOCUMENT = ROOT / "contracts" / "examples" / "documents" / "one-page.pdf"
 SITE_PACKAGES = "opt/venv/lib/python3.12/site-packages"
+STANDARD_LIBRARY = "usr/local/lib/python3.12"
+
+# The program each image starts.
+ENTRYPOINTS = {
+    images.API: ["/usr/local/bin/slm-ocr-api"],
+    images.WORKER: ["/opt/venv/bin/slm-ocr-worker"],
+}
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("SLM_OCR_TEST_IMAGES"),
@@ -82,6 +90,12 @@ def _run(
     )
 
 
+def _config(name: str) -> dict[str, Any]:
+    """What a container of the image ``name`` starts with."""
+    inspected = _docker("image", "inspect", images.reference(name)).stdout
+    return json.loads(inspected)[0]["Config"]
+
+
 def _files(image: str) -> set[str]:
     """Every path, but for directories, in a container of ``image``."""
     container = f"slm-ocr-test-{uuid.uuid4().hex[:12]}"
@@ -103,12 +117,25 @@ def _base(name: str) -> str:
 
 @pytest.mark.parametrize("name", images.DOCKERFILES)
 def test_the_image_runs_as_10001(name: str) -> None:
-    inspected = _docker("image", "inspect", images.reference(name)).stdout
-    assert json.loads(inspected)[0]["Config"]["User"] == "10001:10001"
+    assert _config(name)["User"] == "10001:10001"
 
     who = _run(name, "python", "-c", "import os; print(os.getuid(), os.getgid())")
 
     assert who.stdout.split() == [b"10001", b"10001"]
+
+
+@pytest.mark.parametrize("name", images.DOCKERFILES)
+def test_the_image_starts_its_program_with_no_shell_before_it(name: str) -> None:
+    # The exec form: the program is process 1, so SIGTERM reaches it.
+    assert _config(name)["Entrypoint"] == ENTRYPOINTS[name]
+
+
+@pytest.mark.parametrize("name", images.DOCKERFILES)
+def test_the_image_turns_telemetry_off_and_writes_no_bytecode(name: str) -> None:
+    environment = _config(name)["Env"]
+
+    assert "ORT_DISABLE_TELEMETRY=1" in environment
+    assert "PYTHONDONTWRITEBYTECODE=1" in environment
 
 
 @pytest.mark.parametrize("name", images.DOCKERFILES)
@@ -117,7 +144,7 @@ def test_the_image_adds_the_programs_and_nothing_of_the_tree(name: str) -> None:
     stdlib_bytecode = {
         path
         for path in added
-        if path.startswith("usr/local/lib/python3.12/") and "/__pycache__/" in path
+        if path.startswith(f"{STANDARD_LIBRARY}/") and "/__pycache__/" in path
     }
     weights = {path for path in added if path.startswith("opt/models/")}
     environment = {path for path in added if path.startswith("opt/venv/")}
@@ -151,22 +178,39 @@ def test_the_image_adds_the_programs_and_nothing_of_the_tree(name: str) -> None:
     assert installed == sources
 
 
-@pytest.mark.parametrize("name", images.DOCKERFILES)
-def test_the_environment_holds_the_bytecode_of_every_module(name: str) -> None:
+def _modules_without_bytecode(name: str, *directories: str) -> tuple[int, list[str]]:
+    """How many modules the image ``name`` holds under ``directories``, and
+    those of them with no compiled bytecode."""
     listing = (
         "import importlib.util, json, pathlib, sys\n"
-        "site = pathlib.Path(sys.argv[1])\n"
-        "sources = [p for package in sys.argv[2:]"
-        " for p in (site / package).rglob('*.py')]\n"
+        "sources = [p for directory in sys.argv[1:]"
+        " for p in pathlib.Path(directory).rglob('*.py')]\n"
         "missing = [str(p) for p in sources if not pathlib.Path("
         "importlib.util.cache_from_source(str(p))).is_file()]\n"
         "print(json.dumps([len(sources), missing]))"
     )
 
-    ran = _run(name, "python", "-c", listing, f"/{SITE_PACKAGES}", *PACKAGES[name])
+    ran = _run(name, "python", "-c", listing, *directories)
 
     modules, missing = json.loads(ran.stdout)
+    return modules, missing
+
+
+@pytest.mark.parametrize("name", images.DOCKERFILES)
+def test_the_environment_holds_the_bytecode_of_every_module(name: str) -> None:
+    packages = [f"/{SITE_PACKAGES}/{package}" for package in PACKAGES[name]]
+
+    modules, missing = _modules_without_bytecode(name, *packages)
+
     assert modules > 20
+    assert missing == []
+
+
+@pytest.mark.parametrize("name", images.DOCKERFILES)
+def test_the_standard_library_holds_the_bytecode_of_every_module(name: str) -> None:
+    modules, missing = _modules_without_bytecode(name, f"/{STANDARD_LIBRARY}")
+
+    assert modules > 500
     assert missing == []
 
 
@@ -189,7 +233,7 @@ def test_the_checker_is_on_path_and_loads_compiled_bytecode_alone() -> None:
     print("\n".join(sorted(loaded)))
     assert [path for path in loaded if not path.endswith(".pyc")] == []
     assert any("/slm_ocr/pipeline/__pycache__/documents." in path for path in loaded)
-    assert any("/usr/local/lib/python3.12/" in path for path in loaded)
+    assert any(f"/{STANDARD_LIBRARY}/" in path for path in loaded)
 
 
 @contextlib.contextmanager
