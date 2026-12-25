@@ -2,7 +2,9 @@
 ``docs/job-store.md``, which is all that the API and a worker share."""
 
 import asyncio
+import subprocess
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any, cast
 
 from slm_ocr_worker.config import Config, load_config
@@ -142,3 +144,27 @@ def taken_by(valkey: Server, consumer: str) -> None:
     """Have ``consumer`` read the next entry of the stream, as a worker that will
     do nothing more with it."""
     valkey.xreadgroup("workers", consumer, {STREAM: ">"}, count=1)
+
+
+def children(pid: int) -> list[int]:
+    """The processes whose parent is ``pid``."""
+    listed = subprocess.run(
+        ["ps", "-A", "-o", "pid=,ppid="],  # noqa: S607 - ps of the system
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return [
+        int(child)
+        for child, parent in map(str.split, listed.splitlines())
+        if int(parent) == pid
+    ]
+
+
+def ended(pid: int) -> bool:
+    """Whether the process ``pid`` is gone or has ended, on Linux."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return True
+    return stat.rpartition(")")[2].split()[0] in ("Z", "X")

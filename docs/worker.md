@@ -2,7 +2,7 @@
 
 The **worker** is the Kubernetes **target**'s service that takes **jobs** from the [job store](job-store.md), runs the **pipeline** on each and finishes it. It is a Python package of its own, `slm-ocr-worker` in [`services/worker/`](../services/worker/), which depends on the pipeline (`slm-ocr`), the job store's client and the metrics library. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
-It is being built in milestone 8. What is in place: its [configuration](#configuration), its [logs](#logs), the job store's scripts and the module that runs them ([`store.py`](../services/worker/src/slm_ocr_worker/store.py)), [the loop](#how-a-job-moves-through-the-worker) ([`loop.py`](../services/worker/src/slm_ocr_worker/loop.py)), and the [parse process](#the-parse-process) with the code that runs it ([`parsing.py`](../services/worker/src/slm_ocr_worker/parsing.py)).
+It is being built in milestone 8. What is in place: its [configuration](#configuration), its [logs](#logs), the job store's scripts and the module that runs them ([`store.py`](../services/worker/src/slm_ocr_worker/store.py)), [the loop](#how-a-job-moves-through-the-worker) ([`loop.py`](../services/worker/src/slm_ocr_worker/loop.py)), and the [parse process](#the-parse-process) with the code that runs it ([`parsing.py`](../services/worker/src/slm_ocr_worker/parsing.py)). [Tests with real worker processes](#what-the-exit-evidence-shows) show a killed worker's job finishing on another and a poisoned job dead-lettered.
 
 ## Two programs
 
@@ -66,6 +66,26 @@ On `SIGTERM` or `SIGINT` the worker starts no more reads. The read under way, at
 Everything after that wait has one deadline, 3 s: the read under way, the hand-backs under way and those of the attempts it ends. The heartbeats stop first, so that a touch waiting on the job store holds up no hand-back. With the defaults the worker is gone within 28 s of the signal, inside Kubernetes' grace period of 30 s, however slow the job store is.
 
 If the job store cannot be reached, or does not answer by the deadline, the entry stays pending, and is taken back after `WORKER_CLAIM_IDLE` and counted.
+
+## What the exit evidence shows
+
+[`test_exit_evidence.py`](../services/worker/tests/test_exit_evidence.py) runs `slm-ocr-worker` processes, two at a time, with their parse processes, against Valkey and the [simulator](simulator.md), with jobs written [as the API writes them](job-store.md#submitting-a-job).
+
+| Test | What happens | What it shows |
+|---|---|---|
+| A killed worker | A worker is killed with SIGKILL while its parse process has requests at the engine, which is slowed so that a job takes several seconds | The other worker takes the job back and it ends `succeeded`, within `WORKER_CLAIM_IDLE` plus twice the job's own time plus 10 s of the kill. The delivery counts 2, `started_at` stays the first worker's, the result is valid, and nothing is left in the stream. On Linux the killed worker's parse process ends with it. A job run before the kill, which outlasts `WORKER_CLAIM_IDLE`, is not taken from its live worker. |
+| A poisoned job | Three marked jobs come first in the stream: one whose parse process crashes, one whose parse process never ends and one whose parse process kills its worker. Three ordinary jobs follow. A worker that ends is replaced, as Kubernetes would. | The crash is dead-lettered as `crashed` after one attempt; the one that never ends as `attempts_exhausted` after three; the one that kills its worker as `attempts_exhausted` at its fourth delivery, after three workers. Every ordinary job ends `succeeded` before either of the last two is given up on. |
+| A stopped worker | A worker with a job under way is sent SIGTERM, and the job outlasts `WORKER_SHUTDOWN_TIMEOUT` | The job is handed back and the other worker takes it at once, within a third of `WORKER_CLAIM_IDLE` of the signal. It ends `succeeded` with a delivery count of 1: no attempt was counted against it. The stopped worker exits 0. |
+
+No real document that harms a parser is used: the faults come from a test program given as `WORKER_PARSER`, [`faulty_parse_job.py`](../services/worker/tests/faulty_parse_job.py), which fails as a marked document says and is `slm-ocr-parse-job` for any other.
+
+To run them, which needs Docker and the layout model's weights (`just fetch-models`):
+
+```sh
+uv run --locked pytest services/worker/tests/test_exit_evidence.py --no-cov
+```
+
+Each test prints what it measured. The poisoned job's time limit and `WORKER_CLAIM_IDLE` are set from the time an ordinary job takes on the machine, with a floor of 20 s, so the three tests take some minutes. Without Docker or the weights they are skipped, and `SLM_OCR_REQUIRE_VALKEY=1`, `SLM_OCR_REQUIRE_SIMULATOR=1` and `SLM_OCR_REQUIRE_LAYOUT_MODEL=1`, as CI's `worker` job sets them, make that a failure.
 
 ## Configuration
 
