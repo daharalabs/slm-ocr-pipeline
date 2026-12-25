@@ -15,7 +15,6 @@ import hashlib
 from collections.abc import Sequence
 from pathlib import PurePosixPath
 from typing import Any, cast
-from urllib.parse import quote
 
 import httpx
 
@@ -26,6 +25,7 @@ from slm_ocr_bench.datasets import (
     FetchError,
     Manifest,
     hub_client,
+    resolve_url,
 )
 
 # What a benchmark's pages are. The Hub keeps them in LFS.
@@ -44,9 +44,12 @@ def manifest_from_hub(
             entries = _listing(
                 client, f"{endpoint}/api/datasets/{repository}/tree/{revision}"
             )
-            base = f"{endpoint}/datasets/{repository}/resolve/{revision}"
             files = [
-                _described(client, base, entry)
+                _described(
+                    client,
+                    resolve_url(endpoint, repository, revision, str(entry["path"])),
+                    entry,
+                )
                 for entry in entries
                 if entry["type"] == "file"
             ]
@@ -68,7 +71,7 @@ def _listing(client: httpx.Client, url: str) -> list[dict[str, Any]]:
         response = client.get(following["url"])
 
 
-def _described(client: httpx.Client, base: str, entry: dict[str, Any]) -> DatasetFile:
+def _described(client: httpx.Client, url: str, entry: dict[str, Any]) -> DatasetFile:
     path, size = str(entry["path"]), int(entry["size"])
     if "lfs" in entry:
         return DatasetFile(path, size, str(entry["lfs"]["oid"]))
@@ -77,7 +80,7 @@ def _described(client: httpx.Client, base: str, entry: dict[str, Any]) -> Datase
             f"{path} is not in LFS, so the listing gives no SHA-256 for it, and "
             "an image or a PDF is not downloaded to make one"
         )
-    response = client.get(f"{base}/{quote(path)}")
+    response = client.get(url)
     response.raise_for_status()
     data = response.content
     # Git's object ID for a file, which shows that this is the file listed.

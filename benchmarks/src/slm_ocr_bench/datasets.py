@@ -169,11 +169,16 @@ class Fetched:
     kept: tuple[str, ...]
 
 
+def resolve_url(endpoint: str, repository: str, revision: str, path: str) -> str:
+    """Where ``endpoint`` serves the file at ``path`` of ``repository``, as it is
+    at the commit ``revision``."""
+    return f"{endpoint}/datasets/{repository}/resolve/{revision}/{quote(path)}"
+
+
 def fetch(
     manifest: Manifest, directory: Path, *, endpoint: str = HUB_ENDPOINT
 ) -> Fetched:
     """Write every file of ``manifest`` into ``directory``."""
-    base = f"{endpoint}/datasets/{manifest.repository}/resolve/{manifest.revision}"
     downloaded: list[str] = []
     kept: list[str] = []
     with hub_client(endpoint) as client:
@@ -182,7 +187,10 @@ def fetch(
             if _is_right(target, file):
                 kept.append(file.path)
                 continue
-            _download(client, f"{base}/{quote(file.path)}", file, target)
+            url = resolve_url(
+                endpoint, manifest.repository, manifest.revision, file.path
+            )
+            _download(client, url, file, target)
             downloaded.append(file.path)
     return Fetched(tuple(downloaded), tuple(kept))
 
