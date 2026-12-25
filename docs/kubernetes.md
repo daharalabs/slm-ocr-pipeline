@@ -170,6 +170,8 @@ Both read `XLEN` of `slm-ocr:jobs`, the number of jobs unfinished: an entry is d
 
 **When the job store cannot be read**, the replicas stay as they are, a busy worker and its engine among them, and scaling goes on once it is back. Each `ScaledObject` sets a `fallback` of one replica: a failing trigger never counts as a reason to scale to zero. With `replicas: 0`, KEDA 2.21.2 would take a target whose trigger fails to none after the cool-down, busy or not.
 
+**Measured**, by `just kind-test` on GitHub's `ubuntu-24.04` runner (4 CPUs, 16 GB) with kind v0.33.0, Kubernetes v1.37.0, KEDA 2.21.2 and the kind overlay ([run](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51855934078/job/160319456685)): after a two-page document was submitted to an idle cluster, a worker and an engine were asked for within 3.2 s and the job ended 17.3 s after it was submitted; both were at none 26.0 s after that. A job whose worker was killed with SIGKILL ended 79 s after the kill, `WORKER_CLAIM_IDLE` (60 s) among them. These are times on kind with the simulator, not of a real recogniser.
+
 **To scale by hand**, pause KEDA for the object, which removes its HPA and leaves the replicas to you:
 
 ```sh
@@ -301,7 +303,7 @@ Every digest is that of the multi-platform index, so it names the same image on 
 
 ## In CI
 
-The `kubernetes` job of [`ci.yml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/.github/workflows/ci.yml), which `ci-ok` requires, runs `just kind-up`, builds the two images from the Actions cache, then runs `just kind-secrets`, `just kind-deploy` and `just kind-test` on GitHub's runner, and prints every pod's state and logs when one fails. The tests of the rendered manifests run in the Python job. On GitHub's runner the job took 18 min 12 s with [the job store's measurements](#measurements) and the tests on kind 7 min 51 s of it ([run of pull request #161](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51804205856/job/160154158143)).
+The `kubernetes` job of [`ci.yml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/.github/workflows/ci.yml), which `ci-ok` requires, runs `just kind-up`, builds the two images from the Actions cache, then runs `just kind-secrets`, `just kind-deploy` and `just kind-test` on GitHub's runner, and prints every pod's state and logs when one fails. The tests of the rendered manifests run in the Python job. On GitHub's runner the job took 24 min 50 s with [the job store's measurements](#measurements), 6 min 52 s of it, and the tests on kind 14 min 30 s ([run of pull request #193](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51855934078/job/160319456685)).
 
 Most tests on kind run with [KEDA paused](#scaling), one API, one worker and one engine unless a test scales them:
 
