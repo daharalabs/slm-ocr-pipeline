@@ -1,12 +1,13 @@
 # README assets
 
-Every figure and recording in the [README](../../README.md) is generated from source kept here (D31). Nothing is drawn by hand in an image editor, and nothing is loaded from another site: no badge services, no hotlinked images, no web fonts.
+Every figure and recording in the [README](../../README.md) is generated from source kept here (D31), and so is the chart of the [benchmark page](../benchmarks.md). Nothing is drawn by hand in an image editor, and nothing is loaded from another site: no badge services, no hotlinked images, no web fonts.
 
 ## What is here
 
 | Path | What it is | Made by |
 |---|---|---|
 | `*-light.svg`, `*-dark.svg` | The README's figures, one per theme | [`readme_assets.py`](readme_assets.py) |
+| `accuracy-cost-light.svg`, `accuracy-cost-dark.svg`, and the block of [`docs/benchmarks.md`](../benchmarks.md) between its `gen:results` markers | The accuracy-versus-engine-cost chart and the benchmark page's tables, from the [result files](../../results/README.md) alone | [`slm_ocr_bench.charts`](../../benchmarks/src/slm_ocr_bench/charts.py), through `just bench-chart` or `just readme-figures` |
 | Parts of the [README](../../README.md) | Each figure's alt text, and the blocks between `<!-- gen:NAME -->` markers: the status line, the sources of the numbers, the summary of the defects and the comparison table | [`readme_assets.py`](readme_assets.py) |
 | [`showcase.toml`](showcase.toml) | What the figures show that the plans do not hold: each milestone's status and track, a short title for each defect, the measured figures with their sources, the comparison with the reference, the stack | edited by hand |
 | [`logos/`](logos/) | Logos from Simple Icons, byte for byte, and [`icons.toml`](logos/icons.toml), their record | copied from the Simple Icons package |
@@ -19,13 +20,14 @@ Every figure and recording in the [README](../../README.md) is generated from so
 | Recipe | What it does |
 |---|---|
 | `just readme-figures` | Rewrites every SVG and the README's generated text from their sources, in about a second. Needs only `uv sync`. |
+| `just bench-chart` | Rewrites the accuracy-versus-engine-cost chart and the benchmark page from the result files, and nothing else. |
 | `just readme-gifs` | Records every GIF from its tape, then shrinks them with [`gifsicle`](https://www.lcdf.org/gifsicle/) (`-O3 --lossy=50 --colors 64`; the recording of `just check` goes from about 2.9 MB to about 1 MB). Needs [`vhs`](https://github.com/charmbracelet/vhs) (with `ttyd` and `ffmpeg`), `gifsicle`, Docker, `jq`, and the layout model (`just fetch-models`); `check.tape` runs the checks, which take a few minutes. |
 | `just readme-assets` | Both of the above: every asset. |
-| `just readme-check` | Changes nothing. Fails if a figure or the README's generated text differs from what its sources give, a logo differs from the Simple Icons file recorded for it, a tape has no committed GIF, or a relative link or image in the README, `CONTRIBUTING.md` or this file does not resolve, anchors included. |
+| `just readme-check` | Changes nothing. Fails if a figure, the README's generated text, the chart or the benchmark page differs from what its sources give, the chart's generator refuses a result file, a logo differs from the Simple Icons file recorded for it, a tape has no committed GIF, or a relative link or image in the README, `CONTRIBUTING.md`, the benchmark page, `results/README.md` or this file does not resolve, anchors included. |
 
 The same check runs as the `readme-check` pre-commit hook, so `just hooks` and CI's `hooks` job run it, and as a test, so `just check` and CI's `python` job run it too.
 
-**What CI compares byte for byte, and what it does not.** The SVGs and the README's generated text are a pure function of their sources, so CI rebuilds them and compares. The README's other prose is written by hand and is not checked for counts or status. The GIFs are not checked byte for byte: a recording captures real commands with real timings, so two recordings of the same tape always differ. CI checks instead that every tape has its GIF. Re-record the GIFs when what a tape shows changes, such as the output of `just check` or the contract suite.
+**What CI compares byte for byte, and what it does not.** The SVGs, the README's generated text and the benchmark page's generated block are a pure function of their sources, so CI rebuilds them and compares. The README's other prose is written by hand and is not checked for counts or status. The GIFs are not checked byte for byte: a recording captures real commands with real timings, so two recordings of the same tape always differ. CI checks instead that every tape has its GIF. Re-record the GIFs when what a tape shows changes, such as the output of `just check` or the contract suite.
 
 To change a figure, edit its source and run `just readme-figures`:
 
@@ -36,6 +38,8 @@ To change a figure, edit its source and run `just readme-figures`:
 - **The output** (figure 2): [`contracts/examples/valid/two-stage-pdf.json`](../../contracts/examples/valid/two-stage-pdf.json), an example written by hand; its Markdown is rendered by the pipeline's `to_markdown`, so a change to the Markdown rules shows up here.
 - **The stack** (figure 8): `[[stack]]` in `showcase.toml`.
 - **The pipeline, the targets, the benchmarks** (figures 1, 3 and 7): the drawing code in `readme_assets.py`; the status they show comes from the sources above.
+- **Figure 7 and the measured results**: while `from_results` under `[benchmarks_figure]` in `showcase.toml` is `false`, figure 7 says what will be measured, whatever result files exist. Set to `true`, it is drawn from the result files by the code of the benchmark page's chart.
+- **The chart and the benchmark page**: the result files under `results/`, and the published figures the generator keeps with their sources, shown only as labelled reference marks. It refuses, naming the file, a result file that is not valid or not from a run on Modal, an accuracy run on a subset beside a published figure, and two runs of one point that differ in system, engine or recogniser revision.
 - **The path of a change** (figure 9): `CHANGE_PATH` in `readme_assets.py`, which follows the seven steps of [`CONTRIBUTING.md`](../../CONTRIBUTING.md); a change to the workflow updates it too.
 
 ## Figures and the numbers rule
@@ -49,7 +53,7 @@ Only measured figures are published, each with what produced it (the Numbers rul
 | 0.57–1.16 s of layout detection per page | ADR 0007: two GitHub-hosted `ubuntu-24.04` runs, AMD EPYC 9V45 and 9V74, 4 vCPUs, `onnxruntime` 1.32.0, `test_the_time_of_one_page` |
 | The counts of deviations and defects | Counted from `docs/deviations.md`, the defect register and the milestone plan when the figures are built |
 
-There are no accuracy, throughput or cost figures yet; figure 7 says what will be measured and in which milestone.
+There are no accuracy, throughput or cost figures yet; figure 7 says what will be measured and in which milestone, and the benchmark page's chart is empty.
 
 ## Design
 

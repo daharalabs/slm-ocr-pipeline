@@ -4,6 +4,8 @@ A **result file** records one **run**, a pass of one system over a benchmark's p
 
 No result file is committed yet.
 
+`just bench-chart` draws the [benchmark page](../docs/benchmarks.md) and its chart from these files and nothing else, and `just readme-check`, which CI runs, fails when they differ.
+
 ## Layout
 
 ```

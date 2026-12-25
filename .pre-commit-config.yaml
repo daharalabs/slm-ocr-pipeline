@@ -56,12 +56,12 @@ repos:
         language: system
         types_or: [python, pyi]
       - id: readme-check
-        name: README figures, logos, tapes and links
+        name: README figures, benchmark page, logos, tapes and links
         # The figures are generated from these sources, so a change to any of
         # them can leave a figure stale. Fast; checks the whole set each time.
         entry: uv run --locked python docs/assets/readme_assets.py --check
         language: system
-        files: ^(README\.md|CONTRIBUTING\.md|docs/|plans/|results/|contracts/examples/valid/|core/src/slm_ocr/)
+        files: ^(README\.md|CONTRIBUTING\.md|docs/|plans/|results/|contracts/examples/valid/|core/src/slm_ocr/|benchmarks/src/)
         pass_filenames: false
       - id: cargo-fmt
         name: cargo fmt
