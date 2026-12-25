@@ -13,7 +13,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Generator, Iterator
+from collections.abc import Generator, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime
 from io import BytesIO
@@ -360,6 +360,32 @@ def test_applying_the_overlay_again_leaves_the_replicas_scaled_by_hand() -> None
         scale("deployment/engine", 1)
 
 
+@contextmanager
+def _patched(
+    app: str,
+    *,
+    environment: dict[str, str],
+    resources: Mapping[str, object] | None = None,
+) -> Generator[None]:
+    """The deployment of ``app`` with these variables, and these resources, rolled
+    out; undone after."""
+    container: dict[str, object] = {"name": app}
+    if resources:
+        container["resources"] = resources
+    if environment:
+        container["env"] = [
+            {"name": name, "value": value} for name, value in environment.items()
+        ]
+    patch = {"spec": {"template": {"spec": {"containers": [container]}}}}
+    kubectl("patch", "deployment", app, IN, "--patch", json.dumps(patch))
+    try:
+        _rolled_out(app)
+        yield
+    finally:
+        kubectl("rollout", "undo", f"deployment/{app}", IN)
+        _rolled_out(app)
+
+
 # Probes and shutdown.
 
 
@@ -451,13 +477,20 @@ for _ in range(8):
 """
 
 
-@pytest.fixture
-def two_workers() -> Iterator[None]:
-    scale("deployment/worker", 2)
+@contextmanager
+def _workers(replicas: int) -> Generator[None]:
+    """That many workers while the block runs, then one again."""
+    scale("deployment/worker", replicas)
     try:
         yield
     finally:
         scale("deployment/worker", 1)
+
+
+@pytest.fixture
+def two_workers() -> Iterator[None]:
+    with _workers(2):
+        yield
 
 
 def _holder() -> Pending:
@@ -520,11 +553,19 @@ def test_a_deleted_worker_hands_a_long_job_back_and_the_other_finishes_it() -> N
             following("exec", IN, busy, "--", "python", "-c", _HEAR_ENDINGS) as heard,
         ):
             wait_until("the metrics to be read", lambda: heard() or None, 30)
-            deleted = time.monotonic()
-            kubectl("delete", "pod", busy, IN, "--wait=false")
-            wait_until("the deleted pod to be gone", lambda: _is_gone(busy), 60)
-            gone = time.monotonic() - deleted
-            finished = _finished(client, job_id)
+            # The deleted pod's replacement is started at once and could take
+            # the job back before the other worker: kept unplaced, it cannot.
+            kubectl("cordon", cluster.cpu_node())
+            try:
+                deleted = time.monotonic()
+                kubectl("delete", "pod", busy, IN, "--wait=false")
+                wait_until("the deleted pod to be gone", lambda: _is_gone(busy), 60)
+                gone = time.monotonic() - deleted
+                finished = _finished(client, job_id)
+            finally:
+                kubectl("uncordon", cluster.cpu_node())
+            log.to_its_end()
+            heard.to_its_end()
 
     assert finished["status"] == "succeeded"
     # Within the grace period of 40 s, so no hand-back was cut short.
@@ -547,25 +588,34 @@ def test_a_deleted_worker_hands_a_long_job_back_and_the_other_finishes_it() -> N
     assert _logged(kubectl("logs", other, IN).stdout, "the job is succeeded", job_id)
 
 
-@pytest.mark.usefixtures("two_workers")
 def test_a_deleted_worker_finishes_a_job_shorter_than_its_shutdown() -> None:
-    first, second = (p["metadata"]["name"] for p in pods("worker"))
+    # A job that runs for 7.5 s or more, 10 requests to the slowed engine at
+    # 1.5 s each, two at a time, with 25 s to end it: it is still running when
+    # the signal comes and ends well before the time is up, whatever the
+    # runner's speed.
     with (
+        _patched("worker", environment={"WORKER_SHUTDOWN_TIMEOUT": "25"}),
+        _workers(2),
         _api() as client,
-        # Followed before the job is there, so that nothing delays the delete.
-        following("logs", "--follow", first, IN) as first_log,
-        following("logs", "--follow", second, IN) as second_log,
     ):
-        # A blank page: the parse process's start and one layout run, about 2 s.
-        job_id = _submit(client, (DOCUMENTS / "one-page.pdf").read_bytes())
-        busy = _pod_of(_holder().consumer)
-        kubectl("delete", "pod", busy, IN, "--wait=false")
-        finished = _finished(client, job_id)
-        wait_until("the deleted pod to be gone", lambda: _is_gone(busy), 60)
+        first, second = (p["metadata"]["name"] for p in pods("worker"))
+        with (
+            # Followed before the job is there, so that nothing delays the delete.
+            following("logs", "--follow", first, IN) as first_log,
+            following("logs", "--follow", second, IN) as second_log,
+        ):
+            job_id = _submit(client, _two_pages())
+            busy = _pod_of(_holder().consumer)
+            kubectl("delete", "pod", busy, IN, "--wait=false")
+            finished = _finished(client, job_id)
+            wait_until("the deleted pod to be gone", lambda: _is_gone(busy), 60)
+            followed = {first: first_log, second: second_log}[busy]
+            followed.to_its_end()
 
     assert finished["status"] == "succeeded"
     print(f"the job took {_seconds(finished):.1f} s")
-    log = {first: first_log, second: second_log}[busy]()
+    assert _seconds(finished) >= 7
+    log = followed()
     lines = _log_lines(log)
     [stopping] = [
         at
@@ -616,6 +666,7 @@ def test_deleting_the_api_lets_a_submission_in_flight_finish() -> None:
         submission.join(timeout=90)
         took = time.monotonic() - deleted
         wait_until("the deleted pod to be gone", lambda: _is_gone(api), 60)
+        log.to_its_end()
 
     [answer] = answers
     assert answer.status_code == 202, answer.text
@@ -650,22 +701,9 @@ def _oom_kills(name: str) -> int:
 @contextmanager
 def _limited(app: str, memory: str, request: str, **environment: str) -> Generator[str]:
     """The one pod of ``app``, patched to a limit of ``memory``; undone after."""
-    container: dict[str, object] = {
-        "name": app,
-        "resources": {"requests": {"memory": request}, "limits": {"memory": memory}},
-    }
-    if environment:
-        container["env"] = [
-            {"name": name, "value": value} for name, value in environment.items()
-        ]
-    patch = {"spec": {"template": {"spec": {"containers": [container]}}}}
-    kubectl("patch", "deployment", app, IN, "--patch", json.dumps(patch))
-    try:
-        _rolled_out(app)
+    resources = {"requests": {"memory": request}, "limits": {"memory": memory}}
+    with _patched(app, resources=resources, environment=environment):
         yield _one_pod(app)
-    finally:
-        kubectl("rollout", "undo", f"deployment/{app}", IN)
-        _rolled_out(app)
 
 
 def test_over_its_memory_limit_a_worker_loses_its_parse_process_alone() -> None:
@@ -713,7 +751,6 @@ def test_over_its_memory_limit_the_api_loses_its_checker_alone() -> None:
     with (
         _limited("api", "512Mi", "256Mi") as api,
         port_forward(f"pod/{api}", 8080) as url,
-        following("logs", "--follow", api, IN) as log,
     ):
         response = httpx.post(
             f"{url}/v1/jobs", files={"document": ("large.png", _large())}, timeout=120
@@ -724,7 +761,7 @@ def test_over_its_memory_limit_the_api_loses_its_checker_alone() -> None:
         assert _restarts(api) == 0
         wait_until(
             "the API to log the checker's end",
-            lambda: "was ended by signal 9" in log() or None,
+            lambda: "was ended by signal 9" in kubectl("logs", api, IN).stdout or None,
             30,
         )
     assert unfinished() == (0, 0)

@@ -1,7 +1,6 @@
 """The kind cluster as the tests reach it, only ever through its own kubeconfig
 and context."""
 
-import contextlib
 import itertools
 import json
 import re
@@ -166,24 +165,37 @@ def port_forward(resource: str, port: int) -> Generator[str]:
         yield wait_until(f"a port forwarded to {resource}", address, 60)
 
 
+class Followed:
+    """What ``kubectl`` has printed beside a test: as of each call, and after the
+    block what it had printed when the block ended."""
+
+    def __init__(self, process: subprocess.Popen[str], output: Path) -> None:
+        self._process = process
+        self._output = output
+        self.heard: str | None = None
+
+    def __call__(self) -> str:
+        if self.heard is not None:
+            return self.heard
+        return self._output.read_text(encoding="utf-8")
+
+    def to_its_end(self) -> None:
+        """Wait until the program ends by itself, so that all of it is heard: a
+        followed log, or a program run in a pod, ends with its container. Only
+        for a pod that is deleted; any other never ends."""
+        self._process.wait(timeout=30)
+
+
 @contextmanager
-def following(*arguments: str) -> Generator[Callable[[], str]]:
-    """What ``kubectl`` prints while the block runs, as of each call, and all of
-    it after the block: a pod's log followed, or a program run in one. It is
-    heard to its end if it ends by itself, as a followed log does with its
-    container."""
-    heard: list[str] = []
+def following(*arguments: str) -> Generator[Followed]:
+    """``kubectl`` followed while the block runs: a pod's log, or a program run
+    in one. It is ended with the block."""
     with _running(*arguments) as (process, output):
-
-        def said() -> str:
-            return heard[0] if heard else output.read_text(encoding="utf-8")
-
+        followed = Followed(process, output)
         try:
-            yield said
+            yield followed
         finally:
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                process.wait(timeout=30)
-            heard.append(output.read_text(encoding="utf-8"))
+            followed.heard = followed()
 
 
 def pods(app: str) -> list[Any]:
@@ -191,6 +203,15 @@ def pods(app: str) -> list[Any]:
     selector = f"--selector=app.kubernetes.io/name={app}"
     found = get("pods", IN, selector)["items"]
     return [p for p in found if "deletionTimestamp" not in p["metadata"]]
+
+
+def restart_counts() -> dict[str, int]:
+    """The restarts of every container in the namespace, by ``pod/container``."""
+    return {
+        f"{found['metadata']['name']}/{status['name']}": status["restartCount"]
+        for found in get("pods", IN)["items"]
+        for status in found["status"].get("containerStatuses", [])
+    }
 
 
 def is_ready(found: Any) -> bool:
