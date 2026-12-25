@@ -235,6 +235,38 @@ def test_check_fails_on_a_broken_link(
     assert "README.md: GLOSSARIES.md does not exist" in check_errors(capsys)
 
 
+@pytest.mark.parametrize(
+    ("document", "path", "problem"),
+    [
+        # A page of the docs site links out of docs/ by the file's URL on GitHub.
+        ("docs/pipeline.md", "blob/main/no-such-file.py", "does not exist"),
+        (
+            "docs/adr/0001-two-targets-one-contract.md",
+            "tree/main/no-such-dir/",
+            "does not exist",
+        ),
+        (
+            "docs/pipeline.md",
+            "blob/main/GLOSSARY.md#no-such-heading",
+            "no heading with that anchor",
+        ),
+    ],
+)
+def test_check_fails_on_a_broken_link_into_the_repository(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    document: str,
+    path: str,
+    problem: str,
+) -> None:
+    link = f"https://github.com/daharalabs/slm-ocr-pipeline/{path}"
+    with (repository / document).open("a", encoding="utf-8") as page:
+        page.write(f"\n[a link]({link})\n")
+    errors = check_errors(capsys)
+    assert f"{document}: {link}" in errors
+    assert problem in errors
+
+
 def test_check_fails_on_a_broken_link_in_the_results_readme(
     repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

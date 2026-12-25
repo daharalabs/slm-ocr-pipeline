@@ -1,12 +1,12 @@
 # The API
 
-The Kubernetes **target**'s front door: a Rust service built on Axum, in [`services/api/`](../services/api/). It implements the [contract](../contracts/README.md), keeps **documents** and **jobs** in the [job store](job-store.md), and hands jobs to workers through a stream there. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
+The Kubernetes **target**'s front door: a Rust service built on Axum, in [`services/api/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/services/api/). It implements the [contract](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contracts/README.md), keeps **documents** and **jobs** in the [job store](job-store.md), and hands jobs to workers through a stream there. Terms in **bold** are defined in [`GLOSSARY.md`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/GLOSSARY.md).
 
-It was built in [milestone 7](../plans/milestone-07-rust-api.md). It serves the contract's three operations, [submitting a document](#submitting-a-document) and the two [reads of a job](#reading-a-job), with its [document check](#document-checks), health endpoints, logs and, from [milestone 9](../plans/milestone-09-kubernetes.md), [metrics](#metrics). The [worker](worker.md) takes its jobs and parses them ([running the two together](contract.md#the-api-and-the-worker)). With no worker running, each stays `queued` until it expires, and its stream entry stays after that: the API takes `API_MAX_UNFINISHED` documents and then [refuses more](job-store.md#unfinished-jobs-are-limited). For tests and local work without the layout model and an engine, the [stand-in worker](contract.md#the-api-and-the-stand-in-worker) moves them through their life without parsing them.
+It was built in [milestone 7](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-07-rust-api.md). It serves the contract's three operations, [submitting a document](#submitting-a-document) and the two [reads of a job](#reading-a-job), with its [document check](#document-checks), health endpoints, logs and, from [milestone 9](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-09-kubernetes.md), [metrics](#metrics). The [worker](worker.md) takes its jobs and parses them ([running the two together](contract.md#the-api-and-the-worker)). With no worker running, each stays `queued` until it expires, and its stream entry stays after that: the API takes `API_MAX_UNFINISHED` documents and then [refuses more](job-store.md#unfinished-jobs-are-limited). For tests and local work without the layout model and an engine, the [stand-in worker](contract.md#the-api-and-the-stand-in-worker) moves them through their life without parsing them.
 
 ## Running it
 
-It needs [Rust](../CONTRIBUTING.md#running-the-checks-locally), [uv](https://docs.astral.sh/uv/) for the Python environment that holds the [checker](#document-checks), and, for the job store, Docker.
+It needs [Rust](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/CONTRIBUTING.md#running-the-checks-locally), [uv](https://docs.astral.sh/uv/) for the Python environment that holds the [checker](#document-checks), and, for the job store, Docker.
 
 ```sh
 just valkey       # in one terminal: the job store's server
@@ -17,13 +17,13 @@ curl http://127.0.0.1:8082/metrics   # the API's metrics, on a listener of their
 
 `just serve-api` runs `uv run --locked cargo run --locked -p slm-ocr-api`: a debug build, for local work. It sets `API_MAX_UNFINISHED` to 32 and `API_MAX_SUBMISSIONS` to 8, unless they are set already, so that they [fit the 512 MiB](job-store.md#unfinished-jobs-are-limited) of the server that `just valkey` runs.
 
-`just valkey` runs the `valkey` service of [`compose.yaml`](../compose.yaml) on `127.0.0.1:16379`, which is where the API looks by default. `SLM_OCR_VALKEY_PORT` changes the port and `SLM_OCR_VALKEY_MAXMEMORY` the memory limit (512 MiB). The server has no password. Its port is published on the loopback interface only, but other containers on Docker's default bridge can reach it too. Ctrl-C stops it, and `docker compose --profile valkey rm --stop --force --volumes valkey` removes it and its data, and nothing else of the Compose project.
+`just valkey` runs the `valkey` service of [`compose.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/compose.yaml) on `127.0.0.1:16379`, which is where the API looks by default. `SLM_OCR_VALKEY_PORT` changes the port and `SLM_OCR_VALKEY_MAXMEMORY` the memory limit (512 MiB). The server has no password. Its port is published on the loopback interface only, but other containers on Docker's default bridge can reach it too. Ctrl-C stops it, and `docker compose --profile valkey rm --stop --force --volumes valkey` removes it and its data, and nothing else of the Compose project.
 
 On SIGTERM or SIGINT (Ctrl-C) the API takes no more connections, finishes the requests in flight and exits with status 0. It waits for them `API_SHUTDOWN_TIMEOUT` seconds at most, 25 by default: what is still open then is dropped, a [check](#document-checks) still running among it, whose checker is killed, the log says so, and the status is still 0. A signal during [the check at startup](#the-check-at-startup) kills that checker and exits with status 0 too. While it serves, no time limit applies to the head of a request, so a client that never ends one keeps its connection open. Windows, a development platform only, has no signals, and there Ctrl-C does the same.
 
 ## Submitting a document
 
-`POST /v1/jobs` takes one document as the file part named `document` of a `multipart/form-data` request, and answers 202 with `{"job_id": "...", "status": "queued"}` and `Location: jobs/<job_id>`. The reference is relative, so it resolves to the job's status URL under whatever path prefix a gateway serves the API. The job ID is a random UUID. The limits and their order are the [contract](../contracts/openapi.yaml)'s:
+`POST /v1/jobs` takes one document as the file part named `document` of a `multipart/form-data` request, and answers 202 with `{"job_id": "...", "status": "queued"}` and `Location: jobs/<job_id>`. The reference is relative, so it resolves to the job's status URL under whatever path prefix a gateway serves the API. The job ID is a random UUID. The limits and their order are the [contract](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contracts/openapi.yaml)'s:
 
 | What is wrong, first to last | Answer |
 |---|---|
@@ -48,13 +48,13 @@ Two sorts of bound keep uploads from exhausting the API.
 
 **Memory.** A submission takes more than its document, which is copied while it is written to the job store. With 32 submissions of a 10,485,760-byte PNG at once, all accepted, the API's resident memory peaked at 700 MiB on macOS 27.2.1 (the real checker; `ps`, sampled every 10 ms) and at 803 MiB on Linux (an arm64 `rust:1.100-slim` container under Docker 29.9.3; a stand-in checker; `VmHWM`), from 4 to 5 MiB idle: 22 to 25 MiB a submission. On Linux 653 MiB was still resident after the third of three rounds. These are from an Apple M6 (12 cores, 32 GB) and a release build (`cargo build --release -p slm-ocr-api`, Rust 1.100.1); the script that sends the load is in the description of [pull request #97](https://github.com/daharalabs/slm-ocr-pipeline/pull/97). The checkers' memory comes [on top](#document-checks).
 
-These bounds limit what an upload holds and for how long, not who may upload. A client that sends a little more just inside the idle limit still keeps its turn for `API_BODY_TIMEOUT`, and one that opens many connections makes others wait or be turned away. Limits on connections and on the rate of requests are the gateway's ([milestone 12](../plans/02-milestones.md), decision D22).
+These bounds limit what an upload holds and for how long, not who may upload. A client that sends a little more just inside the idle limit still keeps its turn for `API_BODY_TIMEOUT`, and one that opens many connections makes others wait or be turned away. Limits on connections and on the rate of requests are the gateway's ([milestone 12](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/02-milestones.md), decision D22).
 
 A body that arrives in time is read to its end before anything is answered, a refusal too, so that a client that sends all of it before it listens still gets the answer. A client that closes its connection while its document is being checked gives up its submission: the checker is killed and the turn freed. One that goes away while the job is being written may leave only the document, which expires, or a queued job that no client knows of. That job's record and document expire but its stream entry does not: it stays until a worker's script [drops it](job-store.md#when-a-jobs-keys-have-expired). The log has the job's ID, on the line `the request ended while its job was being written`.
 
 ## Reading a job
 
-The bodies, statuses and codes are the [contract](../contracts/openapi.yaml)'s.
+The bodies, statuses and codes are the [contract](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contracts/openapi.yaml)'s.
 
 | Request | Answer | What it reads in the [job store](job-store.md) |
 |---|---|---|
@@ -155,7 +155,7 @@ Four limits are fixed: a new connection to the job store may take 5 s, the check
 
 ## Document checks
 
-The API never parses a **document** itself. For each one it runs the **checker**, `slm-ocr-check-document` (`API_CHECKER`), in a process of its own, which opens the document with the pipeline's own [`open_document`](../core/src/slm_ocr/pipeline/documents.py) and exits. So the API and the worker judge a document with the same code, and give the same verdict and page count when both are installed from the same `uv.lock` and given the same page limit. Every [submission](#submitting-a-document) that gets a turn with one document within the size limit runs it once, as does [the start of the API](#the-check-at-startup).
+The API never parses a **document** itself. For each one it runs the **checker**, `slm-ocr-check-document` (`API_CHECKER`), in a process of its own, which opens the document with the pipeline's own [`open_document`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/core/src/slm_ocr/pipeline/documents.py) and exits. So the API and the worker judge a document with the same code, and give the same verdict and page count when both are installed from the same `uv.lock` and given the same page limit. Every [submission](#submitting-a-document) that gets a turn with one document within the size limit runs it once, as does [the start of the API](#the-check-at-startup).
 
 The checker reads the document on standard input and writes one JSON object to standard output:
 
@@ -189,7 +189,7 @@ So that a crash leaves no copy of the document, the checker limits the size of a
 
 The one way the API and the pipeline can differ is the caps: a document that needs more time or memory than a check may use is refused here, although the pipeline, which has neither cap, would parse it.
 
-A process per check costs Python's start-up each time, and an image at the pixel limit holds up to about 1.75 GiB while it is checked ([measured here](../plans/milestone-07-rust-api.md#the-checkers-start-up-and-memory-done-2026-12-24), with the hardware and versions), so `API_MAX_CHECKS` also sets how much memory the API needs.
+A process per check costs Python's start-up each time, and an image at the pixel limit holds up to about 1.75 GiB while it is checked ([measured here](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-07-rust-api.md#the-checkers-start-up-and-memory-done-2026-12-24), with the hardware and versions), so `API_MAX_CHECKS` also sets how much memory the API needs.
 
 The checker is run outside the API's process group, so that Ctrl-C or a SIGTERM to the group, on which the API drains, does not refuse the documents of requests still in flight, and without `API_REDIS_URL`, which may hold a password. What it writes to standard error goes to the API's.
 

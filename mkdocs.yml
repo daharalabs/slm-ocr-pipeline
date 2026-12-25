@@ -1,0 +1,113 @@
+# The docs site (D31, C124): MkDocs Material over docs/. No hook and no plugin
+# but Material's own search, so that Zensical, which reads this file, can take
+# over when Material reaches its end of life (docs/site.md). `just docs-build`
+# builds it strictly, and `just docs-serve` previews it.
+site_name: slm-ocr-pipeline
+site_description: Documents into Markdown and structured elements with small open-weight models.
+site_url: https://daharalabs.github.io/slm-ocr-pipeline/
+# No repo_url: for it, Material fetches the repository's stars from
+# api.github.com, and the site loads nothing from another host (D31).
+copyright: Apache License 2.0
+docs_dir: docs
+# Each page is built beside its source's name (benchmarks.md at
+# benchmarks.html), so that a relative path in raw HTML, such as the benchmark
+# page's <picture>, resolves on the site as it does on GitHub.
+use_directory_urls: false
+
+# docs/assets/ holds the README's figures and what draws them. The site takes
+# only the benchmark page's chart from it. These patterns also apply to the
+# theme's own files, under assets/ in the site, so they name each of ours.
+exclude_docs: |
+  __pycache__/
+  /assets/*.py
+  /assets/*.toml
+  /assets/*.svg
+  !/assets/accuracy-cost-*.svg
+  /assets/README.md
+  /assets/logos/
+  /assets/tapes/
+  /assets/terminal/
+  /assets/tests/
+
+nav:
+  - Home: index.md
+  - The pipeline: pipeline.md
+  - Kubernetes target:
+      - kubernetes.md
+      - api.md
+      - worker.md
+      - job-store.md
+  - Modal target: modal.md
+  - Without a GPU:
+      - simulator.md
+      - contract.md
+  - Benchmarks: benchmarks.md
+  - Decisions:
+      - deviations.md
+      - adr/0001-two-targets-one-contract.md
+      - adr/0002-own-pipeline-not-glm-ocr-sdk.md
+      - adr/0003-redis-streams-for-job-delivery.md
+      - adr/0004-compete-on-accuracy-versus-cost.md
+      - adr/0005-licence-and-terms-constraints.md
+      - adr/0006-contracts-are-written-first.md
+      - adr/0007-layout-detection-on-onnx-runtime.md
+      - adr/0008-valkey-for-the-job-store.md
+      - adr/0009-budget-guard-fails-closed.md
+      - adr/0010-how-the-worker-retries-and-gives-up.md
+  - About this site: site.md
+
+theme:
+  name: material
+  language: en
+  # The reader's system fonts: nothing is fetched from Google Fonts (D31).
+  font: false
+  features:
+    - content.code.copy
+    - navigation.sections
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/weather-night
+        name: Follow the system's mode
+
+extra_javascript:
+  - javascripts/theme-pictures.js
+
+plugins:
+  - search:
+      lang: en
+
+markdown_extensions:
+  - tables
+  - toc:
+      permalink: true
+      # GitHub's anchors, so that one link to a heading works on both.
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+# Everything `mkdocs build --strict` should fail on, including what MkDocs only
+# notes by default.
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+    absolute_links: warn
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn

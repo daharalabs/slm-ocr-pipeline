@@ -35,7 +35,11 @@ def test_the_key_list_names_every_key_the_worker_uses() -> None:
 def test_the_worker_section_names_every_script_and_no_other() -> None:
     lua = resources.files("slm_ocr_worker") / "lua"
     scripts = sorted(entry.name for entry in lua.iterdir())
-    path = "../services/worker/src/slm_ocr_worker/lua/"
+    # By URL, as the docs site does not hold the sources (just readme-check).
+    path = (
+        "https://github.com/daharalabs/slm-ocr-pipeline/blob/main/"
+        "services/worker/src/slm_ocr_worker/lua/"
+    )
     listed = sorted(
         cell.removeprefix("[`").split("`")[0]
         for cell in first_cells("What a worker does")
