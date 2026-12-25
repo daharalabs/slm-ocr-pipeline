@@ -21,7 +21,7 @@ Tasks run in the order of the table, with these exceptions. 8.1 comes first: it 
 | 8.5 The exit evidence: a killed worker and a poisoned job | #110 | 8.6 | Done (#122) |
 | 8.6 The worker in place of the stand-in in the contract suite's CI | #111 | 8.4, 8.5, 8.7 | Done (#121) |
 | 8.7 The API's limit on unfinished jobs | #115 | 8.1–8.6 | Done (#116) |
-| 8.8 Close the milestone | #112 | — | Open |
+| 8.8 Close the milestone | #112 | — | Done (#124) |
 
 GitHub issues are the live record of status; this table is a convenience and may lag.
 
