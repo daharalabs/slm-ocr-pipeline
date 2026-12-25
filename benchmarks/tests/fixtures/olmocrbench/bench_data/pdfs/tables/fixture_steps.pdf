@@ -1,0 +1,71 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [8 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Times-Italic /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Symbol >>
+endobj
+7 0 obj
+<<  /Length 1018 >>
+stream
+BT /F2 16 Tf 1 0 0 1 72 770 Tm (Where the time of one document goes) Tj ET
+BT /F1 11 Tf 1 0 0 1 80 713 Tm (Step) Tj ET
+BT /F1 11 Tf 1 0 0 1 230 713 Tm (Pages) Tj ET
+BT /F1 11 Tf 1 0 0 1 330 713 Tm (Seconds) Tj ET
+BT /F1 11 Tf 1 0 0 1 430 713 Tm (Share) Tj ET
+BT /F1 11 Tf 1 0 0 1 80 687 Tm (Rasterise) Tj ET
+BT /F1 11 Tf 1 0 0 1 230 687 Tm (128) Tj ET
+BT /F1 11 Tf 1 0 0 1 330 687 Tm (3.1) Tj ET
+BT /F1 11 Tf 1 0 0 1 430 687 Tm (4 %) Tj ET
+BT /F1 11 Tf 1 0 0 1 80 661 Tm (Layout) Tj ET
+BT /F1 11 Tf 1 0 0 1 230 661 Tm (128) Tj ET
+BT /F1 11 Tf 1 0 0 1 330 661 Tm (41.7) Tj ET
+BT /F1 11 Tf 1 0 0 1 430 661 Tm (49 %) Tj ET
+BT /F1 11 Tf 1 0 0 1 80 635 Tm (Recognition) Tj ET
+BT /F1 11 Tf 1 0 0 1 230 635 Tm (128) Tj ET
+BT /F1 11 Tf 1 0 0 1 330 635 Tm (40.2) Tj ET
+BT /F1 11 Tf 1 0 0 1 430 635 Tm (47 %) Tj ET
+72 730 m 522 730 l S
+72 704 m 522 704 l S
+72 678 m 522 678 l S
+72 652 m 522 652 l S
+72 626 m 522 626 l S
+72 730 m 72 626 l S
+222 730 m 222 626 l S
+322 730 m 322 626 l S
+422 730 m 422 626 l S
+522 730 m 522 626 l S
+
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Rotate 0 /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >> >> /Contents 7 0 R >>
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000212 00000 n 
+0000000314 00000 n 
+0000000414 00000 n 
+0000000481 00000 n 
+0000001552 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+1718
+%%EOF
