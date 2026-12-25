@@ -12,6 +12,7 @@ This site is built from the Markdown in [`docs/`](https://github.com/daharalabs/
 Writing a page:
 
 - A new page goes into `nav` in `mkdocs.yml`.
+- A Mermaid diagram fails the build. GitHub draws one itself, but the theme draws it with a script it fetches from unpkg.com.
 - A link to anything outside `docs/` is its full URL on GitHub, such as `https://github.com/daharalabs/slm-ocr-pipeline/blob/main/GLOSSARY.md`, because the site holds only `docs/`: the strict build refuses a relative link that leaves it. `just readme-check`, which CI runs, resolves these URLs in the checkout, so a moved file or heading still fails.
 
 The built site leaves out Material's search libraries for languages other than English (`assets/javascripts/lunr/`), some of which are under the MPL-1.1 and the LGPL. Search in English loads none of them.
@@ -19,6 +20,8 @@ The built site leaves out Material's search libraries for languages other than E
 ## Publishing it
 
 [`pages.yml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/.github/workflows/pages.yml) builds the site on every push to `main`. It deploys to GitHub Pages only when the owner has set the repository variable `PAGES_DEPLOY` to `true` and the `github-pages` environment has a required reviewer, who approves each deployment.
+
+One deployment is offered at a time. A newer push to `main` still builds, and its `deploy` job cancels the one waiting for approval, so the site on offer is that of the latest run to reach `deploy`; re-running an older run would offer the older site again. A push that reaches `deploy` while an approved deployment is under way cancels that deployment too: approve the newer one. This follows GitHub's documented behaviour of concurrency groups and has not been tried, since the site is not deployed.
 
 ## The tools' end of life
 

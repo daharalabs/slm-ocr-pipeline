@@ -8,7 +8,8 @@
 #   3. added the variable PAGES_DEPLOY with the value `true`.
 # Without the variable only the build runs. With it, the `gate` job fails unless
 # the environment has a required reviewer, and the `deploy` job then waits for
-# that reviewer's approval, each time.
+# that reviewer's approval, each time. A newer run's `deploy` job cancels the one
+# still waiting.
 #
 # Third-party actions are pinned to a commit SHA, with the release tag in a
 # comment. Bump the SHA and the comment together.
@@ -22,11 +23,6 @@ on:
 
 permissions:
   contents: read
-
-# One deployment at a time, and one in progress is left to finish.
-concurrency:
-  group: pages
-  cancel-in-progress: false
 
 jobs:
   build:
@@ -86,6 +82,12 @@ jobs:
     needs: gate # skipped with it, and not run when it fails
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # One deployment at a time, the newest. A job waiting for approval holds the
+    # group, so a newer one cancels it rather than queue behind it; it cancels a
+    # deployment under way too. On this job alone, so that `build` is never held.
+    concurrency:
+      group: pages
+      cancel-in-progress: true
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
