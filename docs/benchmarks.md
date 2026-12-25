@@ -5,7 +5,7 @@ Every score, speed and cost this page reports comes from a **result file** under
 ## Reading the chart
 
 - **One point per system**, on one **engine** and **recogniser** revision: its OmniDocBench overall score from its accuracy run, against its engine cost from its throughput run, our **pipeline**'s with 32 requests in flight and the GLM-OCR SDK **baseline**'s as shipped.
-- **Engine cost per 1,000 pages** is the price of the engine's container alone, warm, at what it requests and before credits. Layout detection on the client's computer is not priced, so this is not the whole cost of the compute that parses the pages.
+- **Engine cost per 1,000 pages** is the price of the engine's container alone, warm, at what it requests and before credits. Layout detection on the client's computer is not priced, so this is not the whole cost of the compute that parses the pages. The price at the container's limits is given beside it as the upper bound, since CPU and memory are billed on the higher of what is requested and what is used.
 - **Saturation.** A point says whether the engine was saturated over the measured window. Where it was not, something else limited the rate, and the engine was partly idle.
 - **Published figures** are other people's. They are shown only as reference marks, each with its source, and are never drawn as points.
 

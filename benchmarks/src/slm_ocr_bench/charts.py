@@ -169,6 +169,8 @@ class Point:
     throughput: Run
     overall: float
     usd_per_1000_pages: float
+    # The price at the container's limits, the figure's upper bound (C122).
+    usd_at_limits: float
     saturation: Saturation
 
 
@@ -308,7 +310,7 @@ def _points(runs: Sequence[Run]) -> tuple[Point, ...]:
             and (overall := run.result.scores.overall)
         ]
         throughput = [
-            (run, cost.usd_per_1000_pages_at_requests, measured.saturation)
+            (run, cost, measured.saturation)
             for run in own
             if run.result.run.kind == "throughput"
             and (cost := run.result.engine_cost)
@@ -330,9 +332,18 @@ def _points(runs: Sequence[Run]) -> tuple[Point, ...]:
             _only([run for run, _ in scores], "accuracy run")
             _only([run for run, _, _ in costs], "throughput run")
             scored, overall_score = scores[0]
-            timed, usd, saturation = costs[0]
+            timed, cost, saturation = costs[0]
             _same_system(scored, timed)
-            points.append(Point(scored, timed, overall_score, usd, saturation))
+            points.append(
+                Point(
+                    scored,
+                    timed,
+                    overall_score,
+                    cost.usd_per_1000_pages_at_requests,
+                    cost.usd_per_1000_pages_at_limits,
+                    saturation,
+                )
+            )
     _same_footing(points)
     return tuple(points)
 
@@ -450,7 +461,8 @@ def description(report: Report) -> str:
     for name, point in zip(_point_names(report.points), report.points, strict=True):
         said.append(
             f"{name}: overall {_score(point.overall)}, "
-            f"{_usd(point.usd_per_1000_pages)} engine cost per 1,000 pages, engine "
+            f"{_usd(point.usd_per_1000_pages)} engine cost per 1,000 pages "
+            f"({_usd(point.usd_at_limits)} at limits, the upper bound), engine "
             f"{_saturated(point.saturation)}."
         )
     for figure in _MARKS:
@@ -660,7 +672,8 @@ def _legend(report: Report, colours: Colours, x: float, y: float) -> list[str]:
                 x + 26,
                 y + 20,
                 f"{_score(point.overall)} \u00b7 "
-                f"{_usd(point.usd_per_1000_pages)} engine cost",
+                f"{_usd(point.usd_per_1000_pages)} engine cost, "
+                f"{_usd(point.usd_at_limits)} at limits",
                 colours.ink,
             )
         )
@@ -839,6 +852,7 @@ def _points_section(report: Report) -> list[str]:
             "System",
             "OmniDocBench overall",
             "Engine cost per 1,000 pages",
+            "Upper bound, at limits",
             "Engine over the window",
             "Accuracy run",
             "Throughput run",
@@ -848,6 +862,7 @@ def _points_section(report: Report) -> list[str]:
                 _cell(name),
                 _score(point.overall),
                 _usd(point.usd_per_1000_pages),
+                _usd(point.usd_at_limits),
                 _saturation_cell(point.saturation),
                 _file(point.accuracy),
                 _file(point.throughput),

@@ -378,6 +378,22 @@ def test_cost_is_labelled_engine_cost(root: Path) -> None:
     assert "Cost per 1,000" not in written
 
 
+def test_the_price_at_the_limits_stands_beside_the_engine_cost(root: Path) -> None:
+    add(root, *EVERY_FILE)
+
+    assert draw(root) == 0
+
+    for which in CHARTS:
+        drawn = words(chart(root, which))
+        assert "$2 engine cost, $4 at limits" in drawn
+        assert "$4 engine cost, $8 at limits" in drawn
+        assert "$2 engine cost per 1,000 pages ($4 at limits" in chart(root, which)
+    points = section(page(root), "### The chart's points")
+    assert "| Upper bound, at limits |" in points
+    assert "| $2 | $4 |" in row(points, "slm-ocr")
+    assert "| $4 | $8 |" in row(points, "glmocr")
+
+
 def test_the_concurrency_64_run_is_in_the_throughput_table(root: Path) -> None:
     add(root, *EVERY_FILE)
 
@@ -567,7 +583,7 @@ def test_text_from_a_result_file_cannot_break_the_page_or_the_chart(
     assert page(root) == first
     assert first.count("<!-- /gen:results -->\n") == 1
     ET.fromstring(chart(root))  # noqa: S314 - our own output
-    assert row(section(first, "### The chart's points"), "slm-ocr").count(" | ") == 5
+    assert row(section(first, "### The chart's points"), "slm-ocr").count(" | ") == 6
 
 
 def schema_validator() -> Validator:
