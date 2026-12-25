@@ -183,3 +183,13 @@ mmproj-Qwen3.5-4B-BF16.gguf:
 
 Licence statement: the conversion's repository declares Apache License,
 Version 2.0, as the original does.
+
+---
+
+The docs site (mkdocs.yml and docs/, built by `just docs-build`) uses MkDocs,
+BSD 2-Clause License, and Material for MkDocs, MIT License, copyright Martin
+Donath. Neither is included in this repository. A built site carries the theme's
+stylesheets, scripts and favicon, and icons of Material Design Icons by the
+Pictogrammers (Pictogrammers Free License: the icons under the Apache License,
+Version 2.0). The build takes the theme's search libraries for languages other
+than English out of the site.

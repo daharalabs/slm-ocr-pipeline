@@ -1,6 +1,6 @@
 # Running on Modal
 
-Real GPUs are only on [Modal](https://modal.com), which bills by the second. What runs on or talks to Modal is in [`targets/modal/`](../targets/modal/) (`slm_ocr_modal`), a package of its own with the only dependency on the `modal` client ([milestone 4 breakdown](../plans/milestone-04-inference-on-modal.md), C51).
+Real GPUs are only on [Modal](https://modal.com), which bills by the second. What runs on or talks to Modal is in [`targets/modal/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/targets/modal/) (`slm_ocr_modal`), a package of its own with the only dependency on the `modal` client ([milestone 4 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-04-inference-on-modal.md), C51).
 
 So far it holds the **budget guard** and the **launcher** that every spending command goes through. No app spends anything yet: the engines and their recipes come with the later tasks of milestone 4.
 
@@ -39,7 +39,7 @@ For each function of the app, the price a second of its GPU, its CPU **limit** a
 | One physical CPU core | 0.0000131 |
 | One GiB of memory | 0.00000222 |
 
-These are the prices on <https://modal.com/pricing> as of 2026-12-23, for preemptible functions with no region pinned. The table the guard uses is in [`budget.py`](../targets/modal/src/slm_ocr_modal/budget.py). `just modal-spend` prints it beside the rates Modal returns, where the plan offers them. They are compared by eye for now; before the first GPU spend (task 4.5) the guard is to refuse a rate above the table's.
+These are the prices on <https://modal.com/pricing> as of 2026-12-23, for preemptible functions with no region pinned. The table the guard uses is in [`budget.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/targets/modal/src/slm_ocr_modal/budget.py). `just modal-spend` prints it beside the rates Modal returns, where the plan offers them. They are compared by eye for now; before the first GPU spend (task 4.5) the guard is to refuse a rate above the table's.
 
 For example, one L4 container limited to 4 cores and 24 GiB costs at most $1.13 in an hour ($1.122048, rounded up to the cent as the guard rounds).
 

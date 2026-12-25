@@ -1,6 +1,6 @@
 # The pipeline and `slm-ocr parse`
 
-The **pipeline** turns a **document** (a PDF, PNG or JPEG) into `result.v1` JSON and Markdown. It is a library, `slm_ocr.pipeline`, with a thin command on it, `slm-ocr parse`. It needs no GPU of its own: **recognition** is done by an **engine** it reaches over HTTP, and **layout detection** runs on the CPU. The terms in bold are defined in the [glossary](../GLOSSARY.md), and the choices behind the pipeline (C16 to C30) in the [milestone 3 breakdown](../plans/milestone-03-pipeline.md).
+The **pipeline** turns a **document** (a PDF, PNG or JPEG) into `result.v1` JSON and Markdown. It is a library, `slm_ocr.pipeline`, with a thin command on it, `slm-ocr parse`. It needs no GPU of its own: **recognition** is done by an **engine** it reaches over HTTP, and **layout detection** runs on the CPU. The terms in bold are defined in the [glossary](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/GLOSSARY.md), and the choices behind the pipeline (C16 to C30) in the [milestone 3 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-03-pipeline.md).
 
 ## The steps
 
@@ -56,7 +56,7 @@ uv run slm-ocr parse core/tests/documents/text-page.pdf \
 
 Standard error holds only what the command has to say: the parse report, why a parse failed, or what is wrong with the command line. ONNX Runtime's native logger can write a warning there as it is imported, on some virtual machines, so the command discards what is written to standard error during that one import. A program that uses the library sees it.
 
-The result goes to standard output unless `--output` names a file. It is UTF-8 JSON that validates against [`result.v1.schema.json`](../contracts/result.v1.schema.json). `--markdown` also writes the result's `markdown` to a file.
+The result goes to standard output unless `--output` names a file. It is UTF-8 JSON that validates against [`result.v1.schema.json`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contracts/result.v1.schema.json). `--markdown` also writes the result's `markdown` to a file.
 
 ## Configuration
 
@@ -88,7 +88,7 @@ Flags and `SLM_OCR_*` variables, and nothing else. A flag wins over its variable
 - **Retries.** A request is sent again, up to four times in all, after a connection error or a 429, 502, 503 or 504. Retries are not configurable from the command.
 - **Timeouts** are numbers of seconds above 0. `--overall-timeout` bounds each recognition request, not the parse, and not `--wait-ready`, which has its own time. A connection has 10 s to open. A request that stays quiet for longer than `--read-timeout` fails and is not sent again.
 
-The library's `PipelineConfig` has more than the command offers: the layout thresholds and thread count, the label table, the crop margin and the number of page images held. See [`config.py`](../core/src/slm_ocr/pipeline/config.py) and [`layout.py`](../core/src/slm_ocr/pipeline/layout.py).
+The library's `PipelineConfig` has more than the command offers: the layout thresholds and thread count, the label table, the crop margin and the number of page images held. See [`config.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/core/src/slm_ocr/pipeline/config.py) and [`layout.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/core/src/slm_ocr/pipeline/layout.py).
 
 ## Against an engine on Modal
 
@@ -117,7 +117,7 @@ Modal [ends a web request after 150 s](https://modal.com/docs/guide/webhook-time
 
 On an Apple-silicon Mac, `parse` can run against a real recogniser on the same machine, to see the pipeline work from end to end with no GPU account and no spend. It is a smoke test. Nothing it shows says how accurate, fast or costly the pipeline is, and its output may differ from that of the engines the project measures (vLLM and SGLang on an L4) and is not compared with it.
 
-The local engine is llama.cpp's `llama-server`: the official build of release b13681 for macOS on arm64, with the GGUF conversions of the two recognisers that `ggml-org` publishes. Licences and revisions are in [`NOTICE`](../NOTICE); the choices are C63 to C66 of the [milestone 4 breakdown](../plans/milestone-04-inference-on-modal.md).
+The local engine is llama.cpp's `llama-server`: the official build of release b13681 for macOS on arm64, with the GGUF conversions of the two recognisers that `ggml-org` publishes. Licences and revisions are in [`NOTICE`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/NOTICE); the choices are C63 to C66 of the [milestone 4 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-04-inference-on-modal.md).
 
 ### The commands
 
@@ -163,7 +163,7 @@ The shipped [recogniser profiles](#recogniser-profiles) run unchanged, and the e
 
 ## Recogniser profiles
 
-A **recogniser profile** holds what depends on the recogniser: one prompt for each **recognition kind**, the sampling fields, the sizes it takes an image at, the image encoding, the table format asked for and the token limit. Nothing tuned for one recogniser is applied to another. The profiles ship as TOML in [`recogniser_profiles/`](../core/src/slm_ocr/pipeline/recogniser_profiles/), each saying which model card it was written from.
+A **recogniser profile** holds what depends on the recogniser: one prompt for each **recognition kind**, the sampling fields, the sizes it takes an image at, the image encoding, the table format asked for and the token limit. Nothing tuned for one recogniser is applied to another. The profiles ship as TOML in [`recogniser_profiles/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/core/src/slm_ocr/pipeline/recogniser_profiles/), each saying which model card it was written from.
 
 | Profile | Image sides a multiple of | Pixels | Sampling | Token limit |
 |---|---|---|---|---|
@@ -202,7 +202,7 @@ It is **not** safe against:
 - a bare URL that your renderer turns into a link by itself;
 - the commands with which a math renderer makes links.
 
-The module's [docstring](../core/src/slm_ocr/pipeline/markdown.py) lists what is shown as text rather than as recognised.
+The module's [docstring](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/core/src/slm_ocr/pipeline/markdown.py) lists what is shown as text rather than as recognised.
 
 ## ONNX Runtime's telemetry
 
@@ -212,6 +212,6 @@ ONNX Runtime's official builds send telemetry to Microsoft by default, and only 
 
 The [simulator](simulator.md) answers with what it was sent: each element's text is the data URL of its region's image and the prompt, not the words on the page.
 
-**It shows** that a document goes through every step to a schema-valid result, that each region's image reaches the engine and the answer reaches its own element, and that failures, limits and retries are handled. The end-to-end tests are [`test_parse_simulator.py`](../core/tests/test_parse_simulator.py).
+**It shows** that a document goes through every step to a schema-valid result, that each region's image reaches the engine and the answer reaches its own element, and that failures, limits and retries are handled. The end-to-end tests are [`test_parse_simulator.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/core/tests/test_parse_simulator.py).
 
 **It cannot show** recognition quality, speed or cost, or that an engine could read what it was sent: it does not decode images. Its echo is as long as the image sent, so at a profile's token limit the echo of a large image, such as a whole page in a single-stage pipeline, is cut off and its element fails. Pass a high `--max-tokens`, as the example above does. That says nothing about how often a real recogniser is cut off.

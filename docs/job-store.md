@@ -2,11 +2,11 @@
 
 The **job store** is where the Kubernetes **target** keeps each **document** and **job**, and how it hands jobs to workers: a [Valkey](adr/0008-valkey-for-the-job-store.md) server, reached over the Redis protocol, and the layout on it that this page describes.
 
-Two programs follow this page: the [API](api.md), in Rust, and the [worker](worker.md), in Python. The worker's side of the layout is in place: its scripts, the module that runs them and [the loop](worker.md#how-a-job-moves-through-the-worker) that takes jobs with them. The [stand-in worker](contract.md#the-api-and-the-stand-in-worker), which runs the API's jobs without the layout model and an engine, does the part of the worker's work that a job's life needs, with the same scripts. A change to the layout changes this page and all of them in the same pull request, as a change to the HTTP interface changes [`contracts/`](../contracts/) first. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
+Two programs follow this page: the [API](api.md), in Rust, and the [worker](worker.md), in Python. The worker's side of the layout is in place: its scripts, the module that runs them and [the loop](worker.md#how-a-job-moves-through-the-worker) that takes jobs with them. The [stand-in worker](contract.md#the-api-and-the-stand-in-worker), which runs the API's jobs without the layout model and an engine, does the part of the worker's work that a job's life needs, with the same scripts. A change to the layout changes this page and all of them in the same pull request, as a change to the HTTP interface changes [`contracts/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/contracts/) first. Terms in **bold** are defined in [`GLOSSARY.md`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/GLOSSARY.md).
 
 The store is one server. Its transactions and scripts span several keys, which Redis Cluster would put in different slots.
 
-The server of [`compose.yaml`](../compose.yaml), for local work and tests, has no password. Only the host's loopback interface has its port published, but it is on Docker's default bridge, so any other container on that bridge can reach it at the container's address. Authentication on the cluster's server comes in milestone 9.
+The server of [`compose.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/compose.yaml), for local work and tests, has no password. Only the host's loopback interface has its port published, but it is on Docker's default bridge, so any other container on that bridge can reach it at the container's address. Authentication on the cluster's server comes in milestone 9.
 
 ## Keys
 
@@ -16,7 +16,7 @@ Every key starts with a prefix, `slm-ocr` unless configured otherwise (`API_KEY_
 |---|---|---|---|
 | `slm-ocr:job:<job_id>` | hash | The [job record](#the-job-record) | The job TTL, from submission. The worker sets it again when the job finishes. |
 | `slm-ocr:job:<job_id>:document` | string | The document's bytes as submitted, with no encoding, at most 10,485,760 | The job TTL, from submission. The worker deletes it when the job finishes. |
-| `slm-ocr:job:<job_id>:result` | string | The result, as [`result.v1`](../contracts/result.v1.schema.json) JSON in UTF-8 | The job TTL, from when the job finishes |
+| `slm-ocr:job:<job_id>:result` | string | The result, as [`result.v1`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contracts/result.v1.schema.json) JSON in UTF-8 | The job TTL, from when the job finishes |
 | `slm-ocr:jobs` | stream | The [job stream](#the-job-stream): one entry for each unfinished job | None. An entry is deleted when its job is acknowledged. |
 | `slm-ocr:jobs:dead` | stream | The **dead-letter stream**: one entry for each job [given up on](#giving-a-job-up) | None. Trimmed with `MAXLEN ~`. |
 
@@ -81,12 +81,12 @@ A worker writes a job's record, and changes an entry it holds, only through Lua 
 
 | Script | When | Keys | Arguments |
 |---|---|---|---|
-| [`start_job.lua`](../services/worker/src/slm_ocr_worker/lua/start_job.lua) | It has been handed an entry | record, job stream | group, entry ID, `started_at` |
-| [`finish_job.lua`](../services/worker/src/slm_ocr_worker/lua/finish_job.lua) | It has an outcome | record, document, result, job stream | group, entry ID, job TTL in seconds, status, `finished_at`, and the result's JSON or, for `failed`, the error message |
-| [`touch_job.lua`](../services/worker/src/slm_ocr_worker/lua/touch_job.lua) | An attempt is running: the [heartbeat](#heartbeats-and-taking-back) | job stream | group, entry ID, consumer, the delivery count to set, or empty to leave it |
-| [`release_job.lua`](../services/worker/src/slm_ocr_worker/lua/release_job.lua) | It [hands a job back](#handing-a-job-back) | job stream | group, entry ID, consumer, `WORKER_CLAIM_IDLE` in milliseconds, the delivery count to leave |
-| [`dead_letter_job.lua`](../services/worker/src/slm_ocr_worker/lua/dead_letter_job.lua) | It [gives a job up](#giving-a-job-up) | job stream, dead-letter stream, then, unless the entry names no job, record and document | group, entry ID, consumer, job TTL in seconds, the time now, reason, the record's error message, the dead-letter entry's message, `WORKER_DEAD_LETTER_MAXLEN` |
-| [`delete_idle_consumers.lua`](../services/worker/src/slm_ocr_worker/lua/delete_idle_consumers.lua) | At startup and hourly, [to tidy the group](#idle-consumers) | job stream | group, idle time in milliseconds |
+| [`start_job.lua`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/services/worker/src/slm_ocr_worker/lua/start_job.lua) | It has been handed an entry | record, job stream | group, entry ID, `started_at` |
+| [`finish_job.lua`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/services/worker/src/slm_ocr_worker/lua/finish_job.lua) | It has an outcome | record, document, result, job stream | group, entry ID, job TTL in seconds, status, `finished_at`, and the result's JSON or, for `failed`, the error message |
+| [`touch_job.lua`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/services/worker/src/slm_ocr_worker/lua/touch_job.lua) | An attempt is running: the [heartbeat](#heartbeats-and-taking-back) | job stream | group, entry ID, consumer, the delivery count to set, or empty to leave it |
+| [`release_job.lua`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/services/worker/src/slm_ocr_worker/lua/release_job.lua) | It [hands a job back](#handing-a-job-back) | job stream | group, entry ID, consumer, `WORKER_CLAIM_IDLE` in milliseconds, the delivery count to leave |
+| [`dead_letter_job.lua`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/services/worker/src/slm_ocr_worker/lua/dead_letter_job.lua) | It [gives a job up](#giving-a-job-up) | job stream, dead-letter stream, then, unless the entry names no job, record and document | group, entry ID, consumer, job TTL in seconds, the time now, reason, the record's error message, the dead-letter entry's message, `WORKER_DEAD_LETTER_MAXLEN` |
+| [`delete_idle_consumers.lua`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/services/worker/src/slm_ocr_worker/lua/delete_idle_consumers.lua) | At startup and hourly, [to tidy the group](#idle-consumers) | job stream | group, idle time in milliseconds |
 
 A script runs as one step, so it reads and writes by what it read, with no `WATCH`. It writes only an allowed transition, and it never creates a record, because a record written after the old one expired would have no `created_at` and no expiry. `HSET` on a record leaves its expiry as it is.
 
@@ -98,7 +98,7 @@ The worker reads replies as bytes, so that an entry holding bytes that are not U
 
 ### Transitions
 
-The allowed transitions are the contract's (`x-transitions` in [`openapi.yaml`](../contracts/openapi.yaml)):
+The allowed transitions are the contract's (`x-transitions` in [`openapi.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contracts/openapi.yaml)):
 
 | From | To | The script writes |
 |---|---|---|
@@ -219,7 +219,7 @@ The client itself retries nothing: the worker decides.
 
 ## Memory
 
-The server has a `maxmemory` limit and the `noeviction` policy, so that a full server refuses a write instead of dropping a job, a document or a result. The API answers a refused write with 503 `service_unavailable`. In [`compose.yaml`](../compose.yaml) the limit is 512 MiB, or `SLM_OCR_VALKEY_MAXMEMORY`; the cluster's server gets its limit in milestone 9.
+The server has a `maxmemory` limit and the `noeviction` policy, so that a full server refuses a write instead of dropping a job, a document or a result. The API answers a refused write with 503 `service_unavailable`. In [`compose.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/compose.yaml) the limit is 512 MiB, or `SLM_OCR_VALKEY_MAXMEMORY`; the cluster's server gets its limit in milestone 9.
 
 A server that is filling up must still be able to drain, which needs two things:
 
@@ -232,7 +232,7 @@ With a `maxmemory` of 0 the server has no limit, and the check is off. Compose a
 
 ### Unfinished jobs are limited
 
-The mark does not bound what results take. It stops only new documents: a job already queued still has its result to write, the script that writes it is `allow-oom`, and the result stays for the job TTL. So jobs queued before the mark was reached can write many times `maxmemory` after it. In the review of the [milestone 8 breakdown](../plans/milestone-08-worker.md), 40 queued jobs with tiny documents, finished one at a time with results of 1 MiB, took a server whose `maxmemory` was 8 MB to a `used_memory` of 51.67 MB. With `noeviction` nothing is evicted, but the server outgrows its container and is killed, and jobs are lost.
+The mark does not bound what results take. It stops only new documents: a job already queued still has its result to write, the script that writes it is `allow-oom`, and the result stays for the job TTL. So jobs queued before the mark was reached can write many times `maxmemory` after it. In the review of the [milestone 8 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-08-worker.md), 40 queued jobs with tiny documents, finished one at a time with results of 1 MiB, took a server whose `maxmemory` was 8 MB to a `used_memory` of 51.67 MB. With `noeviction` nothing is evicted, but the server outgrows its container and is killed, and jobs are lost.
 
 So the API also limits the jobs unfinished. Before it writes a document it reads the job stream's length, `XLEN`, and refuses the submission with 503 `service_unavailable` when that is `API_MAX_UNFINISHED` or more, 100 by default.
 
@@ -248,9 +248,9 @@ The margin that the mark leaves has to hold a result for every job that can be u
     ≤ (1 − API_REDIS_HIGH_WATER) × maxmemory
 ```
 
-`WORKER_MAX_RESULT_BYTES` is the largest result a worker writes, 16 MiB by default (milestone 8, [C79](../plans/milestone-08-worker.md#choices-this-breakdown-assumes)), and the 1.25 is the allocator's quarter, as for a document. APIs that share a server add up. The three values and `maxmemory` are therefore chosen together:
+`WORKER_MAX_RESULT_BYTES` is the largest result a worker writes, 16 MiB by default (milestone 8, [C79](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-08-worker.md#choices-this-breakdown-assumes)), and the 1.25 is the allocator's quarter, as for a document. APIs that share a server add up. The three values and `maxmemory` are therefore chosen together:
 
-| | The defaults | `just serve-api` with [`compose.yaml`](../compose.yaml)'s server |
+| | The defaults | `just serve-api` with [`compose.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/compose.yaml)'s server |
 |---|---|---|
 | `API_MAX_UNFINISHED` | 100 | 32 |
 | `API_MAX_SUBMISSIONS` | 32 | 8 |
@@ -260,7 +260,7 @@ The margin that the mark leaves has to hold a result for every job that can be u
 | `API_REDIS_HIGH_WATER` | 0.8 | 0.8 |
 | `maxmemory` | at least 13,200 MiB, about 13 GiB | 512 MiB, a margin of 102.4 MiB |
 
-The defaults do not fit Compose's 512 MiB, so what runs against it sets smaller values: `just serve-api` sets the two of the API, and a worker run against the same server needs that `WORKER_MAX_RESULT_BYTES`. The stand-in worker has no such setting: it writes the [example results](../contracts/examples/valid/), each a few kilobytes. Milestone 9 sizes the cluster's `maxmemory`, limit and result cap by the same arithmetic.
+The defaults do not fit Compose's 512 MiB, so what runs against it sets smaller values: `just serve-api` sets the two of the API, and a worker run against the same server needs that `WORKER_MAX_RESULT_BYTES`. The stand-in worker has no such setting: it writes the [example results](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/contracts/examples/valid/), each a few kilobytes. Milestone 9 sizes the cluster's `maxmemory`, limit and result cap by the same arithmetic.
 
 CI's [`contract-api`](contract.md#the-api-and-the-worker) job runs six APIs, each with a worker, on one server, so their margins add up: `API_MAX_UNFINISHED` 100, above the jobs the suite or a Schemathesis run leaves unfinished, `API_MAX_SUBMISSIONS` 8 and `WORKER_MAX_RESULT_BYTES` 2 MiB need 6 × (100 + 8) × 2 MiB × 1.25 = 1,620 MiB, and the job gives the server a `maxmemory` of 8 GiB, a margin of 1,638 MiB. That is a limit, not memory set aside.
 

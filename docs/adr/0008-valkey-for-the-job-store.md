@@ -1,6 +1,6 @@
 # The job store's server is Valkey, not Redis
 
-The Kubernetes target keeps documents and jobs in [Valkey](https://github.com/valkey-io/valkey) (BSD-3-Clause), a Redis-compatible server, pinned by digest. Where D7, D8 and [ADR 0003](0003-redis-streams-for-job-delivery.md) say "Redis", read the Redis protocol and its data structures: hashes, strings, streams and consumer groups. This is choice C31 of the [milestone 7 breakdown](../../plans/milestone-07-rust-api.md), agreed by the owner on 2026-12-23.
+The Kubernetes target keeps documents and jobs in [Valkey](https://github.com/valkey-io/valkey) (BSD-3-Clause), a Redis-compatible server, pinned by digest. Where D7, D8 and [ADR 0003](0003-redis-streams-for-job-delivery.md) say "Redis", read the Redis protocol and its data structures: hashes, strings, streams and consumer groups. This is choice C31 of the [milestone 7 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-07-rust-api.md), agreed by the owner on 2026-12-23.
 
 The reason is the licence. Redis Open Source 7.4 and later is under RSALv2 or SSPLv1, and Redis 8 adds AGPLv3 as a third choice. [ADR 0005](0005-licence-and-terms-constraints.md) permits none of them for what the project ships or defaults to. The reference's `redis:7-alpine` is a floating tag that had moved to Redis 7.4.12 by 2026-12-23.
 

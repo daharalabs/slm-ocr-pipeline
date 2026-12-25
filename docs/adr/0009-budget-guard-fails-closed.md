@@ -1,6 +1,6 @@
 # The budget guard fails closed
 
-Every command that spends on Modal goes through a launcher that asks a budget guard first. The guard adds the most the session can be billed for, its **ceiling**, to what the month has already cost, and refuses when the sum would pass the budget less a reserve ($50 and $5 by default, D16). Whatever it cannot find out refuses. This is choice C53 of the [milestone 4 breakdown](../../plans/milestone-04-inference-on-modal.md).
+Every command that spends on Modal goes through a launcher that asks a budget guard first. The guard adds the most the session can be billed for, its **ceiling**, to what the month has already cost, and refuses when the sum would pass the budget less a reserve ($50 and $5 by default, D16). Whatever it cannot find out refuses. This is choice C53 of the [milestone 4 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-04-inference-on-modal.md).
 
 ## What it rests on
 
