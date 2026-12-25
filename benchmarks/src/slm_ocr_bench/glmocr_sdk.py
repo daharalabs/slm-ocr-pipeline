@@ -25,8 +25,11 @@ from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
 from slm_ocr.pipeline import models
 from slm_ocr_bench import datasets
-from slm_ocr_bench.omnidocbench_scorer import passed_on, uv_directories
 from slm_ocr_bench.results import without_secret_keys
+from slm_ocr_bench.scorer_environment import (
+    passed_on,
+    uv_directories,
+)
 
 # The release of C119: 0.1.5, of 2026-04-08. The environment locks it.
 VERSION = "0.1.5"

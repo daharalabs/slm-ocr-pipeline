@@ -89,6 +89,21 @@ included: its environment installs it from its repository.
 
 ---
 
+olmOCR-bench's official scorer, part of olmOCR by the Allen Institute for AI,
+licensed under the Apache License, Version 2.0:
+
+    https://github.com/allenai/olmocr
+    at commit f7cfe4c22098b154c76b6ec950d1c0a464eecf8d
+
+benchmarks/envs/olmocrbench/driver.py is adapted from olmocr/bench/benchmark.py:
+it repeats in our own code what that file's main() does to gather the tests,
+add the baseline tests, take the mean over the test files and draw the bootstrap,
+with the order of the tests and NumPy's seed fixed, and it calls the scorer's own
+functions for the rest. The scorer itself is not included: its environment
+installs it from its repository.
+
+---
+
 Logos in docs/assets/logos/, used in the README's figures, copied byte for byte
 from Simple Icons 16.41.0, released under CC0 1.0 Universal:
 

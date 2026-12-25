@@ -326,7 +326,8 @@ jobs:
   # baseline, each in its own locked environment under benchmarks/envs/:
   # predictions written from the ground truth, and runs of the pipeline and of
   # the SDK against the simulator (docs/benchmarks.md). OmniDocBench without
-  # CDM, whose 13.65 GB image CI does not pull.
+  # CDM, whose 13.65 GB image CI does not pull; olmOCR-bench's fixtures hold no
+  # math test, so CI downloads no browser.
   benchmarks:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

@@ -39,7 +39,7 @@ from pydantic import JsonValue
 
 from slm_ocr.engine import EngineClient, EngineError
 from slm_ocr.pipeline import models, settings
-from slm_ocr_bench import glmocr_sdk, omnidocbench, pages
+from slm_ocr_bench import glmocr_sdk, omnidocbench, pages, runs
 from slm_ocr_bench.omnidocbench_scorer import Scorer
 from slm_ocr_bench.results import (
     BaselineSystem,
@@ -132,7 +132,7 @@ def _engine_settings(environ: Mapping[str, str]) -> _Engine:
             ignored=set(settings.VARIABLES) - _ENGINE_VARIABLES,
         )
     except settings.SettingsError as error:
-        raise omnidocbench.RunError(str(error)) from error
+        raise runs.RunError(str(error)) from error
     engine = options.config.engine
     return _Engine(
         engine.base_url,
@@ -466,25 +466,23 @@ def _made(
     log: Callable[[str], None],
 ) -> int:
     hidden = Secrets(where.base_url, where.headers)
-    engine = omnidocbench.engine_of(arguments.engine, where.model)
-    dataset = omnidocbench.open_dataset(arguments.dataset)
-    selected = omnidocbench.selected_pages(
-        dataset, arguments.page_names, arguments.limit
-    )
+    engine = runs.engine_of(arguments.engine, where.model)
+    benchmark = omnidocbench.OmniDocBench(arguments.dataset, scorer, arguments.workers)
+    selected = benchmark.select(arguments.page_names, arguments.limit, ())
     commit = pages.clean_commit(repository)
-    run = omnidocbench.run_directory(arguments.run_id, arguments.runs, repository)
+    run = runs.run_directory(arguments.run_id, arguments.runs, repository)
     # Its records count under the run's own configuration, so they would be kept
     # and written as the baseline's.
-    if omnidocbench.holds_a_diagnostic(run):
-        raise omnidocbench.RunError(
+    if runs.holds_a_diagnostic(run):
+        raise runs.RunError(
             f"{run.path} holds a diagnostic, not a run of the baseline: give "
             "another --run-id"
         )
-    results = omnidocbench.results_directory(
-        arguments.results, engine, dataset, repository, run
+    results = runs.results_directory(
+        arguments.results, engine, benchmark, repository, run
     )
-    scoring = scorer(run)
-    scoring.check()
+    runs.check_same_dataset(run, benchmark.described)
+    benchmark.check_scorer(run, selected)
     weights_directory = weights()
     sdk = glmocr_sdk.Sdk(repository, environ, run.path / "sdk", execute)
     sdk.check()
@@ -497,13 +495,13 @@ def _made(
         )
     )
     configuration_sha256 = _configuration_sha256(configuration, engine, commit)
-    omnidocbench.check_other_configurations(
-        run, selected, configuration_sha256, commit, arguments.reparse, log
+    runs.check_other_configurations(
+        run, selected.pages, configuration_sha256, commit, arguments.reparse, log
     )
     log(f"run {run.path.name}, in {run.path}; --run-id {run.path.name} resumes it")
 
-    parsed = omnidocbench.Parsed(
-        dataset=dataset.described,
+    parsed = runs.Parsed(
+        dataset=benchmark.described,
         system=BaselineSystem(
             kind="baseline",
             name=NAME,
@@ -514,9 +512,9 @@ def _made(
         configuration_sha256=configuration_sha256,
         engine=engine,
         client=pages.client(),
-        pages=tuple(page.name for page in selected),
+        pages=tuple(page.name for page in selected.pages),
     )
-    omnidocbench.keep_parsed(run, parsed, hidden)
+    runs.keep_parsed(run, parsed, hidden)
     pages.begin_invocation(
         run,
         hidden.redact(arguments.command),
@@ -530,14 +528,12 @@ def _made(
         run=run,
         configuration_sha256=configuration_sha256,
         chunk_size=arguments.chunk_size,
-        ready_timeout=arguments.wait_ready
-        or where.wait_ready
-        or omnidocbench.READY_TIMEOUT,
+        ready_timeout=arguments.wait_ready or where.wait_ready or runs.READY_TIMEOUT,
         gone_timeout=arguments.gone_timeout,
         writer=Writer(hidden),
         log=log,
     )
-    stopped = driving.drive(selected)
+    stopped = driving.drive(selected.pages)
     pages.end_invocation(run, driving.seconds)
     if stopped:
         remaining = sum(
@@ -545,7 +541,7 @@ def _made(
                 run, page, pages.input_sha256(page), configuration_sha256
             )
             is None
-            for page in selected
+            for page in selected.pages
         )
         log(
             f"stopped: {stopped}. {remaining} pages remain; run again with "
@@ -553,15 +549,13 @@ def _made(
         )
         return 1
 
-    return omnidocbench.score_and_write(
+    return runs.score_and_write(
         run=run,
-        dataset=dataset,
+        benchmark=benchmark,
         selected=selected,
         parsed=parsed,
         harness_commit=commit,
         commands=[i.command for i in pages.invocations(run)],
-        scoring=scoring,
-        workers=arguments.workers,
         results=results,
         hidden=hidden,
         log=log,
@@ -573,9 +567,9 @@ def _reported(work: Callable[[], int], say: Callable[[str], None]) -> int:
         try:
             return work()
         except glmocr_sdk.SdkError as error:
-            raise omnidocbench.RunError(str(error)) from error
+            raise runs.RunError(str(error)) from error
 
-    return omnidocbench.reported(refusing, say)
+    return runs.reported(refusing, say)
 
 
 def run(
@@ -597,7 +591,7 @@ def run(
 
     try:
         where = _engine_settings(environ)
-    except omnidocbench.RunError as error:
+    except runs.RunError as error:
         say(f"error: {error}")
         return 1
 
@@ -627,7 +621,7 @@ def run(
 def _reformatted(
     sdk: glmocr_sdk.Sdk,
     result_formatter: Mapping[str, JsonValue],
-    finished: omnidocbench.Finished,
+    finished: runs.Finished,
     output: Path,
 ) -> dict[str, bytes]:
     """The prediction of each page from its raw JSON: empty for a page the SDK
@@ -635,7 +629,7 @@ def _reformatted(
     shutil.rmtree(output, ignore_errors=True)
     sdk.reformat(result_formatter, finished.run.path / "raw", output)
     predictions: dict[str, bytes] = {}
-    for page in finished.selected:
+    for page in finished.selected.pages:
         written = output / page.prediction
         predictions[page.name] = written.read_bytes() if written.is_file() else b""
     return predictions
@@ -650,12 +644,18 @@ def _diagnosed(
     scorer: Callable[[pages.RunDirectory], Scorer] | None,
     say: Callable[[str], None],
 ) -> int:
-    finished = omnidocbench.finished_run(
-        arguments.run_id, arguments.runs, arguments.dataset, repository
+    scoring = scorer or omnidocbench.default_scorer(arguments.cdm, repository, environ)
+    finished = runs.finished_run(
+        arguments.run_id,
+        arguments.runs,
+        lambda: omnidocbench.OmniDocBench(
+            arguments.dataset, scoring, arguments.workers
+        ),
+        repository,
     )
     system = finished.parsed.system
     if system.kind != "baseline" or finished.parsed.diagnostic is not None:
-        raise omnidocbench.RunError(
+        raise runs.RunError(
             f"{finished.run.path} is not a run of the SDK baseline, whose raw JSON "
             "alone can be formatted again"
         )
@@ -666,11 +666,11 @@ def _diagnosed(
     merging = pipeline["result_formatter"]
     unmerging = {**merging, "enable_merge_formula_numbers": False}
 
-    target = omnidocbench.run_directory(
+    target = runs.run_directory(
         f"{arguments.run_id}{_DIAGNOSTIC_SUFFIX}", arguments.runs, repository
     )
-    if target.path.exists() and not omnidocbench.holds_a_diagnostic(target):
-        raise omnidocbench.RunError(
+    if target.path.exists() and not runs.holds_a_diagnostic(target):
+        raise runs.RunError(
             f"{target.path} is not a diagnostic, so it is not removed: move it to "
             "make the diagnostic"
         )
@@ -681,10 +681,10 @@ def _diagnosed(
     again = _reformatted(sdk, merging, finished, work / "merged")
     if differing := [
         page.name
-        for page in finished.selected
+        for page in finished.selected.pages
         if again[page.name] != (finished.run.predictions / page.prediction).read_bytes()
     ]:
-        raise omnidocbench.RunError(
+        raise runs.RunError(
             f"formatting the raw JSON of {finished.run.path} again does not give the "
             f"predictions of the run, such as that of {differing[0]}, so no "
             "diagnostic is made"
@@ -708,8 +708,8 @@ def _diagnosed(
     )
     shutil.rmtree(target.path, ignore_errors=True)
     # First, so that one that is interrupted is still known for a diagnostic.
-    omnidocbench.keep_parsed(target, parsed, Secrets())
-    for page in finished.selected:
+    runs.keep_parsed(target, parsed, Secrets())
+    for page in finished.selected.pages:
         prediction = unmerged[page.name]
         record = finished.records[page.name].model_copy(
             update={"prediction_sha256": hashlib.sha256(prediction).hexdigest()}

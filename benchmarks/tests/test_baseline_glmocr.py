@@ -34,22 +34,19 @@ from glmocr_support import (
     named,
 )
 from hub_support import manifest_of
+from runner_support import (
+    MODAL_ENGINE,
+    MODEL,
+    SIMULATOR_ENGINE,
+    commit_more,
+    engine_file,
+    head,
+)
 from slm_ocr_bench import baseline_glmocr, glmocr_sdk, omnidocbench
 from slm_ocr_bench.glmocr_sdk import Completed
 from slm_ocr_bench.pages import RunDirectory
 from slm_ocr_bench.results import BaselineSystem, ResultFile
-from test_omnidocbench import (
-    MODAL_ENGINE,
-    MODEL,
-    SIMULATOR_ENGINE,
-    StandInScorer,
-    commit_more,
-    engine_file,
-    head,
-    repository,
-)
-
-__all__ = ["repository"]  # The fixture, used by name.
+from test_omnidocbench import StandInScorer
 
 _SCHEMA: Validator = Draft202012Validator(json.loads(SCHEMA_PATH.read_text("utf-8")))
 PROXY_VALUE = "a-made-up-token-of-the-proxy"

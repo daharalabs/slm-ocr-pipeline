@@ -2,7 +2,7 @@
 
 A **result file** records one **run**, a pass of one system over a benchmark's pages: what ran, on what, and what was measured. Every figure, table and chart this project publishes about quality, speed or cost is to come from these files. The [milestone 5 breakdown](../plans/milestone-05-evaluation-harness.md) sets out the harness that writes them.
 
-No result file is committed yet. The harness's runners write them, such as [`slm-ocr-bench omnidocbench`](../docs/benchmarks.md#running-omnidocbench), and write one of a stand-in engine only into its run directory.
+No result file is committed yet. The harness's runners write them, such as [`slm-ocr-bench omnidocbench`](../docs/benchmarks.md#running-omnidocbench) and [`slm-ocr-bench olmocrbench`](../docs/benchmarks.md#running-olmocr-bench), and write one of a stand-in engine only into its run directory.
 
 `just bench-chart` draws the [benchmark page](../docs/benchmarks.md) and its chart from these files and nothing else, and `just readme-check`, which CI runs, fails when they differ.
 

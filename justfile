@@ -84,7 +84,14 @@ bench-run benchmark system *options:
 # Install the scorers' isolated environments, under benchmarks/envs/
 bench-envs:
     uv sync --project benchmarks/envs/omnidocbench --locked
+    uv sync --project benchmarks/envs/olmocrbench --locked
     uv sync --project benchmarks/envs/glmocr --locked
+
+# A run on olmOCR-bench's own tests needs it, the fixtures do not; on Linux,
+# `playwright install-deps chromium` also installs its system libraries.
+# Download the browser that olmOCR-bench's math tests render equations in
+bench-chromium:
+    uv run --project benchmarks/envs/olmocrbench --locked playwright install --only-shell chromium
 
 # Run the fixtures through the official scorers and the SDK baseline, as CI's
 # benchmarks job does (needs `just bench-envs`, and Docker and both layout
