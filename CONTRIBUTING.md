@@ -86,6 +86,7 @@ actionlint also checks the shell in workflow `run:` steps with shellcheck, but o
 | `just check` | Runs every check, Python first (`check-python`: lint, type-check, tests), then Rust (`check-rust`: format check, clippy, tests), stopping at the first failure. Does not run the pre-commit hooks. |
 | `just hooks` | Runs every pre-commit hook on every file, then scans the history of the checked-out commit for secrets. Like `fmt`, it can rewrite files: a hook that fixes a file changes it and fails the recipe. |
 | `just fetch-models` | Downloads the layout model's weights and checks their SHA-256. Does nothing if they are already there and right. |
+| `just bench-fetch <benchmark>` | Downloads the dataset of `omnidocbench` (about 1.6 GB) or `olmocrbench` (about 357 MB) at its [pinned revision](docs/benchmarks.md#the-datasets) into `~/.cache/slm-ocr/benchmarks/` and checks every file's size and SHA-256. Keeps the files that are already there and right. |
 | `just mac-engine <profile>` | Runs a pinned local [engine](docs/pipeline.md#try-it-on-a-mac) for `glm-ocr` or `qwen3.5-4b` in the foreground, on `127.0.0.1:18080`, on an Apple-silicon Mac only. Its first run downloads several GB. A smoke test, not a benchmark. |
 | `just sim` | Runs the [engine simulator](docs/simulator.md) in the foreground, on `127.0.0.1:18000`, with a second, strict one on `127.0.0.1:18001`. Needs Docker. |
 | `just valkey` | Runs the job store's server, Valkey, in the foreground, on `127.0.0.1:16379`, for the [API](docs/api.md). Needs Docker. |
