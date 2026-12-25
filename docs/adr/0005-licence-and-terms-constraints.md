@@ -77,9 +77,18 @@ The rule above stands, with one further allowance, proposed in the [milestone 5 
 - The allowance is about licences only. It changes nothing about the terms rule for publishing comparisons: a hosted service whose terms forbid publishing results stays out of published comparisons, and a dataset's terms still govern what is published from it, whatever this allows.
 - What the project itself ships keeps the rule.
 
+## Amendment, 2026-12-25: BuildKit
+
+The rule above stands. The named infrastructure images of the amendment on infrastructure images, above, gain one, agreed by the owner: BuildKit's official image, `moby/buildkit`, which the CI job `images` runs to build the project's two images.
+
+- The same terms hold. It is pulled from its publisher at a pinned digest, used unmodified and never redistributed by the project, with its notable contents recorded in `NOTICE`. It is used only for the project's own builds, and nothing in it is shipped inside the project's images.
+- The repository runs the pinned image only as the `docker-container` builder of CI's `images` job, which builds the two images and the throwaway build-context check of `deploy/tests/test_images.py`. A local build uses the BuildKit built into Docker's engine, which involves no `moby/buildkit` image, or, if it uses the image, creates its builder with the `driver-opts` value that CI pins.
+- BuildKit itself is under the Apache License, Version 2.0. The image is built on Alpine Linux, with BusyBox and apk-tools under the GPL-2.0 in its base system.
+- Its copyleft also reaches programs that the image carries beside BuildKit, which this amendment names: QEMU's user-mode emulators (GPL-2.0, statically linked with GLib under the LGPL-2.1), Git (GPL-2.0), iptables (GPL-2.0), FUSE 3 (GPL-2.0, its library LGPL-2.1), util-linux's tools (GPL and LGPL) and XZ Utils (its scripts GPL-2.0-or-later), with the libraries these programs link, among them libnftnl, libmnl, libidn2 and libunistring (GPL or LGPL). The image's `runc` is statically linked with libseccomp (LGPL-2.1).
+
 ## Amendment, 2026-12-25: the gateway's images
 
-The rule above stands. The named infrastructure images of the amendment on infrastructure images, above, gain two, proposed in the [milestone 12 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-12-gateway.md) (C131, owner question 2). Each is allowed on the terms of the amendment on infrastructure images: pulled from its publisher at a pinned digest, used unmodified and never redistributed by the project, with its notable contents recorded in `NOTICE`.
+The rule above stands. The named infrastructure images of the amendment on infrastructure images, above, gain two. The owner agreed them on 2026-12-26 with the [milestone 12 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-12-gateway.md) (C131, owner question 2). Each is allowed on the terms of the amendment on infrastructure images: pulled from its publisher at a pinned digest, used unmodified and never redistributed by the project, with its notable contents recorded in `NOTICE`.
 
 - Envoy Gateway's image, `envoyproxy/gateway` (Apache-2.0), which runs the gateway's controller, its certificate job and the proxies' shutdown manager. It is built on Google's distroless `base-nossl` image, which carries the GNU C library (LGPL-2.1).
 - Envoy's distroless image, `envoyproxy/envoy` (Apache-2.0), which runs the proxies. It is built on distroless `base-nossl-debian13`, which carries the GNU C library too.

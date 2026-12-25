@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from hub_support import REPOSITORY, REVISION, Hub, manifest_of, serve
-from slm_ocr_bench import cli, datasets
+from slm_ocr_bench import cli, datasets, glmocr_sdk
 
 FILES = {"README.md": b"a made-up dataset\n", "images/one.png": b"made up"}
 SIZE = sum(len(data) for data in FILES.values())
@@ -116,3 +116,24 @@ def test_a_benchmark_s_cache_is_one_directory_for_each_revision(
     assert datasets.dataset_dir(benchmark) == (
         home / ".cache" / "slm-ocr" / "benchmarks" / benchmark / revision
     )
+
+
+def test_fetch_writes_the_baselines_layout_model_where_a_run_checks_for_it(
+    tmp_path: Path,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.delenv("SLM_OCR_MODELS_DIR", raising=False)
+    monkeypatch.setattr(glmocr_sdk, "LAYOUT", manifest_of(FILES))
+    directory = home / ".cache" / "slm-ocr" / "models" / "dataset" / REVISION
+
+    with serve(FILES) as hub:
+        monkeypatch.setattr(datasets, "HUB_ENDPOINT", hub.url)
+        assert cli.main(["fetch", "glmocr-layout"]) == 0
+
+    assert hub.requests == [
+        f"/{REPOSITORY}/resolve/{REVISION}/{name}" for name in FILES
+    ]
+    assert str(directory) in capsys.readouterr().out
+    assert glmocr_sdk.check_layout() == directory
