@@ -7,6 +7,7 @@ Every test ends by checking that the job store refused neither the API's user
 nor the worker's (C98).
 """
 
+import functools
 import json
 import subprocess
 import sys
@@ -630,9 +631,13 @@ def test_deleting_the_api_lets_a_submission_in_flight_finish() -> None:
 
 # Out of memory.
 
-# An image near the pixel limit, of 16 bits and four channels: a check of it
-# holds about 1.75 GiB and a parse about 1.7 GiB (docs/api.md, docs/worker.md).
-_LARGE = blank_png(9_459, 9_459, 16, 6)
+
+@functools.cache
+def _large() -> bytes:
+    """An image near the pixel limit, of 16 bits and four channels: a check of it
+    holds about 1.75 GiB and a parse about 1.7 GiB (docs/api.md,
+    docs/worker.md). Made when a test needs it, as it takes a while."""
+    return blank_png(9_459, 9_459, 16, 6)
 
 
 def _oom_kills(name: str) -> int:
@@ -668,7 +673,7 @@ def test_over_its_memory_limit_a_worker_loses_its_parse_process_alone() -> None:
         _limited("worker", "1280Mi", "512Mi", WORKER_CLAIM_IDLE="30") as worker,
         _api() as client,
     ):
-        job_id = _submit(client, _LARGE)
+        job_id = _submit(client, _large())
         try:
             left = "the attempt failed, and the job is left to be taken back"
 
@@ -711,7 +716,7 @@ def test_over_its_memory_limit_the_api_loses_its_checker_alone() -> None:
         following("logs", "--follow", api, IN) as log,
     ):
         response = httpx.post(
-            f"{url}/v1/jobs", files={"document": ("large.png", _LARGE)}, timeout=120
+            f"{url}/v1/jobs", files={"document": ("large.png", _large())}, timeout=120
         )
         assert response.status_code == 503, response.text
         assert response.json()["code"] == "service_unavailable"
