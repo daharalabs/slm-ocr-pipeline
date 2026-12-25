@@ -74,6 +74,16 @@ def test_the_engine_is_saturated_if_it_was_full_or_queued_in_90_percent() -> Non
     assert (below.share_saturated, below.saturated) == (9 / 11, False)
 
 
+def test_the_busy_seconds_are_those_of_the_window_in_which_any_call_ran() -> None:
+    # In any order: two calls that overlap (11 to 14), one inside another, one
+    # over each end of the window from 10 to 20, and one outside it.
+    calls = [(12, 14), (11, 13), (16, 18), (16.5, 17), (8, 10.5), (19, 23), (21, 22)]
+
+    # 10 to 10.5, 11 to 14, 16 to 18 and 19 to 20.
+    assert measures.busy_seconds(calls, opens=10, closes=20) == 0.5 + 3 + 2 + 1
+    assert measures.busy_seconds([], opens=10, closes=20) == 0
+
+
 def test_a_window_that_lasted_no_time_gives_no_figure() -> None:
     with pytest.raises(measures.MeasureError, match="lasted no time"):
         measures.window_of([1.0] * 152, in_flight=32)

@@ -64,6 +64,21 @@ def in_window(completions: Sequence[float], window: Window) -> list[int]:
     return sorted(order[window.first_completion : window.last_completion])
 
 
+def busy_seconds(
+    calls: Sequence[tuple[float, float]], *, opens: float, closes: float
+) -> float:
+    """The seconds from ``opens`` to ``closes`` during which any of ``calls``,
+    each from its start to its end, was running: time two of them share counts
+    once."""
+    seconds, counted_to = 0.0, opens
+    for start, end in sorted(calls):
+        start, end = max(start, counted_to), min(end, closes)
+        if end > start:
+            seconds += end - start
+            counted_to = end
+    return seconds
+
+
 def _nearest_rank(ordered: Sequence[float], percent: int) -> float:
     # ceil(percent x n / 100), in whole numbers.
     rank = -(-percent * len(ordered) // 100)

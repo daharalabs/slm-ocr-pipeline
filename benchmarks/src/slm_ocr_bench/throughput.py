@@ -7,8 +7,8 @@ The pipeline's pages go through ``pages`` with as many documents at once as
 requests in flight, and the SDK's in one run of its own batch command, as the
 baseline's runner gives it a chunk. While they do, the engine's requests are read
 once a second (``engine_metrics``). ``measures`` gives the window, the rate, the
-latencies and whether the engine was saturated, and ``cost`` what the engine's
-container cost over the window.
+latencies, whether the engine was saturated and how long the pipeline's layout
+detector was busy, and ``cost`` what the engine's container cost over the window.
 
 A run is made in one go: it is not resumed, since a window over an interrupted
 run measures nothing. One in which a page or a request failed is no figure; its
@@ -19,8 +19,7 @@ import asyncio
 import json
 import time
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -29,7 +28,10 @@ from pydantic import JsonValue
 
 from slm_ocr.engine import EngineError
 from slm_ocr.pipeline import models
-from slm_ocr.pipeline.config import PipelineConfig
+from slm_ocr.pipeline.config import PipelineConfig, Shape
+from slm_ocr.pipeline.documents import PageImage
+from slm_ocr.pipeline.layout import LayoutDetector, Region
+from slm_ocr.pipeline.layout_onnx import OnnxLayoutDetector
 from slm_ocr.pipeline.parsing import Pipeline
 from slm_ocr_bench import (
     baseline_glmocr,
@@ -89,15 +91,27 @@ class Arguments:
     runs: Path | None = None
 
 
+@dataclass
+class _Progress:
+    """What has been measured, filled in while the pages go, so that a run that
+    ends early keeps it. A time is ``time.perf_counter``'s."""
+
+    started: float
+    """When the pages were started; once they are all sent, when the first
+    was."""
+    completed: dict[str, float] = field(default_factory=dict[str, float])
+    """When each page that got a result had it."""
+    layout_calls: list[tuple[float, float]] = field(
+        default_factory=list[tuple[float, float]]
+    )
+    """When each call of the pipeline's layout detector began and ended."""
+
+
 @dataclass(frozen=True)
 class _Sent:
-    """What sending the page set gave. A time is ``time.perf_counter``'s."""
+    """What sending the page set gave."""
 
     records: Mapping[str, pages.Record]
-    completed: Mapping[str, float]
-    """When each page that got a result had it."""
-    started: float
-    """When the first page was sent."""
     failed_requests: int | None = None
     """The baseline's, which only its log says."""
 
@@ -109,7 +123,7 @@ class _System:
     recorded: PipelineSystem | BaselineSystem
     in_flight: int
     """The most pages it keeps in flight."""
-    send: Callable[[], _Sent]
+    send: Callable[[_Progress], _Sent]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -128,12 +142,37 @@ class _Context:
     log: Callable[[str], None]
 
 
-# What makes a pipeline of a configuration.
-MakePipeline = Callable[[PipelineConfig], AbstractAsyncContextManager[pages.Parser]]
+# What makes the layout detector of a configuration.
+MakeDetector = Callable[[PipelineConfig], LayoutDetector]
+
+
+def _onnx_detector(config: PipelineConfig) -> LayoutDetector:
+    return OnnxLayoutDetector(config.models_dir, threads=config.layout.threads)
+
+
+class _TimedDetector:
+    """A layout detector that keeps when each call of another began and ended.
+
+    The parse reports' layout stage cannot say how long detection took: it holds
+    each page's wait for a thread and for the other pages' detection as well.
+    """
+
+    def __init__(
+        self, detector: LayoutDetector, calls: list[tuple[float, float]]
+    ) -> None:
+        self._detector = detector
+        self._calls = calls
+
+    def detect(self, page_image: PageImage) -> Sequence[Region]:
+        started = time.perf_counter()
+        try:
+            return self._detector.detect(page_image)
+        finally:
+            self._calls.append((started, time.perf_counter()))
 
 
 def _pipeline(
-    context: _Context, config: PipelineConfig, make_pipeline: MakePipeline
+    context: _Context, config: PipelineConfig, make_detector: MakeDetector
 ) -> _System:
     concurrency = context.arguments.concurrency or config.concurrency
     config = config.model_copy(update={"concurrency": concurrency})
@@ -148,14 +187,20 @@ def _pipeline(
         else None,
         max_document_bytes=config.documents.max_document_bytes,
     )
+    calls: list[tuple[float, float]] = []
     # Before the engine is waited for, so that a layout model that is not there
     # costs nothing.
-    pipeline = make_pipeline(config)
+    pipeline = Pipeline(
+        config,
+        layout=_TimedDetector(make_detector(config), calls)
+        if config.shape is Shape.TWO_STAGE
+        else None,
+    )
 
-    async def drive(completed: dict[str, float], started: list[float]) -> str | None:
+    async def drive(progress: _Progress, started: list[float]) -> str | None:
         def ended(name: str, at: float, to: float) -> None:
             started.append(at)
-            completed[name] = to
+            progress.completed[name] = to
 
         async with pipeline as parser:
             progress = await pages.drive(
@@ -174,15 +219,15 @@ def _pipeline(
             )
         return progress.stopped
 
-    def send() -> _Sent:
-        completed: dict[str, float] = {}
+    def send(progress: _Progress) -> _Sent:
+        progress.layout_calls = calls
         started: list[float] = []
-        if stopped := asyncio.run(drive(completed, started)):
+        if stopped := asyncio.run(drive(progress, started)):
             raise runs.RunError(
                 f"stopped: {stopped}. A throughput run is not resumed: start a new one"
             )
-        records = {record.name: record for record in context.records.records()}
-        return _Sent(records, completed, min(started))
+        progress.started = min(started)
+        return _Sent({record.name: record for record in context.records.records()})
 
     return _System(
         recorded=runs.pipeline_system(config, context.commit, configuration_sha256),
@@ -227,20 +272,15 @@ def _baseline(
         configuration, context.engine, context.commit
     )
 
-    def send() -> _Sent:
+    def send(progress: _Progress) -> _Sent:
         # The SDK says when a page is done only by writing it: a file's time is
         # turned into this clock's.
         clock = time.time() - time.perf_counter()
         ran = baseline_glmocr.parse_chunk(
             sdk, context.selected, Writer(context.hidden), configuration.skip_labels
         )
-        if ran.done.returncode != 0:
-            raise runs.RunError(
-                f"the SDK exited {ran.done.returncode} before it was done; its log "
-                f"is {ran.log_path}. A throughput run is not resumed: start a new one"
-            )
+        progress.started = ran.started
         records: dict[str, pages.Record] = {}
-        completed: dict[str, float] = {}
         for index, (page, judged) in enumerate(
             zip(context.selected, ran.judged, strict=True)
         ):
@@ -252,8 +292,14 @@ def _baseline(
             written = baseline_glmocr.output_of(ran.output, index).glob("**/*")
             times = [path.stat().st_mtime for path in written if path.is_file()]
             if times:
-                completed[page.name] = max(times) - clock
-        return _Sent(records, completed, ran.started, ran.failed_requests)
+                progress.completed[page.name] = max(times) - clock
+        # After the pages are recorded, so that they can be looked at.
+        if ran.done.returncode != 0:
+            raise runs.RunError(
+                f"the SDK exited {ran.done.returncode} before it was done; its log "
+                f"is {ran.log_path}. A throughput run is not resumed: start a new one"
+            )
+        return _Sent(records, ran.failed_requests)
 
     return _System(
         recorded=BaselineSystem(
@@ -269,39 +315,37 @@ def _baseline(
 
 
 def _keep(
-    run: pages.RunDirectory, sent: _Sent, sampler: engine_metrics.Sampler
+    run: pages.RunDirectory, progress: _Progress, sampler: engine_metrics.Sampler
 ) -> None:
-    """What was measured, so that a run that gives no figure can be looked at."""
+    """What was measured, so that a run that gives no figure can be looked at.
+    Its times are in seconds after ``progress.started``."""
+    started = progress.started
     kept = {
         "completed": {
-            name: at - sent.started for name, at in sorted(sent.completed.items())
+            name: at - started for name, at in sorted(progress.completed.items())
         },
         "samples": [
-            [sample.at - sent.started, sample.running, sample.waiting]
+            [sample.at - started, sample.running, sample.waiting]
             for sample in sampler.samples
         ],
-        "missed": [
-            [missed.at - sent.started, missed.why] for missed in sampler.failures
+        "missed": [[missed.at - started, missed.why] for missed in sampler.failures],
+        "layout_busy": [
+            [began - started, ended - started]
+            for began, ended in sorted(progress.layout_calls)
         ],
     }
     write_atomically(run.path / "throughput.json", json.dumps(kept) + "\n")
 
 
-def _layout_seconds(record: pages.Record) -> float:
-    # A page the pipeline faulted on has no report, and the run no figure.
-    if record.report is None:
-        return 0
-    return cast(float, cast("dict[str, JsonValue]", record.report["seconds"])["layout"])
-
-
 def _measured(
     system: _System,
     sent: _Sent,
+    progress: _Progress,
     sampler: engine_metrics.Sampler,
     max_num_seqs: int,
 ) -> Throughput:
-    names = sorted(sent.completed)
-    times = [sent.completed[name] for name in names]
+    names = sorted(progress.completed)
+    times = [progress.completed[name] for name in names]
     window: Window = measures.window_of(times, in_flight=system.in_flight)
     ordered = sorted(times)
     opens = ordered[window.first_completion - 1]
@@ -332,7 +376,11 @@ def _measured(
         )
         if pipeline
         else None,
-        layout_seconds=sum(map(_layout_seconds, inside)) if pipeline else None,
+        layout_seconds=measures.busy_seconds(
+            progress.layout_calls, opens=opens, closes=closes
+        )
+        if pipeline
+        else None,
         saturation=measures.saturation(samples, max_num_seqs=max_num_seqs),
     )
 
@@ -357,6 +405,7 @@ def _result(
     context: _Context,
     system: _System,
     sent: _Sent,
+    progress: _Progress,
     measured: Throughput,
     dataset: omnidocbench.OmniDocBenchDataset,
     subset: bool,
@@ -407,8 +456,8 @@ def _result(
                 name=record.name,
                 outcome=record.outcome,
                 seconds=record.seconds,
-                completed_seconds=sent.completed[record.name] - sent.started
-                if record.name in sent.completed
+                completed_seconds=progress.completed[record.name] - progress.started
+                if record.name in progress.completed
                 else None,
                 metrics={},
             )
@@ -475,7 +524,7 @@ def _made(
     summary: Callable[[datetime], CostSummary],
     execute: glmocr_sdk.Execute,
     weights: Callable[[], Path],
-    make_pipeline: MakePipeline,
+    make_detector: MakeDetector,
 ) -> int:
     baseline = arguments.system == baseline_glmocr.NAME
     if baseline:
@@ -529,7 +578,7 @@ def _made(
             weights=weights,
         )
         if config is None
-        else _pipeline(context, config, make_pipeline)
+        else _pipeline(context, config, make_detector)
     )
     log(f"run {run.path.name}, in {run.path}: {len(selected.pages)} pages")
     run.path.mkdir(parents=True, exist_ok=True)
@@ -544,13 +593,25 @@ def _made(
         # Before any page: an engine whose metrics cannot be read gives no figure.
         metrics.read()
         started_at = datetime.now(UTC)
-        with engine_metrics.Sampler(metrics, interval=sample_seconds) as sampler:
-            sent = system.send()
+        progress = _Progress(started=time.perf_counter())
+        sampler = engine_metrics.Sampler(metrics, interval=sample_seconds)
+        try:
+            with sampler:
+                sent = system.send(progress)
+        finally:
+            # However the pages ended: a stopped run's samples cost as much.
+            _keep(run, progress, sampler)
 
-    _keep(run, sent, sampler)
-    measured = _measured(system, sent, sampler, arguments.max_num_seqs)
+    measured = _measured(system, sent, progress, sampler, arguments.max_num_seqs)
     result = _result(
-        context, system, sent, measured, dataset, selected.subset, started_at
+        context,
+        system,
+        sent,
+        progress,
+        measured,
+        dataset,
+        selected.subset,
+        started_at,
     )
     refused = _no_figure(sent)
     if refused:
@@ -573,7 +634,7 @@ def run(
     summary: Callable[[datetime], CostSummary] = modal_summary,
     execute: glmocr_sdk.Execute = glmocr_sdk.execute,
     weights: Callable[[], Path] | None = None,
-    make_pipeline: MakePipeline = Pipeline,
+    make_detector: MakeDetector = _onnx_detector,
 ) -> int:
     """Make the throughput run ``arguments`` describe, and return its exit code:
     0 once its result file is written, 1 otherwise."""
@@ -593,7 +654,7 @@ def run(
                 summary=summary,
                 execute=execute,
                 weights=weights or checked_weights,
-                make_pipeline=make_pipeline,
+                make_detector=make_detector,
             )
         except (
             measures.MeasureError,

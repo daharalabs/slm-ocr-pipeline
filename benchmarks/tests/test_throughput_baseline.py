@@ -194,7 +194,8 @@ def test_a_failed_request_makes_the_run_no_figure(harness: Harness) -> None:
 
 
 def test_an_sdk_that_does_not_finish_is_refused(harness: Harness) -> None:
-    harness.sdk.parse_fails = lambda number: Completed(1, "", "Error: no memory")
+    # It parses 100 pages and exits.
+    harness.sdk.stops_at = lambda index, name: index == 100
 
     ran = harness.make(152)
 
@@ -202,6 +203,11 @@ def test_an_sdk_that_does_not_finish_is_refused(harness: Harness) -> None:
     assert "the SDK exited 1" in ran.said
     assert "is not resumed" in ran.said
     assert not (ran.run / "results").exists()
+    # What it did is kept: a record of each page, and the completions.
+    assert len(list((ran.run / "pages" / "records").iterdir())) == 152
+    kept = json.loads((ran.run / "throughput.json").read_text("utf-8"))
+    assert len(kept["completed"]) == 100
+    assert kept["samples"] or kept["missed"]
 
 
 @pytest.mark.parametrize(

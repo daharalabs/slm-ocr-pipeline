@@ -9,6 +9,7 @@ cost.
 import json
 import re
 import statistics
+import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -25,10 +26,8 @@ from conftest import SCHEMA_PATH
 from engine_server_support import Answer, Asked, engine_server, reads
 from runner_support import MODAL_ENGINE, SIMULATOR_ENGINE, engine_file, variables
 from simulator_support import Simulator, running_simulator, send
-from slm_ocr.pipeline.config import PipelineConfig
 from slm_ocr.pipeline.documents import PageImage
 from slm_ocr.pipeline.layout import Region
-from slm_ocr.pipeline.parsing import Pipeline
 from slm_ocr_bench import throughput
 from slm_ocr_bench.results import ResultFile
 from slm_ocr_modal.budget import CostSummary
@@ -418,6 +417,11 @@ def test_a_run_that_stops_is_refused_and_not_resumed(
     assert "stopped" in ran.says
     assert "is not resumed" in ran.says
     assert not results(tmp_path).exists()
+    # What was measured until it stopped is kept beside the pages' records.
+    kept = json.loads((tmp_path / "runs/steady/throughput.json").read_text("utf-8"))
+    assert 29 <= len(kept["completed"]) < 121
+    assert all(at >= 0 for at in kept["completed"].values())
+    assert kept["samples"] or kept["missed"]
     assert again.code == 1
     assert "is not resumed" in again.says
     assert engine.completions == asked
@@ -514,15 +518,16 @@ def test_a_billing_summary_that_cannot_be_read_does_not_stop_the_run(
 
 
 class OneRegion:
-    """A layout detector that takes a set time and finds one region."""
+    """A layout detector that finds one region, and takes 0.2 s over each of the
+    first ten pages and 2 ms over each of the others."""
+
+    def __init__(self) -> None:
+        self.asked = 0
 
     def detect(self, page_image: PageImage) -> list[Region]:
-        time.sleep(0.002)
+        self.asked += 1
+        time.sleep(0.2 if self.asked <= 10 else 0.002)
         return [Region(label="text", box=(0, 0, 32, 32), score=0.9, order=0)]
-
-
-def one_region_pipeline(config: PipelineConfig) -> Pipeline:
-    return Pipeline(config, layout=OneRegion())
 
 
 def test_layout_detection_is_timed_over_the_window_and_not_priced(
@@ -538,14 +543,62 @@ def test_layout_detection_is_timed_over_the_window_and_not_priced(
             concurrency=1,
             environ=variables(server.base_url, SLM_OCR_SHAPE="two-stage"),
             sample_seconds=0.005,
-            make_pipeline=one_region_pipeline,
+            make_detector=lambda config: OneRegion(),
         )
 
     assert ran.code == 0, ran.says
     measured = the_one_result(results(tmp_path))["throughput"]
-    # 100 pages in the window, each at least 0.002 s in layout detection, one
-    # page at a time, so no more than the window.
-    assert 100 * 0.002 <= measured["layout_seconds"] < measured["window"]["seconds"]
+    # 100 pages in the window, each at least 2 ms in the detector. The ten slow
+    # ones, 2 s in all, completed before the window opened.
+    assert 100 * 0.002 <= measured["layout_seconds"] < 2
+
+
+class OneAtATime:
+    """A layout detector that works on one page at a time, for 10 ms, whoever
+    else waits for it."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.worked = 0.0
+        """The seconds it has spent on pages."""
+
+    def detect(self, page_image: PageImage) -> list[Region]:
+        with self.lock:
+            started = time.perf_counter()
+            time.sleep(0.01)
+            self.worked += time.perf_counter() - started
+        return [Region(label="text", box=(0, 0, 32, 32), score=0.9, order=0)]
+
+
+def test_layout_seconds_are_the_detector_s_busy_time_not_the_pages_waits(
+    tmp_path: Path, repository: Path
+) -> None:
+    # 32 pages in flight, all waiting for a detector that takes one at a time:
+    # their waits add up to many windows.
+    detector = OneAtATime()
+    engine = StandInEngine()
+    with engine_server(engine.post, get=engine.get) as server:
+        ran = run_throughput(
+            tmp_path,
+            repository,
+            server.base_url,
+            pages=152,
+            concurrency=32,
+            environ=variables(server.base_url, SLM_OCR_SHAPE="two-stage"),
+            sample_seconds=0.005,
+            make_detector=lambda config: detector,
+        )
+
+    assert ran.code == 0, ran.says
+    measured = the_one_result(results(tmp_path))["throughput"]
+    window = measured["window"]
+    assert window["pages"] == 100
+    # It cannot exceed the window, and is near the work on the window's 100
+    # pages, 10 ms each, not the sum of the calls.
+    assert 0.5 <= measured["layout_seconds"] <= window["seconds"] + 1e-6
+    assert measured["layout_seconds"] <= 1.5 * detector.worked
+    kept = json.loads((tmp_path / "runs/steady/throughput.json").read_text("utf-8"))
+    assert len(kept["layout_busy"]) == 152
 
 
 class FaultsOnce:
@@ -564,9 +617,6 @@ class FaultsOnce:
 def test_a_page_the_pipeline_faults_on_makes_the_run_no_figure(
     tmp_path: Path, repository: Path
 ) -> None:
-    def pipeline(config: PipelineConfig) -> Pipeline:
-        return Pipeline(config, layout=FaultsOnce())
-
     engine = StandInEngine()
     with engine_server(engine.post, get=engine.get) as server:
         ran = run_throughput(
@@ -577,7 +627,7 @@ def test_a_page_the_pipeline_faults_on_makes_the_run_no_figure(
             concurrency=1,
             environ=variables(server.base_url, SLM_OCR_SHAPE="two-stage"),
             sample_seconds=0.005,
-            make_pipeline=pipeline,
+            make_detector=lambda config: FaultsOnce(),
         )
 
     assert ran.code == 1, ran.says
