@@ -1,0 +1,40 @@
+# The environment the GLM-OCR SDK baseline runs in (C113, C119): a uv project of
+# its own, not a member of the workspace, so that nothing the project ships can
+# import the SDK or its dependencies, PyMuPDF (AGPL-3.0) among them, which ADR
+# 0005 allows for tools run only to measure.
+
+[project]
+name = "slm-ocr-env-glmocr"
+version = "0.0.0"
+description = "The GLM-OCR SDK, self-hosted, isolated: the baseline."
+requires-python = "==3.12.*"
+dependencies = [
+    "glmocr[selfhosted]==0.1.5",
+    # Named so that the CPU builds below apply to them: the SDK asks for both.
+    "torch>=2.10.0",
+    "torchvision>=0.25.0",
+]
+
+[tool.uv]
+package = false
+# The environment the SDK was released into (0.1.5, 2026-04-08), which the SDK's
+# own ranges leave open: a later release of a dependency could change what the
+# baseline reads or detects.
+exclude-newer = "2026-04-09T00:00:00Z"
+# PyTorch's index dates the builds of 2.11.0 without CUDA to their upload of
+# 2026-04-28; torchvision 0.26.0 pins that version.
+exclude-newer-package = { torch = "2026-04-29T00:00:00Z" }
+
+# A root of its own, though it lies inside the repository's workspace.
+[tool.uv.workspace]
+
+# On Linux, CI's platform, the builds of PyTorch without CUDA, whose libraries
+# the project has no use for. On macOS PyPI's wheels have none.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

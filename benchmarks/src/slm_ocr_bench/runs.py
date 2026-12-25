@@ -22,9 +22,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Annotated, Any, Protocol, cast
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from slm_ocr.pipeline import models
 from slm_ocr.pipeline.config import PipelineConfig, Shape
@@ -34,6 +34,7 @@ from slm_ocr.pipeline.report import described
 from slm_ocr.pipeline.settings import SettingsError, read_options
 from slm_ocr_bench import datasets, pages
 from slm_ocr_bench.results import (
+    BaselineSystem,
     Benchmark,
     Client,
     Dataset,
@@ -64,7 +65,7 @@ SYSTEM = "slm-ocr"
 # What a result file takes as a run's identifier.
 _RUN_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 # How long to wait for the engine before the first page: a cold start (C118).
-_READY_TIMEOUT = 900.0
+READY_TIMEOUT = 900.0
 
 
 class RunError(Exception):
@@ -125,7 +126,9 @@ class Parsed(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     dataset: DescribedDataset
-    system: PipelineSystem
+    system: Annotated[PipelineSystem | BaselineSystem, Field(discriminator="kind")]
+    configuration_sha256: str
+    """The hash under which the run's records count."""
     engine: Engine
     client: Client
     pages: tuple[str, ...]
@@ -133,6 +136,8 @@ class Parsed(BaseModel):
     categories: tuple[str, ...] = ()
     """The categories the invocations were limited to; empty for all, or for a
     benchmark without them."""
+    diagnostic: str | None = None
+    """What was changed, if the predictions are not the run's own."""
 
 
 @dataclass(frozen=True)
@@ -273,20 +278,20 @@ def pipeline_configuration(
     )
 
 
-def _engine(path: Path, config: PipelineConfig) -> Engine:
+def engine_of(path: Path, model: str) -> Engine:
+    """The engine ``path`` describes, which has to serve ``model``."""
     try:
         engine = pages.load_engine(path)
     except (OSError, ValidationError) as error:
         raise RunError(f"{path} does not describe an engine: {error}") from error
-    if engine.served_name != config.engine.model:
+    if engine.served_name != model:
         raise RunError(
-            f"{path} serves {engine.served_name!r}, and the pipeline asks for "
-            f"{config.engine.model!r}"
+            f"{path} serves {engine.served_name!r}, and the run asks for {model!r}"
         )
     return engine
 
 
-def _results_directory(
+def results_directory(
     results: Path | None,
     engine: Engine,
     benchmark: AccuracyBenchmark,
@@ -322,7 +327,7 @@ def run_directory(
     return pages.RunDirectory(path)
 
 
-def _check_same_dataset(run: pages.RunDirectory, described: DescribedDataset) -> None:
+def check_same_dataset(run: pages.RunDirectory, described: DescribedDataset) -> None:
     """Refuse, before anything is parsed, a run directory that parsed another
     dataset, such as another benchmark's: a result file takes its commands and
     its elapsed time from the whole directory, and is over one dataset."""
@@ -337,7 +342,7 @@ def _check_same_dataset(run: pages.RunDirectory, described: DescribedDataset) ->
             )
 
 
-def _check_other_configurations(
+def check_other_configurations(
     run: pages.RunDirectory,
     selected: Sequence[pages.Page],
     configuration_sha256: str,
@@ -395,10 +400,17 @@ def _read_parsed(path: Path) -> Parsed:
         raise RunError(f"{path} does not say what parsed the run: {error}") from error
 
 
-def _keep_parsed(run: pages.RunDirectory, parsed: Parsed, hidden: Secrets) -> None:
+def holds_a_diagnostic(run: pages.RunDirectory) -> bool | None:
+    """Whether what ``run`` keeps as parsed is a diagnostic's, and ``None`` if it
+    keeps nothing."""
+    kept = [_read_parsed(path) for path in (run.path / "parsed").glob("*.json")]
+    return any(parsed.diagnostic is not None for parsed in kept) if kept else None
+
+
+def keep_parsed(run: pages.RunDirectory, parsed: Parsed, hidden: Secrets) -> None:
     """Write ``parsed``, with the pages of earlier invocations under the same
     configuration."""
-    path = _parsed_path(run, parsed.system.configuration_sha256)
+    path = _parsed_path(run, parsed.configuration_sha256)
     if path.is_file():
         before = _read_parsed(path)
         every = tuple(dict.fromkeys((*before.pages, *parsed.pages)))
@@ -457,12 +469,18 @@ def _result(
     times = [
         i.parse_seconds
         for i in invocations
-        if i.configuration_sha256 == parsed.system.configuration_sha256
+        if i.configuration_sha256 == parsed.configuration_sha256
     ]
     known = [seconds for seconds in times if seconds is not None]
     seconds = sum(known) if len(known) == len(times) else 0.0
     inputs = {name: record.input_sha256 for name, record in records.items()}
     ran = [records[page.name] for page in selected.pages]
+    # Only a baseline's failed requests are counted apart from its pages: the
+    # pipeline's are in its pages' parse reports.
+    failed_requests = unfinished_pages = None
+    if parsed.system.kind == "baseline":
+        failed_requests = run.failed_requests(parsed.configuration_sha256)
+        unfinished_pages = sum(record.outcome == "failed" for record in ran)
     return ResultFile(
         schema_version="1.0.0",
         run=RunInfo(
@@ -472,6 +490,7 @@ def _result(
             harness_commit=harness_commit,
             started_at=invocations[0].started_at,
             ended_at=datetime.now(UTC),
+            diagnostic=parsed.diagnostic,
         ),
         benchmark=Benchmark(
             name=benchmark.name,
@@ -506,6 +525,8 @@ def _result(
         failures=Failures(
             terminal=dict(sorted(Counter(r.kind for r in ran if r.kind).items())),
             retried=dict(sorted(Counter(k for r in ran for k in r.retried).items())),
+            failed_requests=failed_requests,
+            unfinished_pages=unfinished_pages,
             formula_renders=figures.formula_renders,
             scorer_fallbacks=None
             if figures.scorer_fallbacks is None
@@ -539,7 +560,7 @@ async def _parse(
         )
 
 
-def _score_and_write(
+def score_and_write(
     *,
     run: pages.RunDirectory,
     benchmark: AccuracyBenchmark,
@@ -551,7 +572,7 @@ def _score_and_write(
     hidden: Secrets,
     log: Callable[[str], None],
 ) -> int:
-    records = pages.records_of(run, selected.pages, parsed.system.configuration_sha256)
+    records = pages.records_of(run, selected.pages, parsed.configuration_sha256)
     log(f"scoring {len(selected.pages)} pages")
     pages.check_predictions(run, selected.pages)
     work = run.path / "scoring"
@@ -601,7 +622,7 @@ def make(
 
     if check_config is not None:
         check_config(config)
-    engine = _engine(arguments.engine, config)
+    engine = engine_of(arguments.engine, config.engine.model)
     benchmark = open_benchmark()
     selected = benchmark.select(arguments.page_names, arguments.limit, categories)
     commit = pages.clean_commit(repository)
@@ -616,9 +637,9 @@ def make(
         max_document_bytes=config.documents.max_document_bytes,
     )
     run = run_directory(arguments.run_id, arguments.runs, repository)
-    results = _results_directory(arguments.results, engine, benchmark, repository, run)
-    _check_same_dataset(run, benchmark.described)
-    _check_other_configurations(
+    results = results_directory(arguments.results, engine, benchmark, repository, run)
+    check_same_dataset(run, benchmark.described)
+    check_other_configurations(
         run, selected.pages, configuration_sha256, commit, arguments.reparse, log
     )
     benchmark.check_scorer(run, selected)
@@ -627,12 +648,13 @@ def make(
     parsed = Parsed(
         dataset=benchmark.described,
         system=_system(config, commit, configuration_sha256),
+        configuration_sha256=configuration_sha256,
         engine=engine,
         client=pages.client(),
         pages=tuple(page.name for page in selected.pages),
         categories=selected.categories,
     )
-    _keep_parsed(run, parsed, hidden)
+    keep_parsed(run, parsed, hidden)
     pages.begin_invocation(
         run,
         hidden.redact(arguments.command),
@@ -641,7 +663,7 @@ def make(
     )
     limits = pages.Limits(
         documents_at_once=arguments.documents_at_once,
-        ready_timeout=arguments.wait_ready or waits or _READY_TIMEOUT,
+        ready_timeout=arguments.wait_ready or waits or READY_TIMEOUT,
         gone_timeout=arguments.gone_timeout,
     )
     progress = asyncio.run(
@@ -656,7 +678,7 @@ def make(
         )
         return 1
 
-    return _score_and_write(
+    return score_and_write(
         run=run,
         benchmark=benchmark,
         selected=selected,
@@ -692,6 +714,49 @@ def benchmark_of(run_id: str, runs: Path | None, repository: Path) -> str | None
         return None
 
 
+@dataclass(frozen=True)
+class Finished:
+    """A run whose every page is parsed to a final record, under one
+    configuration."""
+
+    run: pages.RunDirectory
+    parsed: Parsed
+    benchmark: AccuracyBenchmark
+    selected: Selected
+    records: Mapping[str, pages.Record]
+
+
+def finished_run(
+    run_id: str,
+    runs: Path | None,
+    open_benchmark: Callable[[], AccuracyBenchmark],
+    repository: Path,
+) -> Finished:
+    """The finished run ``run_id``, with the pages it was asked to parse."""
+    run = run_directory(run_id, runs, repository)
+    parsed = parsed_of(run)
+    benchmark = open_benchmark()
+    if benchmark.described != parsed.dataset:
+        raise RunError(
+            f"{run.path} was parsed from {parsed.dataset.repository} at "
+            f"{parsed.dataset.revision}, which {benchmark.directory} is not"
+        )
+    selected = benchmark.select(parsed.pages, None, parsed.categories)
+    records = pages.records_of(run, selected.pages, parsed.configuration_sha256)
+    if unfinished := [name for name, r in records.items() if not r.terminal]:
+        command = (
+            "baseline-glmocr" if parsed.system.kind == "baseline" else benchmark.command
+        )
+        raise RunError(
+            f"{len(unfinished)} pages have no final record, such as {unfinished[0]}: "
+            f"parse them first, with `slm-ocr-bench {command}`"
+        )
+    for page in selected.pages:
+        if pages.input_sha256(page) != records[page.name].input_sha256:
+            raise RunError(f"{page.path} is not the page that was parsed")
+    return Finished(run, parsed, benchmark, selected, records)
+
+
 def score_again(
     arguments: ScoreArguments,
     *,
@@ -701,30 +766,17 @@ def score_again(
 ) -> int:
     """Score the predictions of a run again and write its result file, parsing
     nothing, and return the exit code: 0 once the file is written."""
-    run = run_directory(arguments.run_id, arguments.runs, repository)
-    parsed = parsed_of(run)
-    benchmark = open_benchmark()
-    if benchmark.described != parsed.dataset:
-        raise RunError(
-            f"{run.path} was parsed from {parsed.dataset.repository} at "
-            f"{parsed.dataset.revision}, which {benchmark.directory} is not"
-        )
-    selected = benchmark.select(parsed.pages, None, parsed.categories)
-    records = pages.records_of(run, selected.pages, parsed.system.configuration_sha256)
-    if unfinished := [name for name, r in records.items() if not r.terminal]:
-        raise RunError(
-            f"{len(unfinished)} pages have no final record, such as {unfinished[0]}: "
-            f"parse them first, with `slm-ocr-bench {benchmark.command}`"
-        )
-    for page in selected.pages:
-        if pages.input_sha256(page) != records[page.name].input_sha256:
-            raise RunError(f"{page.path} is not the page that was parsed")
+    finished = finished_run(
+        arguments.run_id, arguments.runs, open_benchmark, repository
+    )
+    run, parsed, benchmark = finished.run, finished.parsed, finished.benchmark
+    selected = finished.selected
     commit = pages.clean_commit(repository)
-    results = _results_directory(
+    results = results_directory(
         arguments.results, parsed.engine, benchmark, repository, run
     )
     benchmark.check_scorer(run, selected)
-    return _score_and_write(
+    return score_and_write(
         run=run,
         benchmark=benchmark,
         selected=selected,

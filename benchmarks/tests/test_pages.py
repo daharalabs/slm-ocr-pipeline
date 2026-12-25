@@ -175,6 +175,7 @@ def test_each_page_leaves_its_prediction_and_a_terminal_record(
     ]
     red = records["red.png"]
     assert (red.terminal, red.exit_code, red.configuration_sha256) == (True, 0, HASH)
+    assert red.seconds is not None
     assert red.seconds > 0
     assert red.report is not None
     assert red.report["recognition_requests"] == 1

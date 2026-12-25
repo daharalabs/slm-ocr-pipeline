@@ -322,15 +322,15 @@ jobs:
           PYTEST_ADDOPTS: --verbose
         run: just parse-limits
 
-  # The harness's fixtures through each benchmark's official scorer, in the
-  # scorer's own locked environment under benchmarks/envs/: predictions written
-  # from the ground truth, and runs of the pipeline against the simulator
-  # (docs/benchmarks.md). OmniDocBench without CDM, whose 13.65 GB image CI does
-  # not pull; olmOCR-bench's fixtures hold no math test, so CI downloads no
-  # browser.
+  # The harness's fixtures through each benchmark's official scorer and the SDK
+  # baseline, each in its own locked environment under benchmarks/envs/:
+  # predictions written from the ground truth, and runs of the pipeline and of
+  # the SDK against the simulator (docs/benchmarks.md). OmniDocBench without
+  # CDM, whose 13.65 GB image CI does not pull; olmOCR-bench's fixtures hold no
+  # math test, so CI downloads no browser.
   benchmarks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -340,7 +340,8 @@ jobs:
         with:
           version: "0.14.0"
           enable-cache: true
-          # A cache of its own, which holds the scorers' dependencies.
+          # A cache of its own, which holds the scorers' and the SDK's
+          # dependencies.
           cache-suffix: benchmarks
           save-cache: ${{ github.ref == 'refs/heads/main' }}
 
@@ -371,6 +372,32 @@ jobs:
       - name: just fetch-models
         if: steps.weights.outputs.cache-hit != 'true'
         run: just fetch-models
+
+      # The SDK baseline's layout model, cached by its revision and checksums,
+      # and saved from main only.
+      - name: Name the SDK's weights cache after the revision and the checksums
+        id: sdk-weights-key
+        run: |
+          name=$(uv run --locked python -c 'from slm_ocr_bench.glmocr_sdk import LAYOUT; print("-".join([LAYOUT.revision, *(file.sha256[:16] for file in LAYOUT.files)]))')
+          echo "key=glmocr-layout-$name" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the SDK's layout model
+        id: sdk-weights
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/slm-ocr/models/PP-DocLayoutV3_safetensors
+          key: ${{ steps.sdk-weights-key.outputs.key }}
+
+      - name: just bench-fetch glmocr-layout
+        if: steps.sdk-weights.outputs.cache-hit != 'true'
+        run: just bench-fetch glmocr-layout
+
+      - name: Save the SDK's layout model
+        if: github.ref == 'refs/heads/main' && steps.sdk-weights.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/slm-ocr/models/PP-DocLayoutV3_safetensors
+          key: ${{ steps.sdk-weights.outputs.cache-primary-key }}
 
       - name: just test-scorers
         env:
