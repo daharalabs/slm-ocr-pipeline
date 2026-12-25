@@ -1,0 +1,18 @@
+# Production's worker (C103), for one job slot: above the largest parse measured
+# (2,050 MiB resident) and the worker's own process. No CPU limit: ONNX Runtime
+# sizes its threads from the node's CPUs, and a parse is bounded in time already.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+spec:
+  template:
+    spec:
+      containers:
+        - name: worker
+          resources:
+            requests:
+              cpu: "2"
+              memory: 3Gi
+            limits:
+              memory: 3Gi

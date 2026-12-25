@@ -2,7 +2,7 @@
 
 The **simulator** stands in for an **engine**: it answers the OpenAI-compatible API without loading a **recogniser**, so code that talks to an engine can be developed and tested with no GPU ([D15](../plans/01-decisions.md), row V10 of the [deviations register](deviations.md)). It is [`llm-d-inference-sim`](https://github.com/llm-d/llm-d-inference-sim), Apache-2.0, used as published and pinned in [`compose.yaml`](../compose.yaml) by tag and multi-platform digest (`linux/amd64`, `linux/arm64`). Dependabot proposes updates.
 
-It is used by the tests, locally and in CI, and for local work. It is meant to take the engine's place on the Kubernetes **target** too, from milestone 9. It says nothing about recognition quality, speed or cost, so no published figure comes from it.
+It is used by the tests, locally and in CI, and for local work. It takes the engine's place on the Kubernetes **target** too, with the same settings, [slowed on kind](kubernetes.md#the-workloads). It says nothing about recognition quality, speed or cost, so no published figure comes from it.
 
 ## Running it
 

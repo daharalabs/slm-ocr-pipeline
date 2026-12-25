@@ -1,12 +1,28 @@
-# The shape of a real cluster (C91). Its Secrets are named and not made here: the
-# operator creates them (docs/kubernetes.md, "The job store's users").
+# The shape of a real cluster (C91), with the simulator as its engine. Its
+# Secrets are named and not made here: the operator creates them
+# (docs/kubernetes.md, "Users"). Its cluster's kubelets must run with
+# singleProcessOOMKill: true (docs/kubernetes.md, "Out of memory").
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: slm-ocr
 resources:
   - namespace.yaml
   - ../../base
+# The project publishes no image (C93): the operator builds or pulls them, pushes
+# them to a registry of their own and sets the names and digests here.
+images:
+  - name: slm-ocr-api
+    newName: registry.example.invalid/slm-ocr-api
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: slm-ocr-worker
+    newName: registry.example.invalid/slm-ocr-worker
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+replicas:
+  - name: api
+    count: 2
 patches:
+  - path: api-size.yaml
+  - path: worker-size.yaml
   - path: valkey-size.yaml
     target:
       kind: StatefulSet
@@ -17,12 +33,15 @@ configMapGenerator:
     files:
       - size.conf
   - name: api-config
+    behavior: merge
     literals:
       - API_MAX_UNFINISHED=100
       - API_MAX_SUBMISSIONS=16
+      - API_MAX_CHECKS=4
     options:
       annotations:
         slm-ocr.dev/api-replicas: "2"
   - name: worker-config
+    behavior: merge
     literals:
       - WORKER_MAX_RESULT_BYTES=16777216

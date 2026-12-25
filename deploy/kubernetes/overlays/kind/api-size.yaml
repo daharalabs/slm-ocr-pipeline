@@ -1,0 +1,19 @@
+# kind's API (C103): 2 checks of up to 1.75 GiB each and 8 submissions of about
+# 25 MiB each, with room, under a limit of 4 GiB; a request that leaves Docker's
+# VM room for the rest.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  template:
+    spec:
+      containers:
+        - name: api
+          imagePullPolicy: Never
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              memory: 4Gi

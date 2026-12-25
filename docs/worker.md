@@ -132,7 +132,11 @@ The `ending` label is one of:
 
 An entry is counted once, however many steps it takes to let go of it. When the worker takes on again an entry whose hand-back it is still trying to make, that hand-back is given up and counts as nothing: the entry is counted when the worker lets go of it, and timed from when it first took it.
 
-Milestone 9 configures the scraping and the dashboards. A kubelet's probes and a scraper come to the pod's IP, so a pod needs `WORKER_LISTEN_ADDR=0.0.0.0:8081`. Autoscaling does not read these: with no worker running there is nothing to scrape, so it reads the job store.
+Milestone 9 configures the scraping and the dashboards. A kubelet's probes and a scraper come to the pod's IP, so [a pod](#in-a-pod) needs `WORKER_LISTEN_ADDR=0.0.0.0:8081`. Autoscaling does not read these: with no worker running there is nothing to scrape, so it reads the job store.
+
+## In a pod
+
+The [Kubernetes target](kubernetes.md#the-workloads) runs one worker per pod with `WORKER_LISTEN_ADDR=0.0.0.0:8081`, on a node without a GPU, with a memory limit of 3 GiB for its one job slot. Its startup probe allows the [check at startup](#the-check-at-startup) its 120 s; a worker is unready while its engine is not. Its grace period is 40 s, above the 28 s the [shutdown](#shutting-down) takes at most, so that no hand-back is cut short by SIGKILL. On a cluster whose kubelets run with [`singleProcessOOMKill: true`](kubernetes.md#out-of-memory), a parse that takes the pod past its limit is killed alone: the attempt ends by SIGKILL and is counted, and the worker goes on.
 
 ## What the exit evidence shows
 
@@ -206,6 +210,7 @@ Its command line is the worker's: `--job-id`, `--worker-pid`, `--cpu-seconds`, `
 | CPU time | The process caps itself at the time limit times the CPUs it may use, a backstop that only binds once its worker is gone. The soft limit is a second below the hard one, so that the cap ends it with SIGXCPU and not with SIGKILL. |
 | Memory | On Linux the process caps its address space at `WORKER_JOB_MEMORY`, after it has imported the pipeline and before it loads the model or reads the document. Elsewhere it is not capped. |
 | Core dumps | None: it caps the size of a core file at 0 and, on Linux, makes itself undumpable, so that a crash leaves no copy of the document. |
+| Out of memory | On Linux it raises its own `oom_score_adj` to 1000 before it reads, so that when memory runs out, as at a container's memory limit, the kernel kills it and not its worker ([out of memory](kubernetes.md#out-of-memory)). |
 | Its worker's end | On Linux it asks the kernel to kill it when its worker ends (`PR_SET_PDEATHSIG`), and exits if the worker has gone already. A program given as `WORKER_PARSER` that wraps the parse process has to `exec` it for this to hold. |
 | Signals to the worker | It runs in a process group of its own, so that a signal to the worker's group does not end an attempt before the worker has decided what to do with it. |
 | Its environment | The worker's, less every `WORKER_*` variable, so it never sees `WORKER_REDIS_URL`. The worker sets `MALLOC_ARENA_MAX=2` in it unless it is set, which keeps glibc from reserving an allocation arena of 64 MiB of address space for each of many threads. |

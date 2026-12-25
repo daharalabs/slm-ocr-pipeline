@@ -121,7 +121,8 @@ kind-up:
 kind-secrets:
     uv run --locked --directory deploy python -m slm_kube secrets
 
-# Apply the kind overlay to the kind cluster (needs just kind-up and kind-secrets)
+# Build the images, load them into the kind cluster and apply the kind overlay
+# (needs just kind-up and kind-secrets)
 kind-deploy:
     uv run --locked --directory deploy python -m slm_kube deploy
 
@@ -129,7 +130,8 @@ kind-deploy:
 kind-test $SLM_OCR_REQUIRE_KIND="1":
     uv run --locked pytest deploy/tests -m kubernetes --no-cov
 
-# Measure the job store on the kind cluster; it empties it (docs/kubernetes.md)
+# Measure the job store on the kind cluster; it empties it and stops the workers
+# while it runs (docs/kubernetes.md)
 kind-measure:
     uv run --locked --directory deploy python -m slm_kube measure
 

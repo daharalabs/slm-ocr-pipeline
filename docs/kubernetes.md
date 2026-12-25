@@ -1,18 +1,18 @@
 # The Kubernetes target
 
-The Kubernetes **target** is the Rust [API](api.md), the [worker](worker.md), an **engine** and the [job store](job-store.md), deployed with Kustomize from [`deploy/`](../deploy/): on a [kind](https://kind.sigs.k8s.io) cluster here and in CI, with a **simulator** as its engine and fake GPUs, and in a production shape that is checked but not applied. The [milestone 9 breakdown](../plans/milestone-09-kubernetes.md) sets out how it is deployed and scaled. In place are [the two images](#the-images) the project builds, the cluster, its platform and the [job store](#the-job-store) on it; the API, the worker and the engine on the cluster, autoscaling and scraping follow in that milestone. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
+The Kubernetes **target** is the Rust [API](api.md), the [worker](worker.md), an **engine** and the [job store](job-store.md), deployed with Kustomize from [`deploy/`](../deploy/): on a [kind](https://kind.sigs.k8s.io) cluster here and in CI, with a **simulator** as its engine and fake GPUs, and in a production shape that is checked but not applied. The [milestone 9 breakdown](../plans/milestone-09-kubernetes.md) sets out how it is deployed and scaled. In place are [the two images](#the-images) the project builds, the cluster, its platform, the [job store](#the-job-store) on it and [the API, the worker and the engine](#the-workloads), scaled by hand; autoscaling and scraping follow in that milestone. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
 | Path | What it holds |
 |---|---|
-| [`deploy/kubernetes/base/`](../deploy/kubernetes/base/) | What every cluster gets: so far the job store's Service, StatefulSet and configuration, and the [users](#users) it is given. No namespace, no Secrets' values and no sizes that differ by cluster. |
-| [`deploy/kubernetes/overlays/kind/`](../deploy/kubernetes/overlays/kind/) | The namespace `slm-ocr`, sizes that fit a laptop's Docker, and Secrets generated from files that git ignores. |
-| [`deploy/kubernetes/overlays/production/`](../deploy/kubernetes/overlays/production/) | Production sizes, a storage class to fill in, and Secrets named but made by the operator. |
+| [`deploy/kubernetes/base/`](../deploy/kubernetes/base/) | What every cluster gets: the API, the worker, the engine and the job store, their Services and configuration, and the job store's [users](#users). No namespace, no Secrets' values and no sizes that differ by cluster. |
+| [`deploy/kubernetes/overlays/kind/`](../deploy/kubernetes/overlays/kind/) | The namespace `slm-ocr`, sizes that fit a laptop's Docker, the images built here named by their tag, and Secrets generated from files that git ignores. |
+| [`deploy/kubernetes/overlays/production/`](../deploy/kubernetes/overlays/production/) | Production sizes, a storage class and image registry to fill in, and Secrets named but made by the operator. |
 | [`deploy/kubernetes/platform/kind/`](../deploy/kubernetes/platform/kind/) | What the kind cluster runs beneath the stack: KEDA, the Prometheus Operator and one Prometheus. |
 | [`deploy/kind/cluster.yaml`](../deploy/kind/cluster.yaml) | The kind cluster. |
 | [`deploy/slm_kube/`](../deploy/slm_kube/) | The code behind the recipes. |
 | [`deploy/tests/`](../deploy/tests/) | Tests of the rendered manifests, which need no cluster, and tests on kind, marked `kubernetes`. |
 
-The namespace enforces Pod Security's `restricted` profile and warns about it, so that the server refuses a pod that runs as root, keeps a capability or lacks a seccomp profile, and warns about a Deployment or StatefulSet whose pods it would refuse. Every container also runs with a read-only root file system and no service account token, and every third-party image is pinned by digest.
+The namespace enforces Pod Security's `restricted` profile and warns about it, so that the server refuses a pod that runs as root, keeps a capability or lacks a seccomp profile, and warns about a Deployment or StatefulSet whose pods it would refuse. Every container also runs with a read-only root file system and no service account token, and every third-party image is pinned by digest. [Security](#security) sets out each program's.
 
 ## The images
 
@@ -56,12 +56,19 @@ It needs Docker, with about 8 GiB of memory for its virtual machine on a Mac; `j
 ```sh
 just kind-up        # the local registry, the cluster, its fake GPUs and its platform
 just kind-secrets   # the job store's passwords and users, in files git ignores
-just kind-deploy    # the kind overlay
+just kind-deploy    # build the images, load them and apply the kind overlay
 just kind-test      # the tests on kind, which change the job store
 just kind-down      # delete the cluster; --all deletes the registry too
 ```
 
-`just kind-up` writes the cluster's kubeconfig to a file of its own, so that your current context is left as it is, and prints the `export KUBECONFIG=…` that points `kubectl` at it. `just kind-deploy` stops, naming `just kind-secrets`, when the files are missing or out of date.
+`just kind-up` writes the cluster's kubeconfig to a file of its own, so that your current context is left as it is, and prints the `export KUBECONFIG=…` that points `kubectl` at it. `just kind-deploy` stops, naming `just kind-secrets`, when the files are missing or out of date. It builds the two images as [`just images`](#building-them) does, loads them into the CPU node with `kind load docker-image`, writes their tag, the commit's, into the kind overlay (in `image-tag/`, which git ignores) and applies it, and waits for every workload to be ready. The overlay names them with `imagePullPolicy: Never`, so that an image that was not loaded fails at once instead of being pulled. A tree with changes is built under the same `-dirty` tag each time, so the API and the worker are then restarted to run what was built.
+
+Submit a document through a port forwarded to the API:
+
+```sh
+kubectl port-forward --namespace slm-ocr service/api 8080:8080   # in one terminal
+curl -F document=@contracts/examples/documents/two-page-text.pdf http://127.0.0.1:8080/v1/jobs
+```
 
 ### The cluster
 
@@ -76,6 +83,61 @@ The platform, from [`platform/kind/`](../deploy/kubernetes/platform/kind/): KEDA
 `kind load` does not work with images pinned by digest, so the nodes pull third-party images from registries on this machine. `just kind-up` runs one CNCF Distribution registry for each upstream, Docker Hub, GitHub's and Quay's, each published on 127.0.0.1 only and attached to the cluster's Docker network, and copies into them, with `docker buildx imagetools create`, every image the manifests name: the whole multi-platform index, under its own digest. Each node's containerd is told, in a `hosts.toml` per upstream, to pull from that upstream's local registry and from nothing else. A `_default/hosts.toml` does the same for every registry that is not mirrored, naming Docker Hub's local registry in its place; without it, containerd goes to such a registry on the internet. So an image the local registries do not hold fails with `ErrImagePull` and is never pulled from a public registry. kind's own images are in its node image and are not pulled.
 
 The registries keep what they hold in volumes, so that a machine fetches each image once; `just kind-down --all` removes them.
+
+## The workloads
+
+| Workload | Image | Replicas | Node | Reached by |
+|---|---|---|---|---|
+| `api` | [`slm-ocr-api`](#the-images) | Fixed by the overlay: kind 1, production 2 | CPU pool | Service `api:8080`, and `api-metrics:8082` for [its metrics](api.md#metrics) |
+| `worker` | [`slm-ocr-worker`](#the-images) | No `replicas` field: scaled by hand until autoscaling | CPU pool | No Service: it reads the job stream |
+| `engine` | The [simulator](simulator.md), as [`compose.yaml`](../compose.yaml) pins it | No `replicas` field | GPU pool, one `nvidia.com/gpu` each | Service `engine:8000` |
+| `valkey` | Valkey ([the job store](#the-job-store)) | 1 | CPU pool | Service `valkey:6379` |
+
+Applying the manifests again leaves the replicas of the worker and the engine as they are, so that a deployment does not undo what scales them.
+
+The **engine** runs the settings of [`simulator/config.yaml`](../simulator/config.yaml) as its arguments, which a test keeps equal; the kind overlay alone slows it, to 1.5 s before each answer, so that a job takes some seconds. The kind workers parse no PDF of more than 10 pages (`SLM_OCR_MAX_PAGES`), so that one longer ends at once as `failed`, and hand a job back after 5 s of shutting down (`WORKER_SHUTDOWN_TIMEOUT`, 25 s elsewhere). Production keeps the simulator as its engine; a real engine on Kubernetes waits for a real-GPU run.
+
+A rollout of the engine takes a replica down before its successor starts (`maxSurge: 0`), since every GPU may be in use.
+
+### Probes and shutdown
+
+| | Startup | Liveness | Readiness | On shutdown | Grace period |
+|---|---|---|---|---|---|
+| `api` | `/healthz`, up to 60 s for its [check at startup](api.md#the-check-at-startup) | `/healthz` | `/readyz`: the job store answers | `preStop` sleeps 5 s, then it [drains](api.md#running-it) for up to 25 s | 40 s |
+| `worker` | `/healthz`, up to 150 s for its [check](worker.md#the-check-at-startup), which takes 120 s at most | `/healthz` | `/readyz`: its engine is ready and the job store answers | [Attempts run on](worker.md#shutting-down) for up to 25 s, then are handed back within 3 s | 40 s |
+| `engine` | `/health` | | `/health` | `preStop` sleeps 5 s, then it finishes the requests in flight for up to 30 s | 45 s |
+
+The `preStop` sleep is Kubernetes' own `sleep` action, which needs no shell in the image: the Service drops the pod before it stops taking connections.
+
+A worker pod whose engine has no replica is unready, and takes no job, until the engine is back. An API pod is unready while the job store is down and ready again when it is back, without a restart.
+
+A deleted worker pod lets its job finish if it ends within `WORKER_SHUTDOWN_TIMEOUT`, and otherwise hands it back, not counted, to another worker.
+
+### Resources
+
+Memory is limited, from [measurements](worker.md#what-a-parse-takes), and CPU is not: ONNX Runtime sizes its threads from the node's CPUs, and a check and a parse are bounded in time already, so a CPU quota would only slow them.
+
+| | kind request | kind limit | production request | production limit |
+|---|---|---|---|---|
+| `api` | 100m, 512 MiB | 4 GiB | 1 CPU, 8 GiB | 8 GiB |
+| `worker` | 250m, 1 GiB | 3 GiB | 2 CPUs, 3 GiB | 3 GiB |
+| `engine` | 100m, 128 MiB, 1 GPU | 1 GiB, 1 GPU | the same | the same |
+
+- **The worker's limit** is above the largest resident peak measured for a parse, 2,050 MiB, and the worker's own process, for one job at a time (`WORKER_MAX_JOBS` 1). `WORKER_JOB_MEMORY` caps the parse process's address space, which is not what the limit counts.
+- **The API's limit** holds `API_MAX_CHECKS` checks of up to 1.75 GiB each and `API_MAX_SUBMISSIONS` submissions of about 25 MiB each ([submitting a document](api.md#submitting-a-document)): kind 2 and 8, production 4 and 16. `API_MAX_CHECKS` is always set, never left to the node's CPUs.
+- The API is not autoscaled: its own limits bound its work, and its replicas are part of [the job store's arithmetic](#sizing).
+
+### Out of memory
+
+**A cluster that runs this stack must run its kubelets with `singleProcessOOMKill: true`.** By default, a container that reaches its memory limit has every process in it killed. With it, the kernel kills only the process with the highest score: the parse process and the checker each raise their own `oom_score_adj` to 1000 before they read, so a parse that needs too much memory is killed alone, its attempt [counted](job-store.md#attempts) and the worker going on, and a check that does is killed alone, its submission answered 503 `service_unavailable`. It is set in the kubelet's configuration, which a managed cluster may not let its operator change. Without it, the container is restarted: another worker takes the job back after `WORKER_CLAIM_IDLE` and the attempt is counted, so nothing accepted is lost, but recovery is slower, and an API pod's submissions in flight fail. The kind cluster sets it ([`cluster.yaml`](../deploy/kind/cluster.yaml)), and [the tests on kind](#in-ci) show each kill.
+
+### Security
+
+| | `api` | `worker` | `engine` | `valkey` |
+|---|---|---|---|---|
+| UID and GID | 10001 | 10001 | 65532 | 999 |
+
+Each runs as its image's user, never root, with every capability dropped, no privilege escalation, the `RuntimeDefault` seccomp profile, a read-only root file system and no service account token; none needs a writable `/tmp`. The programs have their [job store users](#users) alone, from Secrets, and the parse process and the checker are never given the job store's URL. Nothing yet stops another pod from reaching the engine, whose `/admin/config` takes no credentials, or the programs' other ports: the network policies follow in this milestone.
 
 ## The job store
 
@@ -178,7 +240,7 @@ Earlier runs on the Mac, writing as fast as they go, measured 1.42 to 1.53 × of
 
 ## The pins under `deploy/`
 
-Dependabot covers none of these: each is raised by hand, in a pull request of its own, when a version moves. The job store's image is the exception that moves with `compose.yaml`, which Dependabot does update: a test keeps the two equal, so a Dependabot pull request fails until the manifests follow.
+Dependabot covers none of these: each is raised by hand, in a pull request of its own, when a version moves. The job store's and the simulator's images are the exceptions that move with `compose.yaml`, which Dependabot does update: a test keeps them equal, so a Dependabot pull request fails until the manifests follow.
 
 | What | Where | Taken from | How to check a new one |
 |---|---|---|---|
@@ -191,11 +253,25 @@ Dependabot covers none of these: each is raised by hand, in a pull request of it
 | KEDA's three images | [`platform/kind/keda/`](../deploy/kubernetes/platform/kind/keda/kustomization.yaml) | `imagetools inspect` of each tag | The same |
 | Operator, reloader, Prometheus | [`platform/kind/monitoring/`](../deploy/kubernetes/platform/kind/monitoring/) | `imagetools inspect` of each tag | The same; the reloader is patched into the operator's arguments, and a patch `test` fails on a new tag |
 | Valkey 9.2.2 | [`base/valkey.yaml`](../deploy/kubernetes/base/valkey.yaml) and `compose.yaml` | `imagetools inspect` of the tag | Dependabot, with `compose.yaml` |
+| Simulator v1.1.0 | [`base/engine.yaml`](../deploy/kubernetes/base/engine.yaml) and `compose.yaml` | `imagetools inspect` of the tag | Dependabot, with `compose.yaml` |
 
 Every digest is that of the multi-platform index, so it names the same image on `linux/amd64` and `linux/arm64`. A new image goes into [`NOTICE`](../NOTICE) with its notable contents, and an image not named in [ADR 0005](adr/0005-licence-and-terms-constraints.md)'s amendment of 2026-12-25 needs a further one.
 
 ## In CI
 
-The `kubernetes` job of [`ci.yml`](../.github/workflows/ci.yml), which `ci-ok` requires, runs `just kind-up`, `just kind-secrets`, `just kind-deploy` and `just kind-test` on GitHub's runner, and prints every pod's state and logs when one fails. The tests of the rendered manifests run in the Python job.
+The `kubernetes` job of [`ci.yml`](../.github/workflows/ci.yml), which `ci-ok` requires, runs `just kind-up`, builds the two images from the Actions cache, then runs `just kind-secrets`, `just kind-deploy` and `just kind-test` on GitHub's runner, and prints every pod's state and logs when one fails. The tests of the rendered manifests run in the Python job.
 
-The measurements take most of the job's time and their figures are [recorded here](#measurements), so it runs `just kind-measure` only when the job store's configuration or the code that measures it changes against the base (the files listed in the workflow's `MEASURED`), or when the workflow is started by hand (`workflow_dispatch`).
+The tests on kind, with one API, one worker and one engine unless a test scales them:
+
+- [the contract suite](contract.md) runs against the API in the cluster, through `kubectl port-forward`, expecting `succeeded`, and leaves nothing in the job stream;
+- the engine is placed on the GPU node with one GPU, and a third engine stays pending for want of one; the rest run on the CPU node;
+- every container runs as its UID with no service account token, the namespace refuses a pod that runs as root, and the production overlay passes a server dry run with `--warnings-as-errors` (in a namespace of its own, since a StatefulSet's volume claim cannot change) that a copy with a container running as root fails;
+- a deleted worker pod hands back a job longer than `WORKER_SHUTDOWN_TIMEOUT`, which another finishes with no attempt counted, and finishes a shorter one itself; a deleted API pod finishes a submission in flight;
+- a worker is unready while its engine has no replica, and the API while the job store is down;
+- a worker pod and an API pod patched to less memory than a parse or a check takes lose the parse process or the checker alone, not their own process;
+- applying the overlay again leaves the replicas scaled by hand;
+- [the job store's own checks](#the-job-store), for which the workers are stopped.
+
+Each ends by checking that the job store refused neither program's user (`ACL LOG`).
+
+The measurements take most of the job's time and their figures are [recorded here](#measurements), so it runs `just kind-measure`, which stops the workers while it measures, only when the job store's configuration or the code that measures it changes against the base (the files listed in the workflow's `MEASURED`), or when the workflow is started by hand (`workflow_dispatch`).

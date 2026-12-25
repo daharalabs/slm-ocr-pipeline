@@ -5,7 +5,28 @@ kind: Kustomization
 resources:
   - valkey.yaml
   - valkey-service.yaml
+  - api.yaml
+  - api-service.yaml
+  - api-metrics-service.yaml
+  - worker.yaml
+  - engine.yaml
+  - engine-service.yaml
 configMapGenerator:
   - name: valkey-config
     files:
       - valkey.conf
+  # The API's and the worker's settings that are the same on every cluster; the
+  # overlays add those that differ, the sizes the job store's memory is sized
+  # from (C99) among them.
+  - name: api-config
+    literals:
+      - API_LISTEN_ADDR=0.0.0.0:8080
+      - API_METRICS_ADDR=0.0.0.0:8082
+      - API_SHUTDOWN_TIMEOUT=25
+  - name: worker-config
+    literals:
+      - WORKER_LISTEN_ADDR=0.0.0.0:8081
+      - WORKER_SHUTDOWN_TIMEOUT=25
+      - SLM_OCR_ENGINE_URL=http://engine:8000
+      - SLM_OCR_MODEL=test/recogniser
+      - SLM_OCR_PROFILE=glm-ocr

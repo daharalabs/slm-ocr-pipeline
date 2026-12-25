@@ -13,16 +13,19 @@ from slm_kube import (
     CLUSTER,
     CONTEXT,
     DEPLOY,
+    NAMESPACE,
     OVERLAYS,
     PLATFORM,
     kind_secrets,
     manifests,
+    project_images,
     registries,
     tools,
 )
 from slm_kube.registries import Image
 
 KUBECONFIG = tools.CACHE / "kind" / f"{CLUSTER}.kubeconfig"
+IN = f"--namespace={NAMESPACE}"
 CONFIG = DEPLOY / "kind" / "cluster.yaml"
 GPUS = 2
 GPU_TAINT = "nvidia.com/gpu=present:NoSchedule"
@@ -100,17 +103,19 @@ def exists() -> bool:
     return CLUSTER in _kind("get", "clusters").split()
 
 
-def overlay_with_stand_in_secrets() -> manifests.Manifests:
-    """The kind overlay rendered from a copy with Secrets of its own, so that
-    listing its images needs no file of ``just kind-secrets``."""
+def overlay_with_stand_ins() -> manifests.Manifests:
+    """The kind overlay rendered from a copy with Secrets and tags of its own, so
+    that listing its images needs no file of ``just kind-secrets`` or
+    ``just kind-deploy``."""
     with tempfile.TemporaryDirectory() as directory:
         copy = Path(directory) / "kubernetes"
         shutil.copytree(
             DEPLOY / "kubernetes",
             copy,
-            ignore=shutil.ignore_patterns("downloads", "secrets"),
+            ignore=shutil.ignore_patterns("downloads", "secrets", "image-tag"),
         )
         kind_secrets.write(copy / "overlays" / "kind" / "secrets")
+        project_images.write_tag("stand-in", copy / "overlays" / "kind" / "image-tag")
         return manifests.render(copy / "overlays" / "kind", str(tools.kubectl()))
 
 
@@ -138,7 +143,7 @@ def referenced_images(objects: manifests.Manifests) -> set[str]:
 def third_party_images() -> list[Image]:
     """Every third-party image of the overlays and the platform."""
     references = referenced_images(platform_objects())
-    references |= referenced_images(overlay_with_stand_in_secrets())
+    references |= referenced_images(overlay_with_stand_ins())
     production = manifests.render(OVERLAYS / "production", str(tools.kubectl()))
     references |= referenced_images(production)
     return sorted(
@@ -178,12 +183,22 @@ def _mirror_registries() -> None:
             )
 
 
-def gpu_node() -> str:
+def _pool_node(pool: str) -> str:
+    """The one node of ``pool``."""
+    selector = f"slm-ocr.dev/pool={pool}"
     names = kubectl(
-        "get", "nodes", "--selector", "slm-ocr.dev/pool=gpu", "--output", "name"
+        "get", "nodes", "--selector", selector, "--output", "name"
     ).stdout.split()
     [name] = names
     return name.removeprefix("node/")
+
+
+def gpu_node() -> str:
+    return _pool_node("gpu")
+
+
+def cpu_node() -> str:
+    return _pool_node("cpu")
 
 
 def _fake_gpus() -> None:
@@ -291,17 +306,44 @@ def up() -> None:
     print(f"export KUBECONFIG={KUBECONFIG}")
 
 
-def deploy() -> None:
-    """Apply the kind overlay, whose Secrets' files must be there."""
+def apply_overlay() -> None:
+    """Apply the kind overlay as it renders now."""
     overlay = manifests.build(OVERLAYS / "kind", str(tools.kubectl()))
     kubectl("apply", "--filename=-", stdin=overlay)
-    kubectl(
-        "rollout",
-        "status",
-        "statefulset/valkey",
-        "--namespace=slm-ocr",
-        "--timeout=300s",
+
+
+def deploy() -> None:
+    """Build the project's images, load them into the cluster, apply the kind
+    overlay, whose Secrets' files must be there, and wait for it (C94)."""
+    step = time.monotonic()
+    project_images.build()
+    tag = project_images.tag()
+    step = _step("the images are built", step)
+    # To the CPU node alone, which every pod of theirs selects.
+    _kind(
+        "load",
+        "docker-image",
+        *project_images.references(tag),
+        "--name",
+        CLUSTER,
+        "--nodes",
+        cpu_node(),
     )
+    step = _step("the images are loaded into the cluster", step)
+    project_images.write_tag(tag)
+    apply_overlay()
+    # A tree with changes is built again under the same tag, so only a restart
+    # makes its pods run what was loaded just now.
+    if tag.endswith("-dirty"):
+        kubectl("rollout", "restart", "deployment/api", "deployment/worker", IN)
+    for workload in (
+        "statefulset/valkey",
+        "deployment/api",
+        "deployment/engine",
+        "deployment/worker",
+    ):
+        kubectl("rollout", "status", workload, IN, "--timeout=300s")
+    _step("the stack is ready", step)
 
 
 def down(*, everything: bool) -> None:
