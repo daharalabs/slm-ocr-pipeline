@@ -1,5 +1,6 @@
 """Fetching a benchmark's dataset, against a stand-in Hub on this machine."""
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,8 @@ from slm_ocr_bench.datasets import ChecksumError, DownloadError, fetch
 FILES = {
     "README.md": b"a made-up dataset\n",
     "images/page one.png": b"not really a picture" * 100,
+    # A URL reads "#" and "%" otherwise unless they are encoded.
+    "images/a #1 %20.png": b"nor is this one",
     "bench_data/pdfs/tables/two.pdf": b"%PDF, made up",
 }
 
@@ -26,6 +29,16 @@ def test_every_file_of_the_manifest_is_written(tmp_path: Path) -> None:
     assert written == FILES
     assert sorted(report.downloaded) == sorted(FILES)
     assert report.kept == ()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows allows no ? in a name")
+def test_a_name_with_a_question_mark_is_asked_for_whole(tmp_path: Path) -> None:
+    files = {"images/why? #1 %20.png": b"made up"}
+    with serve(files) as hub:
+        fetch(manifest_of(files), tmp_path, endpoint=hub.url)
+
+    assert hub.downloads() == ["images/why? #1 %20.png"]
+    assert (tmp_path / "images" / "why? #1 %20.png").read_bytes() == b"made up"
 
 
 def test_a_present_right_file_is_kept_without_a_download(tmp_path: Path) -> None:
@@ -98,6 +111,17 @@ def test_a_transfer_cut_off_midway_is_refused_and_can_be_fetched_again(
     ]
 
 
+def test_a_transfer_longer_than_the_file_is_stopped_there(tmp_path: Path) -> None:
+    # The server breaks off halfway through far more than the file should be.
+    # Reading on to the end would find the break; stopping finds the length.
+    with serve({"README.md": b"x" * 4_000_000}) as hub:
+        hub.cut_off = {"README.md"}
+        with pytest.raises(ChecksumError, match="longer"):
+            fetch(manifest_of({"README.md": b"short"}), tmp_path, endpoint=hub.url)
+
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_a_file_the_server_does_not_have_is_refused(tmp_path: Path) -> None:
     with (
         serve({}) as hub,
@@ -109,7 +133,8 @@ def test_a_file_the_server_does_not_have_is_refused(tmp_path: Path) -> None:
 def test_a_file_name_as_long_as_a_file_system_allows_is_written(
     tmp_path: Path,
 ) -> None:
-    # OmniDocBench has page images with names of 250 bytes, in Chinese.
+    # In OmniDocBench's manifest the longest file name, in Chinese, is 243 bytes
+    # (its path, 250); this one is 250.
     files = {"images/" + "页" * 82 + ".jpg": b"made up"}
     with serve(files) as hub:
         fetch(manifest_of(files), tmp_path, endpoint=hub.url)

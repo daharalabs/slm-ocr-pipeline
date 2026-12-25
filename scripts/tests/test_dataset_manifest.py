@@ -20,6 +20,8 @@ FILES = {
     "images/one.png": b"not really a picture",
     "pdfs/two.pdf": b"%PDF, made up",
     "images/three.jpg": b"nor this",
+    # Downloaded to be hashed, so its name has to be encoded into the URL.
+    "notes/why? #1 %20.md": b"made up, too\n",
 }
 _LARGE = {"images/one.png", "pdfs/two.pdf", "images/three.jpg"}
 
@@ -35,7 +37,11 @@ def test_the_manifest_lists_every_file_and_downloads_only_those_outside_lfs() ->
 
     expected = manifest_of(FILES)
     assert manifest.files == tuple(sorted(expected.files, key=lambda f: f.path))
-    assert sorted(hub.downloads()) == ["README.md", "tests/a.jsonl"]
+    assert sorted(hub.downloads()) == [
+        "README.md",
+        "notes/why? #1 %20.md",
+        "tests/a.jsonl",
+    ]
 
 
 @pytest.mark.parametrize("name", ["one.png", "scan.JPG", "paper.pdf"])
@@ -78,10 +84,10 @@ def test_the_script_writes_a_manifest_that_is_read_back(
     read = load_manifest("example")
     assert read.files == tuple(sorted(manifest_of(FILES).files, key=lambda f: f.path))
     size = sum(len(data) for data in FILES.values())
-    assert f"example: 5 files, {size} bytes" in capsys.readouterr().out
+    assert f"example: 6 files, {size} bytes" in capsys.readouterr().out
     # One file to a line, so that a change of revision can be read as a diff.
     lines = (tmp_path / "example.json").read_text(encoding="utf-8").splitlines()
-    assert sum('"sha256"' in line for line in lines) == 5
+    assert sum('"sha256"' in line for line in lines) == 6
 
 
 @pytest.mark.parametrize(
