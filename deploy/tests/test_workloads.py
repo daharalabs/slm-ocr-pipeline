@@ -153,7 +153,8 @@ def test_the_workers_probes_and_shutdown(overlay: Manifests) -> None:
     assert worker["livenessProbe"]["httpGet"]["path"] == "/healthz"
     assert worker["readinessProbe"]["httpGet"]["path"] == "/readyz"
     startup = worker["startupProbe"]
-    # The check at startup has 120 s at most.
+    # C102 allows the check's 120 s. /healthz answers before the check, so it
+    # is readiness, not this probe, that waits for it.
     assert startup["periodSeconds"] * startup["failureThreshold"] >= 120
     # The attempts, then 3 s for the hand-backs, all within the grace period.
     stopping = int(environment(overlay, "worker")["WORKER_SHUTDOWN_TIMEOUT"]) + 3
@@ -290,3 +291,35 @@ def test_the_production_overlay_names_the_projects_images_by_digest(
     # A placeholder for the operator to set: nothing is published (C93).
     assert repository.startswith("registry.example.invalid/")
     assert digest.startswith("sha256:")
+
+
+@pytest.mark.parametrize("name", ["api", "worker", "engine"])
+def test_no_program_is_given_the_services_variables(
+    overlay: Manifests, name: str
+) -> None:
+    # Such as ENGINE_PORT, which shares the style of the programs' own settings.
+    assert pod_spec(overlay, name)["enableServiceLinks"] is False
+
+
+def test_each_overlay_sets_the_engines_memory_itself(overlay: Manifests) -> None:
+    base = yaml.safe_load(
+        (ROOT / "deploy/kubernetes/base/engine.yaml").read_text(encoding="utf-8")
+    )
+    [written] = base["spec"]["template"]["spec"]["containers"]
+    # What the engine holds differs by cluster and by engine.
+    assert "memory" not in written["resources"]["limits"]
+    assert "memory" not in written["resources"]["requests"]
+    resources = container(overlay, "engine")["resources"]
+    limit = manifests.quantity_bytes(resources["limits"]["memory"])
+    assert manifests.quantity_bytes(resources["requests"]["memory"]) <= limit
+
+
+def test_the_simulators_garbage_is_collected_before_its_limit(
+    overlay: Manifests,
+) -> None:
+    engine = container(overlay, "engine")
+    limit = manifests.quantity_bytes(engine["resources"]["limits"]["memory"])
+    # Go's soft limit on what its runtime manages, about 80% of the container's.
+    soft = environment(overlay, "engine")["GOMEMLIMIT"]
+    assert soft.endswith("MiB")
+    assert 0.75 <= int(soft.removesuffix("MiB")) * 1024**2 / limit <= 0.85

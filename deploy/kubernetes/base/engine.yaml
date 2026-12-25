@@ -22,6 +22,9 @@ spec:
         app.kubernetes.io/name: engine
     spec:
       automountServiceAccountToken: false
+      # No variables for the namespace's Services, which share the style of the
+      # programs' settings and which nothing reads: they are reached by name.
+      enableServiceLinks: false
       nodeSelector:
         slm-ocr.dev/pool: gpu
       tolerations:
@@ -63,12 +66,12 @@ spec:
             preStop:
               sleep:
                 seconds: 5
+          # Its memory is each overlay's, engine-size.yaml: it differs by cluster
+          # and by engine.
           resources:
             requests:
               cpu: 100m
-              memory: 128Mi
             limits:
-              memory: 1Gi
               nvidia.com/gpu: 1
           securityContext:
             runAsNonRoot: true

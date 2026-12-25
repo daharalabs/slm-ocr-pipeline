@@ -23,6 +23,7 @@ replicas:
 patches:
   - path: api-size.yaml
   - path: worker-size.yaml
+  - path: engine-size.yaml
   - path: valkey-size.yaml
     target:
       kind: StatefulSet

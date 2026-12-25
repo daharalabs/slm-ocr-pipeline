@@ -18,6 +18,9 @@ spec:
         app.kubernetes.io/name: worker
     spec:
       automountServiceAccountToken: false
+      # No variables for the namespace's Services, which share the style of the
+      # programs' settings and which nothing reads: they are reached by name.
+      enableServiceLinks: false
       nodeSelector:
         slm-ocr.dev/pool: cpu
       # WORKER_SHUTDOWN_TIMEOUT and the 3 s for the hand-backs after it, with
@@ -38,7 +41,9 @@ spec:
                 secretKeyRef:
                   name: worker-redis
                   key: url
-          # Its check of the parse process has 120 s at most.
+          # /healthz answers as soon as the worker listens, before its check of
+          # the parse process, so this passes at once: readiness is what waits
+          # for the check.
           startupProbe:
             httpGet:
               path: /healthz

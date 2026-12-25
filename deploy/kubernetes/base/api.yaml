@@ -18,6 +18,9 @@ spec:
         app.kubernetes.io/name: api
     spec:
       automountServiceAccountToken: false
+      # No variables for the namespace's Services, which share the style of the
+      # programs' settings and which nothing reads: they are reached by name.
+      enableServiceLinks: false
       nodeSelector:
         slm-ocr.dev/pool: cpu
       # The preStop sleep and the drain of API_SHUTDOWN_TIMEOUT, with room.

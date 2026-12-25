@@ -1,0 +1,23 @@
+# Production's engine while it is the simulator (C96), with more workers to each
+# engine than kind: at about 32 MiB for each request in flight or waiting, 8 GiB
+# holds about six busy workers' 32 requests each (calculated from kind's
+# measurements, docs/simulator.md, "Memory"). No figure for a real engine is set
+# anywhere: set its memory here, and drop GOMEMLIMIT, when the container becomes
+# one.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: engine
+spec:
+  template:
+    spec:
+      containers:
+        - name: engine
+          env:
+            - name: GOMEMLIMIT
+              value: 6554MiB
+          resources:
+            requests:
+              memory: 8Gi
+            limits:
+              memory: 8Gi
