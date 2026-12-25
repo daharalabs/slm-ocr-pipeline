@@ -1,5 +1,6 @@
 """What the configuration hash of a run covers, and what it leaves out (C118)."""
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -72,3 +73,10 @@ def test_the_engines_address_and_headers_do_not_change_the_hash(
     engine: dict[str, Any],
 ) -> None:
     assert hash_of(config=config(engine=engine)) == hash_of()
+
+
+def test_where_the_weights_are_does_not_change_the_hash() -> None:
+    # The same weights, by their revision, wherever a session keeps them.
+    moved = config().model_copy(update={"models_dir": Path("/elsewhere/models")})
+
+    assert hash_of(config=moved) == hash_of()

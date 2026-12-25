@@ -12,6 +12,7 @@ becomes ``~``, and a file that still holds another home directory's path or the
 machine's name is refused.
 """
 
+import base64
 import hashlib
 import json
 import os
@@ -22,7 +23,7 @@ from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal, Self, cast
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from pydantic import (
     AwareDatetime,
@@ -352,9 +353,21 @@ class SecretFoundError(Exception):
 
 _REDACTED = "<redacted>"
 
-# A query's value shorter than this is not taken for a secret on its own: a
-# version or a flag would be found everywhere.
-_SHORTEST_QUERY_SECRET = 8
+# A query's value, or a host's first label, shorter than this is not taken for a
+# secret on its own: a version, a flag, "api" or "engine" would be found
+# everywhere.
+_SHORTEST_SECRET_ALONE = 8
+
+
+def _labels_of_host(host: str) -> list[str]:
+    """The first label of ``host``, where it says whose engine it is."""
+    first, dot, _ = host.partition(".")
+    if not dot:
+        return []
+    if host.endswith(".modal.run"):
+        # "<workspace>--<app>...": both say whose it is, however short.
+        return [first, first.partition("--")[0]]
+    return [first] if len(first) >= _SHORTEST_SECRET_ALONE else []
 
 
 def _parts_of_url(url: str) -> list[str]:
@@ -363,10 +376,20 @@ def _parts_of_url(url: str) -> list[str]:
     split = urlsplit(url if "//" in url else f"//{url}")
     host = split.hostname or ""
     userinfo, _, host_and_port = split.netloc.rpartition("@")
+    password = unquote(split.password or "")
+    # What a client sends a user and password as: "Basic <this>".
+    sent = f"{unquote(split.username or '')}:{password}".encode()
+    basic = base64.b64encode(sent).decode() if userinfo else ""
+    encoded = [pair.partition("=")[2] for pair in split.query.split("&")]
     query_values = [
         value
-        for _, value in parse_qsl(split.query)
-        if len(value) >= _SHORTEST_QUERY_SECRET
+        for value in (
+            # As the URL has them, then decoded, with "+" as a space or as it is.
+            *encoded,
+            *map(unquote, encoded),
+            *(value for _, value in parse_qsl(split.query)),
+        )
+        if len(value) >= _SHORTEST_SECRET_ALONE
     ]
     return [
         url,
@@ -375,8 +398,11 @@ def _parts_of_url(url: str) -> list[str]:
         # A single label, such as "vllm", gives nothing away and is an ordinary
         # word.
         host if "." in host or ":" in host else "",
+        *_labels_of_host(host),
         userinfo,
         split.password or "",
+        password,
+        basic,
         split.query,
         *query_values,
     ]
@@ -393,7 +419,8 @@ def configuration_hash(
 ) -> str:
     """The hash under which a page's record counts (C118): everything that
     changes what is computed. The engine's URL and headers, which change from
-    one session to the next, are left out, so no secret goes into it."""
+    one session to the next, are left out, so no secret goes into it, and so is
+    where the layout model's weights are, which its revision identifies."""
     covered = {
         "commit": commit,
         "engine_image_digest": engine_image_digest,
@@ -401,7 +428,8 @@ def configuration_hash(
         "layout_model_revision": layout_model_revision,
         "max_document_bytes": max_document_bytes,
         "configuration": config.model_dump(
-            mode="json", exclude={"engine": {"base_url", "headers"}}
+            mode="json",
+            exclude={"engine": {"base_url", "headers"}, "models_dir": True},
         ),
     }
     canonical = json.dumps(covered, sort_keys=True, separators=(",", ":"))
@@ -618,8 +646,9 @@ class Writer:
         """Write ``result`` under ``results_dir`` as
         ``<benchmark>/<system>/<day>-<run id>.json`` and return that path.
 
-        Keys that name a secret are left out of the recorded configurations, and
-        the home directory is written as ``~``. Raise ``SecretFoundError``, and
+        Keys that name a secret are left out of the recorded configurations, as
+        is the pipeline's ``models_dir``, and the home directory is written as
+        ``~``. Raise ``SecretFoundError``, and
         write nothing, if a secret, another home directory's path or the
         machine's name is anywhere else in the file."""
         data: dict[str, JsonValue] = result.model_dump(mode="json")
@@ -629,6 +658,11 @@ class Writer:
         ):
             if isinstance(owner, dict):
                 owner["configuration"] = _without_secret_keys(owner["configuration"])
+        system = cast(dict[str, JsonValue], data["system"])
+        if system["kind"] == "pipeline":
+            # Where a session keeps the weights changes nothing that is computed.
+            configuration = cast(dict[str, JsonValue], system["configuration"])
+            configuration.pop("models_dir", None)
         data = cast(dict[str, JsonValue], _shortened(data, self._machine))
         self._refuse(data, "file")
         text = json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + "\n"

@@ -1,5 +1,6 @@
 """The writer leaves no secret of a run in anything it writes."""
 
+import base64
 import json
 import platform
 from pathlib import Path
@@ -101,6 +102,7 @@ def test_only_keys_that_name_a_header_a_key_a_token_or_a_url_are_left_out(
     expected = json.loads(json.dumps(configuration))
     del expected["engine"]["base_url"]
     del expected["engine"]["headers"]
+    del expected["models_dir"]
     # The token limit and the layout model's "header" label are not secrets.
     assert written == expected
     assert written["recognition"]["max_tokens"] == 4096
@@ -205,6 +207,21 @@ def test_a_secret_as_a_name_in_a_configuration_is_refused(
         ),
         (Secrets(engine_url="https://engine.test/v1?key=xxxxxxxxxxxx"), "xxxxxxxxxxxx"),
         (Secrets(engine_url="http://10.1.2.3:8000/"), "10.1.2.3:8000"),
+        # A Modal host's first label names the workspace, and so does its part
+        # before "--", which a dashboard's address holds alone.
+        (Secrets(engine_url=f"{ENGINE_URL}:8443"), "someone--example-app-serve"),
+        (Secrets(engine_url=f"{ENGINE_URL}:8443"), "someone"),
+        (Secrets(engine_url="https://our-own-lab.example.test"), "our-own-lab"),
+        # A password as it is, and as the client sends it.
+        (Secrets(engine_url="https://user:p%40ss-p%40ss@engine.test"), "p@ss-p@ss"),
+        (
+            Secrets(engine_url="https://user:p%40ss-p%40ss@engine.test"),
+            base64.b64encode(b"user:p@ss-p@ss").decode(),
+        ),
+        # A query's value, encoded as the URL has it and decoded.
+        (Secrets(engine_url="https://engine.test?k=ab%2Fcd%2Fef"), "ab%2Fcd%2Fef"),
+        (Secrets(engine_url="https://engine.test?k=ab%2Fcd%2Fef"), "ab/cd/ef"),
+        (Secrets(engine_url="https://engine.test?k=ab+cd%2Fefgh"), "ab+cd/efgh"),
         # A secret that JSON would write with escapes is still found.
         (Secrets(headers={"X-Api": 'a"b\\c-secret'}), 'a"b\\c-secret'),
     ],
@@ -270,6 +287,32 @@ def test_a_single_label_host_is_not_a_secret_on_its_own(
     Writer(secrets).write_log("vllm at http://vllm:8000/v1", tmp_path / "log")
 
     assert (tmp_path / "log").read_text(encoding="utf-8") == "vllm at <redacted>/v1"
+
+
+def test_a_short_first_label_of_a_host_is_not_a_secret_on_its_own(
+    accuracy_run: Run, tmp_path: Path
+) -> None:
+    # "engine" and "api" are ordinary words; "engine" is a field of the file.
+    secrets = Secrets(engine_url="https://engine.example.test")
+
+    Writer(secrets).write_result(result_of(accuracy_run), tmp_path)
+    Writer(secrets).write_log("the engine", tmp_path / "log")
+
+    assert (tmp_path / "log").read_text(encoding="utf-8") == "the engine"
+
+
+def test_the_pipelines_models_directory_is_not_recorded(
+    accuracy_run: Run, tmp_path: Path
+) -> None:
+    accuracy_run["system"]["configuration"] = {
+        "concurrency": 32,
+        "models_dir": "/home/john/models",
+    }
+
+    path = Writer(Secrets()).write_result(result_of(accuracy_run), tmp_path)
+
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert written["system"]["configuration"] == {"concurrency": 32}
 
 
 def test_a_url_without_a_scheme_still_gives_its_host(tmp_path: Path) -> None:

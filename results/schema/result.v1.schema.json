@@ -210,7 +210,7 @@
         },
         "configuration": { "$ref": "#/$defs/configuration" },
         "configuration_sha256": {
-          "description": "The configuration hash: one over the commit, the engine's image digest, the recogniser, the layout model's revision, the document limit and the effective configuration, without the engine's address and headers.",
+          "description": "The configuration hash: one over the commit, the engine's image digest, the recogniser, the layout model's revision, the document limit and the effective configuration, without the engine's address and headers and without models_dir.",
           "$ref": "#/$defs/sha256"
         }
       }

@@ -90,7 +90,7 @@ def accuracy_run() -> dict[str, Any]:
             "profile": "glm-ocr",
             "layout_model_revision": _COMMIT,
             "max_document_bytes": 33554432,
-            "configuration": {"concurrency": 32, "models_dir": None},
+            "configuration": {"concurrency": 32},
             "configuration_sha256": _SHA256,
         },
         "engine": _engine(),

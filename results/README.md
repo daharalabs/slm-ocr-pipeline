@@ -50,7 +50,7 @@ Each result file records the SHA-256 of a deterministic archive of the predictio
 
 ## Secrets
 
-The engine's URL, which names the Modal workspace, and every request header's name and value, which hold the proxy's token, are written neither to a result file nor to a log. The writer is given the run's secrets. In a recorded configuration it leaves out every key that names a header, a key, a token or a URL; it refuses to write a result file in which a secret still appears anywhere; and in a log it replaces each one with `<redacted>`. The engine is identified by its app, function, image digest and served name.
+The engine's URL, which names the Modal workspace, and every request header's name and value, which hold the proxy's token, are written neither to a result file nor to a log. The writer is given the run's secrets, and takes their parts as secrets too: the host, a Modal host's first label and the workspace name in it (another host's first label only if it is eight characters or longer), a user and password as written, decoded and as `Basic` authentication sends them, and a query's values. In a recorded configuration it leaves out every key that names a header, a key, a token or a URL; it refuses to write a result file in which a secret still appears anywhere; and in a log it replaces each one with `<redacted>`. The engine is identified by its app, function, image digest and served name.
 
 ## Whose machine it was
 
