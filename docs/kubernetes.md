@@ -74,7 +74,7 @@ curl -F document=@contracts/examples/documents/two-page-text.pdf http://127.0.0.
 
 [Three nodes](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kind/cluster.yaml) from kind's node image for Kubernetes v1.37.0: a control plane, a node labelled `slm-ocr.dev/pool=cpu` and one labelled `slm-ocr.dev/pool=gpu`. After creating them, `just kind-up` advertises 2 `nvidia.com/gpu` on the GPU node by patching its status, and taints it `nvidia.com/gpu=present:NoSchedule`, so that the scheduler places pods on it as on a real GPU pool: the engine will request a GPU and tolerate the taint, and nothing else does.
 
-The kubelets run with `singleProcessOOMKill: true`. Without it, a container that reaches its memory limit has every process killed; with it, only the process that took it past the limit is, so a parse that needs too much memory is killed alone and its worker goes on. It is a requirement of any cluster that runs this stack, set in the kubelet's configuration, which a managed cluster may not let its operator change.
+The kubelets run with `singleProcessOOMKill: true`. Without it, a container that reaches its memory limit has every process killed; with it, the kernel kills one process, the one with the highest score ([Out of memory](#out-of-memory)), so a parse that needs too much memory is killed alone and its worker goes on. It is a requirement of any cluster that runs this stack, set in the kubelet's configuration, which a managed cluster may not let its operator change.
 
 The platform, from [`platform/kind/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/platform/kind/): KEDA 2.21.2 in `keda`, and the Prometheus Operator v0.96.0 with one Prometheus v3.17.0 in `monitoring`. Their release manifests are downloaded by version, checked against SHA-256s in the repository and applied with every image overridden to a digest.
 
@@ -97,17 +97,21 @@ Applying the manifests again leaves the replicas of the worker and the engine as
 
 The **engine** runs the settings of [`simulator/config.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/simulator/config.yaml) as its arguments, which a test keeps equal; the kind overlay alone slows it, to 1.5 s before each answer, so that a job takes some seconds. The kind workers parse no PDF of more than 10 pages (`SLM_OCR_MAX_PAGES`), so that one longer ends at once as `failed`, and hand a job back after 5 s of shutting down (`WORKER_SHUTDOWN_TIMEOUT`, 25 s elsewhere). Production keeps the simulator as its engine; a real engine on Kubernetes waits for a real-GPU run.
 
-A rollout of the engine takes a replica down before its successor starts (`maxSurge: 0`), since every GPU may be in use.
+A rollout of the engine takes a replica down before its successor starts (`maxSurge: 0`), since every GPU may be in use. With one replica, a rollout therefore leaves no engine until the new one is ready; an attempt that fails for that is handed back, not counted.
+
+No pod is given the environment variables that Kubernetes would add for each Service (`enableServiceLinks: false`): names such as `ENGINE_PORT` share the programs' `API_`, `WORKER_` and `SLM_OCR_` style and nothing reads them.
 
 ### Probes and shutdown
 
 | | Startup | Liveness | Readiness | On shutdown | Grace period |
 |---|---|---|---|---|---|
 | `api` | `/healthz`, up to 60 s for its [check at startup](api.md#the-check-at-startup) | `/healthz` | `/readyz`: the job store answers | `preStop` sleeps 5 s, then it [drains](api.md#running-it) for up to 25 s | 40 s |
-| `worker` | `/healthz`, up to 150 s for its [check](worker.md#the-check-at-startup), which takes 120 s at most | `/healthz` | `/readyz`: its engine is ready and the job store answers | [Attempts run on](worker.md#shutting-down) for up to 25 s, then are handed back within 3 s | 40 s |
+| `worker` | `/healthz`, which answers once it listens, before its [check](worker.md#the-check-at-startup) | `/healthz` | `/readyz`: its engine is ready and the job store answers | [Attempts run on](worker.md#shutting-down) for up to 25 s, then are handed back within 3 s | 40 s |
 | `engine` | `/health` | | `/health` | `preStop` sleeps 5 s, then it finishes the requests in flight for up to 30 s | 45 s |
 
 The `preStop` sleep is Kubernetes' own `sleep` action, which needs no shell in the image: the Service drops the pod before it stops taking connections.
+
+The worker listens before its check at startup, so its startup probe passes at once and does not wait for the check. Readiness is what holds the pod back: `/readyz` answers 503 until the check has passed and the engine answers.
 
 A worker pod whose engine has no replica is unready, and takes no job, until the engine is back. An API pod is unready while the job store is down and ready again when it is back, without a restart.
 
@@ -121,10 +125,11 @@ Memory is limited, from [measurements](worker.md#what-a-parse-takes), and CPU is
 |---|---|---|---|---|
 | `api` | 100m, 512 MiB | 4 GiB | 1 CPU, 8 GiB | 8 GiB |
 | `worker` | 250m, 1 GiB | 3 GiB | 2 CPUs, 3 GiB | 3 GiB |
-| `engine` | 100m, 128 MiB, 1 GPU | 1 GiB, 1 GPU | the same | the same |
+| `engine` | 100m, 512 MiB, 1 GPU | 3 GiB, 1 GPU | 100m, 8 GiB, 1 GPU | 8 GiB, 1 GPU |
 
 - **The worker's limit** is above the largest resident peak measured for a parse, 2,050 MiB, and the worker's own process, for one job at a time (`WORKER_MAX_JOBS` 1). `WORKER_JOB_MEMORY` caps the parse process's address space, which is not what the limit counts.
 - **The API's limit** holds `API_MAX_CHECKS` checks of up to 1.75 GiB each and `API_MAX_SUBMISSIONS` submissions of about 25 MiB each ([submitting a document](api.md#submitting-a-document)): kind 2 and 8, production 4 and 16. `API_MAX_CHECKS` is always set, never left to the node's CPUs.
+- **The engine's limit** is for the [simulator](simulator.md#memory), which holds about 32 MiB for each request in flight or waiting: kind's two workers have up to 64, and the largest peak measured was 2,129 MiB. Production's is calculated from that for about six busy workers to each engine. `GOMEMLIMIT` is 80% of each. No figure is set for a real engine; its memory is set with its container.
 - The API is not autoscaled: its own limits bound its work, and its replicas are part of [the job store's arithmetic](#sizing).
 
 ### Out of memory
@@ -272,6 +277,6 @@ The tests on kind, with one API, one worker and one engine unless a test scales 
 - applying the overlay again leaves the replicas scaled by hand;
 - [the job store's own checks](#the-job-store), for which the workers are stopped.
 
-Each ends by checking that the job store refused neither program's user (`ACL LOG`).
+Each ends by checking that the job store refused neither program's user (`ACL LOG`), and that no container in the namespace has restarted; the job's log shows each test's restart counts.
 
 The measurements take most of the job's time and their figures are [recorded here](#measurements), so it runs `just kind-measure`, which stops the workers while it measures, only when the job store's configuration or the code that measures it changes against the base (the files listed in the workflow's `MEASURED`), or when the workflow is started by hand (`workflow_dispatch`).

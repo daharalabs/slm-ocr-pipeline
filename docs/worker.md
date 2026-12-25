@@ -136,7 +136,7 @@ Milestone 9 configures the scraping and the dashboards. A kubelet's probes and a
 
 ## In a pod
 
-The [Kubernetes target](kubernetes.md#the-workloads) runs one worker per pod with `WORKER_LISTEN_ADDR=0.0.0.0:8081`, on a node without a GPU, with a memory limit of 3 GiB for its one job slot. Its startup probe allows the [check at startup](#the-check-at-startup) its 120 s; a worker is unready while its engine is not. Its grace period is 40 s, above the 28 s the [shutdown](#shutting-down) takes at most, so that no hand-back is cut short by SIGKILL. On a cluster whose kubelets run with [`singleProcessOOMKill: true`](kubernetes.md#out-of-memory), a parse that takes the pod past its limit is killed alone: the attempt ends by SIGKILL and is counted, and the worker goes on.
+The [Kubernetes target](kubernetes.md#the-workloads) runs one worker per pod with `WORKER_LISTEN_ADDR=0.0.0.0:8081`, on a node without a GPU, with a memory limit of 3 GiB for its one job slot. Its `/healthz` answers as soon as it listens, which is before the [check at startup](#the-check-at-startup), so its startup probe passes at once; `/readyz` holds the pod back until the check has passed and the engine answers. Its grace period is 40 s, above the 28 s the [shutdown](#shutting-down) takes at most, so that no hand-back is cut short by SIGKILL. On a cluster whose kubelets run with [`singleProcessOOMKill: true`](kubernetes.md#out-of-memory), a parse that takes the pod past its limit is killed alone: the attempt ends by SIGKILL and is counted, and the worker goes on.
 
 ## What the exit evidence shows
 

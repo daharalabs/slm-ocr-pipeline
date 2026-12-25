@@ -58,6 +58,20 @@ Both services read [`simulator/config.yaml`](https://github.com/daharalabs/slm-o
 
 `GET /admin/config` shows the settings in force. `POST /admin/config` changes some while the simulator runs, latencies among them (`{"latencies": {"time-to-first-token": "500ms"}}`). The request header `X-Return-Error: <status>` makes one chat completion fail with that status. `/metrics` serves vLLM's queue gauges, `vllm:num_requests_running` and `vllm:num_requests_waiting`, and `/health/ready` says when it is ready.
 
+## Memory
+
+The simulator allocates, for each request in flight or waiting, a buffer of one 8-byte slot for each token of `max-model-len`, 32 MiB at the project's 4,000,000, and at startup two metric buffers of `max-num-seqs` × `max-model-len` slots, 192 MiB, whose pages are touched only as tokens are generated. So its memory grows over its first requests and with the requests in flight, and it is bounded while those are: it is not a leak. The pipeline has up to 32 requests in flight for each parse (`SLM_OCR_CONCURRENCY`). Go's garbage collector lets the heap grow to twice what is live before it collects, which can pass a container's limit and have the simulator killed (seen at 1 GiB); `GOMEMLIMIT`, set to 80% of the limit, makes it collect sooner. On the [Kubernetes target](kubernetes.md#resources) both are set by each overlay.
+
+Measured on kind on an Apple M6 (arm64, macOS 27.2, Docker 29.9.3, kind v0.33.0), the simulator v1.1.0 slowed to 1.5 s before each answer, as `memory.peak` of its container, with two workers and four-page jobs (20 requests each), two at a time:
+
+| Container limit, `GOMEMLIMIT` | What ran | Peak |
+|---|---|---|
+| 1 GiB, 820 MiB | 12 jobs | 674 MiB, no restart |
+| 3 GiB, 2,458 MiB | 12 jobs | 1,341 MiB |
+| 3 GiB, 2,458 MiB | then 128 requests of about 100,000 tokens, 64 at once, the most two workers have | 2,129 MiB |
+
+At 1 GiB the live heap reached 1,171 MB, above the soft limit, so the collector ran almost without pause; 3 GiB leaves it room.
+
 ## Limits
 
 These are where the simulator differs from what one might assume. The figures come from the check of v1.1.0 on an Apple M6 with Docker 29.9, whose commands are in the [milestone 2 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-02-contracts.md#the-simulator-check-done-2026-12-22).
