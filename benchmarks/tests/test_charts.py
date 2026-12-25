@@ -18,7 +18,7 @@ import pytest
 from jsonschema import Draft202012Validator
 from jsonschema.protocols import Validator
 
-from slm_ocr_bench import cli
+from slm_ocr_bench import charts, cli
 from slm_ocr_bench.results import ResultFile
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -668,8 +668,20 @@ def test_a_benchmark_the_generator_does_not_know_is_refused(
             put("engine", "recogniser", "revision", value="9" * 40),
             "recogniser revision",
         ),
+        (put("benchmark", "version", value="v1.5"), "benchmark version"),
+        (
+            put("benchmark", "dataset", "revision", value="9" * 40),
+            "dataset revision",
+        ),
     ],
-    ids=["system", "configuration", "engine", "recogniser revision"],
+    ids=[
+        "system",
+        "configuration",
+        "engine",
+        "recogniser revision",
+        "benchmark version",
+        "dataset revision",
+    ],
 )
 def test_a_point_whose_two_runs_differ_is_refused(
     edit: Edit,
@@ -684,6 +696,102 @@ def test_a_point_whose_two_runs_differ_is_refused(
 
     assert f"results/{OURS_ACCURACY} and results/{OURS_32}: " in said
     assert f"differ in {differ}" in said
+
+
+SCORER = "66489b1cba746369d3312e8238248143e086d130"
+
+
+@pytest.mark.parametrize(
+    ("edit", "differ"),
+    [
+        (
+            put("benchmark", "dataset", "revision", value="9" * 40),
+            "dataset revision",
+        ),
+        (put("benchmark", "page_set", "sha256", value="9" * 64), "page set"),
+    ],
+    ids=["dataset revision", "page set"],
+)
+def test_two_points_scored_on_different_things_are_refused(
+    edit: Edit,
+    differ: str,
+    root: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    add(root, *EVERY_FILE)
+    change(root, THEIRS_ACCURACY, edit)
+    if differ == "dataset revision":
+        # So that the baseline's own two runs agree: a throughput run has a
+        # page set of its own.
+        change(root, THEIRS_THROUGHPUT, edit)
+
+    said = refused(root, capsys)
+
+    assert f"results/{THEIRS_ACCURACY} and results/{OURS_ACCURACY}: " in said
+    assert f"differ in {differ}" in said
+
+
+@pytest.mark.parametrize(
+    ("where", "value", "differ"),
+    [
+        (("version",), "v1.5", "benchmark version"),
+        (("scorer", "commit"), "9" * 40, "scorer commit"),
+    ],
+    ids=["version", "scorer commit"],
+)
+def test_runs_of_two_systems_must_agree_even_with_no_published_figure(
+    where: tuple[str, ...],
+    value: str,
+    differ: str,
+    root: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(charts, "PUBLISHED", ())
+    add(root, *EVERY_FILE)
+    for name in (THEIRS_ACCURACY, THEIRS_THROUGHPUT):
+        if name == THEIRS_ACCURACY or where == ("version",):
+            change(root, name, put("benchmark", *where, value=value))
+
+    assert f"differ in {differ}" in refused(root, capsys)
+
+
+@pytest.mark.parametrize(
+    ("edit", "differ"),
+    [
+        (put("benchmark", "version", value="v1.5"), "benchmark version"),
+        (without("benchmark", "version"), "benchmark version"),
+        (put("benchmark", "scorer", "commit", value="9" * 40), "scorer commit"),
+    ],
+    ids=["another version", "no version", "another scorer"],
+)
+def test_a_published_figure_is_not_drawn_beside_a_run_scored_otherwise(
+    edit: Edit,
+    differ: str,
+    root: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # One run, and so only a row: the figure would stand in its table.
+    add(root, OURS_ACCURACY)
+    change(root, OURS_ACCURACY, edit)
+
+    said = refused(root, capsys)
+
+    assert f"results/{OURS_ACCURACY}: " in said
+    assert f"{differ} of the published 95.22" in said
+
+
+def test_the_page_says_what_each_score_was_scored_on(root: Path) -> None:
+    add(root, *EVERY_FILE)
+
+    assert draw(root) == 0
+
+    table = section(page(root), "### OmniDocBench")
+    ours = row(table, "slm-ocr", "50.00")
+    assert f"| v1.6, dataset 000000000000, scorer {SCORER[:12]} |" in ours
+    assert f"| v1.6, scorer {SCORER[:12]} |" in row(table, "95.22")
+    theirs = row(section(page(root), "### olmOCR-bench"), "75.2")
+    assert "| not stated |" in theirs
 
 
 @pytest.mark.parametrize(

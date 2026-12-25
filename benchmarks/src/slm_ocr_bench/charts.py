@@ -12,16 +12,19 @@ with 32 pages in flight at most, our pipeline's concurrency and the SDK's
 ``max_workers``. A diagnostic run, or one without the figure, gives no point.
 
 The generator refuses, naming the file, a file that is not a valid result file,
-one whose engine is not ``modal``, one of a benchmark it does not know, an
-accuracy run on a subset of a benchmark with a published figure, and a point
-whose runs differ in system, engine or recogniser revision, or are not alone.
+one whose engine is not ``modal``, one of a benchmark it does not know, and an
+accuracy run of a benchmark with a published figure that ran on a subset, or
+with another benchmark version or scorer commit than the figure's. It refuses a
+point whose runs differ in system, engine, recogniser revision, benchmark
+version or dataset revision, or are not alone, and two points whose accuracy
+runs differ in benchmark version, dataset revision, page set or scorer commit.
 """
 
 import html
 import math
 import re
 import textwrap
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -34,6 +37,7 @@ from slm_ocr_bench.results import (
     Recogniser,
     ResultFile,
     Saturation,
+    Scorer,
     Scores,
     Throughput,
 )
@@ -60,6 +64,10 @@ class Published:
     # What the figure leaves out, said beside it, where it counts otherwise than
     # the overall it stands under.
     leaves_out: str
+    # The benchmark version and the scorer's commit the figure belongs to, where
+    # its source states them. A run with others may not stand beside it.
+    version: str | None
+    scorer_commit: str | None
     whose: str
     source: str
     conditions: str
@@ -70,6 +78,9 @@ PUBLISHED = (
         _CHARTED,
         "95.22",
         "",
+        "v1.6",
+        # The commit of the scorer's repository whose leaderboard holds the row.
+        "66489b1cba746369d3312e8238248143e086d130",
         "GLM-OCR, its row on OmniDocBench v1.6's leaderboard",
         "https://github.com/opendatalab/OmniDocBench/blob/"
         "66489b1cba746369d3312e8238248143e086d130/README.md#end-to-end-evaluation",
@@ -82,12 +93,14 @@ PUBLISHED = (
         "olmocr-bench",
         "75.2",
         ", excluding `headers_footers`",
+        None,
+        None,
         "GLM-OCR, from its model card",
         "https://huggingface.co/zai-org/GLM-OCR/blob/"
         "2e85a62840ccac27daa451df36c736c4636b8628/.eval_results/olmocrbench.yaml",
         "In the card's words: \"Excluding Headers & Footers category. Using ZAI "
         'API." It compares with a mean without `headers_footers`, not with the '
-        "overall.",
+        "overall. The card states no benchmark version and no scorer commit.",
     ),
 )
 
@@ -189,16 +202,46 @@ def _read(path: Path, name: str) -> Run:
             f"{name}: unknown benchmark {benchmark!r}; the generator knows "
             f"{', '.join(_BENCHMARKS)}"
         )
-    if (
-        result.run.kind == "accuracy"
-        and result.benchmark.page_set.subset
-        and any(figure.benchmark == benchmark for figure in PUBLISHED)
-    ):
+    run = Run(name, result)
+    if result.run.kind == "accuracy":
+        for figure in PUBLISHED:
+            if figure.benchmark == benchmark:
+                _may_stand_beside(run, figure)
+    return run
+
+
+def _scored_on(result: ResultFile) -> dict[str, str | None]:
+    """What an accuracy run's scores depend on besides the system."""
+    benchmark = result.benchmark
+    return {
+        "benchmark version": benchmark.version,
+        "dataset revision": benchmark.dataset.revision,
+        "page set": benchmark.page_set.sha256,
+        # An accuracy run, the only kind asked, has a scorer.
+        "scorer commit": cast(Scorer, benchmark.scorer).commit,
+    }
+
+
+def _may_stand_beside(run: Run, figure: Published) -> None:
+    """Refuses an accuracy run that ``figure`` may not be set beside."""
+    if run.result.benchmark.page_set.subset:
         raise ChartError(
-            f"{name}: an accuracy run on a subset of {_BENCHMARKS[benchmark]} "
-            "cannot be set beside a published figure"
+            f"{run.path}: an accuracy run on a subset of "
+            f"{_BENCHMARKS[figure.benchmark]} cannot be set beside a published figure"
         )
-    return Run(name, result)
+    ran = _scored_on(run.result)
+    theirs = {
+        "benchmark version": figure.version,
+        "scorer commit": figure.scorer_commit,
+    }
+    differ = [
+        key for key, value in theirs.items() if value is not None and value != ran[key]
+    ]
+    if differ:
+        raise ChartError(
+            f"{run.path}: it does not have the {' and '.join(differ)} of the "
+            f"published {figure.value}, which would stand beside it"
+        )
 
 
 def _in_flight(result: ResultFile, measured: Throughput) -> int | None:
@@ -220,6 +263,9 @@ def _compared(result: ResultFile) -> dict[str, JsonValue]:
     engine = result.engine.model_dump(mode="json")
     recogniser = cast(dict[str, JsonValue], engine.pop("recogniser"))
     return {
+        # Not the page set: a throughput run has one of its own.
+        "benchmark version": result.benchmark.version,
+        "dataset revision": result.benchmark.dataset.revision,
         "system configuration": configuration,
         **{f"system {key}": value for key, value in system.items()},
         **{f"engine {key}": value for key, value in engine.items()},
@@ -267,14 +313,32 @@ def _points(runs: Sequence[Run]) -> tuple[Point, ...]:
         timed, usd, saturation = throughput[0]
         _same_system(scored, timed)
         points.append(Point(scored, timed, overall_score, usd, saturation))
+    _same_footing(points)
     return tuple(points)
 
 
-def _same_system(accuracy: Run, throughput: Run) -> None:
-    first, second = _compared(accuracy.result), _compared(throughput.result)
-    differ = sorted(
+def _differences(
+    first: Mapping[str, object], second: Mapping[str, object]
+) -> list[str]:
+    return sorted(
         key for key in first.keys() | second.keys() if first.get(key) != second.get(key)
     )
+
+
+def _same_footing(points: Sequence[Point]) -> None:
+    """Refuses points whose scores were not scored on the same things."""
+    for point in points[1:]:
+        first, other = points[0].accuracy, point.accuracy
+        differ = _differences(_scored_on(first.result), _scored_on(other.result))
+        if differ:
+            raise ChartError(
+                f"{first.path} and {other.path}: the chart would set their scores "
+                f"side by side, and the two runs differ in {', '.join(differ)}"
+            )
+
+
+def _same_system(accuracy: Run, throughput: Run) -> None:
+    differ = _differences(_compared(accuracy.result), _compared(throughput.result))
     if differ:
         raise ChartError(
             f"{accuracy.path} and {throughput.path}: the two runs of a point differ "
@@ -847,6 +911,27 @@ def _attributes(result: ResultFile) -> dict[tuple[str, ...], float]:
     }
 
 
+def _ran_on(result: ResultFile) -> str:
+    """The benchmark version, dataset revision and scorer commit of a run."""
+    version = result.benchmark.version
+    scorer = cast(Scorer, result.benchmark.scorer)
+    return _cell(
+        ", ".join(
+            [
+                *([version] if version else []),
+                f"dataset {result.benchmark.dataset.revision[:12]}",
+                f"scorer {scorer.commit[:12]}",
+            ]
+        )
+    )
+
+
+def _published_on(figure: Published) -> str:
+    commit = figure.scorer_commit
+    stated = (figure.version, f"scorer {commit[:12]}" if commit else None)
+    return ", ".join(part for part in stated if part) or "not stated"
+
+
 def _benchmark_section(report: Report, benchmark: str) -> list[str]:
     runs = [
         run
@@ -859,7 +944,15 @@ def _benchmark_section(report: Report, benchmark: str) -> list[str]:
     labels = _labels(runs)
     published = [figure for figure in PUBLISHED if figure.benchmark == benchmark]
     out += _table(
-        ("System", "Overall", "Pages", "Final failures", "Served by", "Run"),
+        (
+            "System",
+            "Overall",
+            "Pages",
+            "Final failures",
+            "Scored on",
+            "Served by",
+            "Run",
+        ),
         [
             *(
                 (
@@ -867,6 +960,7 @@ def _benchmark_section(report: Report, benchmark: str) -> list[str]:
                     _overall(run.result),
                     str(run.result.benchmark.page_set.pages),
                     str(sum(run.result.failures.terminal.values())),
+                    _ran_on(run.result),
                     _served(run.result),
                     _file(run),
                 )
@@ -879,6 +973,7 @@ def _benchmark_section(report: Report, benchmark: str) -> list[str]:
                     f"([published source]({figure.source}))",
                     "",
                     "",
+                    _published_on(figure),
                     "",
                     "",
                 )

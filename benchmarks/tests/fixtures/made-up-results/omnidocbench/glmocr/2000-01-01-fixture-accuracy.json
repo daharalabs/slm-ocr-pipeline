@@ -24,7 +24,7 @@
     },
     "scorer": {
       "repository": "https://fixture.invalid/scorer",
-      "commit": "0000000000000000000000000000000000000000",
+      "commit": "66489b1cba746369d3312e8238248143e086d130",
       "environment": "fixture",
       "pins": {},
       "configuration": {}
