@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from large_documents import AT_THE_PIXEL_LIMIT, OVER_THE_PIXEL_LIMIT, blank_png
-from slm_ocr.pipeline import check_document
+from slm_ocr.pipeline import check_document, process_caps
 
 CONTRACT_DOCUMENTS = (
     Path(__file__).resolve().parents[2] / "contracts" / "examples" / "documents"
@@ -23,6 +23,16 @@ CONTRACT_DOCUMENTS = (
 
 # The console script, beside the interpreter that runs the tests.
 CHECKER = Path(sys.executable).with_name("slm-ocr-check-document")
+
+
+@pytest.fixture(autouse=True)
+def oom_score_adj(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Where a checker that runs in this process writes its out-of-memory score,
+    in the place of this process's own, which could not be lowered again."""
+    path = tmp_path / "oom_score_adj"
+    path.write_text("0")
+    monkeypatch.setattr(process_caps, "_OOM_SCORE_ADJ", path)
+    return path
 
 
 def run_checker(document: bytes, *options: str) -> subprocess.CompletedProcess[bytes]:
@@ -193,6 +203,29 @@ def test_the_checker_caps_itself_before_it_reads(
     assert capped == [(len(expected), len(prctl))]
 
 
+@pytest.mark.parametrize(("platform", "score"), [("linux", "1000"), ("darwin", "0")])
+def test_on_linux_the_checker_raises_its_oom_score_before_it_reads(
+    platform: str,
+    score: str,
+    oom_score_adj: Path,
+    limits: dict[int, tuple[int, int]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", platform)
+    at_the_read: list[str] = []
+
+    class Watched(io.BytesIO):
+        def read(self, size: int | None = -1) -> bytes:
+            at_the_read.append(oom_score_adj.read_text())
+            return super().read(size)
+
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(Watched(b"text")))
+
+    check_document.main([])
+
+    assert at_the_read == [score]
+
+
 def test_the_default_caps_are_those_of_the_plan(
     limits: dict[int, tuple[int, int]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -317,6 +350,32 @@ def test_on_linux_the_checker_s_process_cannot_be_dumped() -> None:
     )
 
     assert ran.stdout.splitlines()[-1] == b"1 0"
+
+
+# The checker, and then the score the kernel holds for its process. Written
+# before the process is made undumpable, after which its files in /proc are
+# root's and no longer its own to write.
+_OOM_SCORE = """
+from pathlib import Path
+from slm_ocr.pipeline import check_document
+
+check_document.main([])
+print()
+print(Path("/proc/self/oom_score_adj").read_text().strip())
+"""
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="oom_score_adj is Linux's")
+def test_on_linux_the_kernel_is_told_to_kill_the_checker_first() -> None:
+    ran = subprocess.run(  # noqa: S603 - this interpreter, on the code above
+        [sys.executable, "-c", _OOM_SCORE],
+        input=b"a document",
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+
+    assert ran.stdout.splitlines()[-1] == b"1000"
 
 
 def test_windows_which_has_no_such_limits_runs_without_them(

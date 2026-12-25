@@ -1,0 +1,17 @@
+# Production's API (C103): 4 checks of up to 1.75 GiB each and 16 submissions of
+# about 25 MiB each, with room. No CPU limit: a check is bounded in time already.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  template:
+    spec:
+      containers:
+        - name: api
+          resources:
+            requests:
+              cpu: "1"
+              memory: 8Gi
+            limits:
+              memory: 8Gi

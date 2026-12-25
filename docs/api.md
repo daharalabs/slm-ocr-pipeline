@@ -175,7 +175,7 @@ At most `API_MAX_CHECKS` checks run at once, and the time waited for a slot does
 - **Time.** The API kills a checker that has not ended `API_CHECK_TIMEOUT` seconds after it started. The checker also caps its own CPU time at the same number of seconds, with the hard limit a second above the soft one, so that the cap ends it with SIGXCPU and not with SIGKILL.
 - **Memory.** On Linux the checker caps its address space at 2 GiB before it reads, which every image up to the pixel limit fits in. Elsewhere it is not capped.
 
-So that a crash leaves no copy of the document, the checker limits the size of a core file to 0 and, on Linux, makes its process undumpable, so that no dump is written to a file or handed to the program that `core_pattern` names. On Windows, a development platform only, it has none of these limits.
+So that a crash leaves no copy of the document, the checker limits the size of a core file to 0 and, on Linux, makes its process undumpable, so that no dump is written to a file or handed to the program that `core_pattern` names. On Linux it also raises its own `oom_score_adj` to 1000, so that when memory runs out, as at a container's memory limit, the kernel kills the checker and not the API ([out of memory](kubernetes.md#out-of-memory)). On Windows, a development platform only, it has none of these limits.
 
 | A check ends with | What it comes to |
 |---|---|
@@ -196,6 +196,10 @@ The checker is run outside the API's process group, so that Ctrl-C or a SIGTERM 
 ### The check at startup
 
 Before it listens, the API checks a PDF of one page that is built into it. If the checker cannot be run or does not accept the PDF, the API exits with a log line that begins `API_CHECKER:`, so that a broken installation shows at once and not as refused documents.
+
+## In a pod
+
+The [Kubernetes target](kubernetes.md#the-workloads) runs the API with `API_LISTEN_ADDR=0.0.0.0:8080` and `API_METRICS_ADDR=0.0.0.0:8082`, so that the kubelet's probes and a scraper reach it, and behind two Services, `api` and `api-metrics`. It is a fixed number of replicas, each with `API_MAX_CHECKS` set and a memory limit that holds its checks and submissions. On deletion it sleeps 5 s before SIGTERM, so that the Service drops it, then [drains](#running-it): a submission in flight finishes. A checker that takes the pod past its memory limit is killed alone, on a cluster whose kubelets run with [`singleProcessOOMKill: true`](kubernetes.md#out-of-memory), and its submission answered 503.
 
 ## Errors
 

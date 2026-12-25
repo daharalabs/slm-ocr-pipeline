@@ -11,7 +11,8 @@
   documents overwritten while it rewrites. The claim must hold the volume's peak
   (C97), and the run fails if it does not.
 
-It empties the job store before and after.
+It empties the job store before and after, and stops the workers while it
+measures.
 """
 
 import json
@@ -163,6 +164,35 @@ def _empty() -> None:
     )
     cluster.kubectl(*scale, "--replicas=1")
     _ready()
+
+
+@contextmanager
+def workers_stopped() -> Generator[None]:
+    """No worker while the job store is measured, so that none takes the
+    entries the measurement counts; their replicas are put back after.
+
+    For 9.5: the measurement's entries count in ``XLEN``, so KEDA would scale
+    the workers up again; the worker's ``ScaledObject`` has to be paused for as
+    long as this block runs."""
+    worker = ["deployment/worker", "--namespace", NAMESPACE]
+    replicas = cluster.kubectl(
+        "get", *worker, "--output", "jsonpath={.spec.replicas}"
+    ).stdout
+    try:
+        cluster.kubectl("scale", *worker, "--replicas=0")
+        cluster.kubectl(
+            "wait",
+            "pod",
+            "--namespace",
+            NAMESPACE,
+            "--selector",
+            "app.kubernetes.io/name=worker",
+            "--for=delete",
+            "--timeout=120s",
+        )
+        yield
+    finally:
+        cluster.kubectl("scale", *worker, f"--replicas={replicas}")
 
 
 def _configuration() -> tuple[str, str]:
@@ -584,7 +614,7 @@ def measure() -> None:
     )
     image = statefulset["template"]["spec"]["containers"][0]["image"]
     _environment()
-    with _bench_pod(image):
+    with workers_stopped(), _bench_pod(image):
         try:
             _memory_and_volume(maxmemory, claim)
             _latencies()

@@ -3,14 +3,36 @@ that outlives its pod (C97, C98)."""
 
 import time
 import uuid
+from collections.abc import Iterator
 
 import pytest
 
-from kind_support import delete_pod, get, kubectl, read_pod, valkey_cli, wait_until
+from kind_support import (
+    delete_pod,
+    get,
+    kubectl,
+    pods,
+    read_pod,
+    scale,
+    valkey_cli,
+    wait_until,
+)
 from slm_kube import NAMESPACE, kind_secrets
 from users_support import check_the_default_user_is_refused, check_users
 
 pytestmark = pytest.mark.kubernetes
+
+
+@pytest.fixture(scope="module", autouse=True)
+def workers_stopped() -> Iterator[None]:
+    """No worker while these write entries to the job stream, which one would
+    take."""
+    running = len(pods("worker"))
+    scale("deployment/worker", 0)
+    try:
+        yield
+    finally:
+        scale("deployment/worker", running)
 
 
 def test_the_default_user_is_refused() -> None:
