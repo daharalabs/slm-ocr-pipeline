@@ -32,7 +32,6 @@ def test_help_lists_every_subcommand(capsys: pytest.CaptureFixture[str]) -> None
         ("baseline-glmocr", "5.5"),
         ("throughput", "5.6"),
         ("cost", "5.6"),
-        ("charts", "5.7"),
     ],
 )
 def test_a_subcommand_that_is_not_built_says_so_and_fails(

@@ -1,0 +1,103 @@
+{
+  "schema_version": "1.0.0",
+  "run": {
+    "id": "fixture-throughput",
+    "kind": "throughput",
+    "commands": [
+      "slm-ocr-bench throughput --made-up fixture-throughput"
+    ],
+    "harness_commit": "0000000000000000000000000000000000000000",
+    "started_at": "2000-01-01T00:00:00Z",
+    "ended_at": "2000-01-01T01:00:00Z"
+  },
+  "benchmark": {
+    "name": "omnidocbench",
+    "version": "v1.6",
+    "dataset": {
+      "repository": "fixture/made-up-dataset",
+      "revision": "0000000000000000000000000000000000000000"
+    },
+    "page_set": {
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "pages": 300,
+      "subset": true
+    }
+  },
+  "system": {
+    "kind": "baseline",
+    "name": "glmocr",
+    "version": "0.0.0-fixture",
+    "layout_model_revision": "0000000000000000000000000000000000000000",
+    "configuration": {
+      "pipeline": {
+        "max_workers": 32
+      }
+    }
+  },
+  "engine": {
+    "kind": "modal",
+    "engine": "vllm",
+    "version": "0.0.0-fixture",
+    "image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "recogniser": {
+      "repository": "fixture/made-up-recogniser",
+      "revision": "0000000000000000000000000000000000000000"
+    },
+    "served_name": "fixture",
+    "app": "fixture-app",
+    "function": "serve",
+    "gpu": "L4",
+    "max_containers": 1
+  },
+  "client": {
+    "architecture": "fixture-arch",
+    "processor": "fixture processor",
+    "operating_system": "fixture OS"
+  },
+  "pages": [],
+  "failures": {
+    "terminal": {},
+    "retried": {}
+  },
+  "pages_over_10_mib": [],
+  "throughput": {
+    "pages_per_second": 0.5,
+    "warm_up_pages": 20,
+    "window": {
+      "first_completion": 20,
+      "last_completion": 268,
+      "pages": 248,
+      "seconds": 496.0
+    },
+    "max_workers": 32,
+    "saturation": {
+      "samples": 100,
+      "max_num_seqs": 64,
+      "share_saturated": 1.0,
+      "saturated": true,
+      "running": {
+        "min": 0.0,
+        "mean": 1.0,
+        "p50": 1.0,
+        "p90": 2.0,
+        "max": 3.0
+      },
+      "waiting": {
+        "min": 0.0,
+        "mean": 1.0,
+        "p50": 1.0,
+        "p90": 2.0,
+        "max": 3.0
+      }
+    }
+  },
+  "engine_cost": {
+    "gpu": "L4",
+    "prices_source": "https://fixture.invalid/pricing",
+    "prices_checked": "2000-01-01",
+    "usd_per_second_at_requests": 1.0,
+    "usd_per_second_at_limits": 2.0,
+    "usd_per_1000_pages_at_requests": 4.0,
+    "usd_per_1000_pages_at_limits": 8.0
+  }
+}

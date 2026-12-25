@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 import readme_assets
 
+from slm_ocr_bench import charts
+
 SVG = "{http://www.w3.org/2000/svg}"
 
 
@@ -385,3 +387,142 @@ def test_milestones_on_both_tracks_can_be_current_and_two_on_one(
     assert readme_assets.main(["--check"]) == 0
     readme = (repository / "README.md").read_text(encoding="utf-8")
     assert "milestone 9, Kubernetes target and autoscaling (track A)" in readme
+
+
+# --------------------------------------------------------------------------
+# The chart and the benchmark page, and README figure 7 (C123)
+
+FIGURE_7 = ("docs/assets/benchmarks-light.svg", "docs/assets/benchmarks-dark.svg")
+CHART_AND_PAGE = (
+    "docs/assets/accuracy-cost-light.svg",
+    "docs/assets/accuracy-cost-dark.svg",
+    "docs/benchmarks.md",
+)
+
+
+def add_made_up_results(repository: Path) -> None:
+    """The harness's made-up result files, in the copy's own results/."""
+    made_up = repository / "benchmarks" / "tests" / "fixtures" / "made-up-results"
+    for path in made_up.glob("*/*/*.json"):
+        target = repository / "results" / path.relative_to(made_up)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+
+
+def switch_figure_7(repository: Path, to: str) -> None:
+    showcase = repository / "docs" / "assets" / "showcase.toml"
+    edit(showcase, r"^from_results = \w+$", f"from_results = {to}")
+
+
+def contents(repository: Path, names: tuple[str, ...]) -> list[bytes]:
+    return [(repository / name).read_bytes() for name in names]
+
+
+def figure_7_alt(repository: Path) -> str:
+    readme = (repository / "README.md").read_text(encoding="utf-8")
+    [alt] = re.findall(r'<img alt="(Figure 7[^"]*)"', readme)
+    return alt
+
+
+def test_figure_7_is_as_it_was_with_result_files_until_the_setting_changes(
+    repository: Path,
+) -> None:
+    switch_figure_7(repository, "false")
+    before = contents(repository, FIGURE_7)
+    alt = figure_7_alt(repository)
+    add_made_up_results(repository)
+
+    assert readme_assets.main([]) == 0
+
+    assert contents(repository, FIGURE_7) == before
+    assert figure_7_alt(repository) == alt
+    assert b"No figures yet" in before[0]
+    assert readme_assets.main(["--check"]) == 0
+
+
+def test_figure_7_is_drawn_from_the_results_once_the_setting_says_so(
+    repository: Path,
+) -> None:
+    add_made_up_results(repository)
+    switch_figure_7(repository, "true")
+
+    assert readme_assets.main([]) == 0
+
+    for content in contents(repository, FIGURE_7):
+        root = ET.fromstring(content)  # noqa: S314 - our own output
+        said = "\n".join(
+            "".join(element.itertext()) for element in root.iter(f"{SVG}text")
+        )
+        assert "50.00 \u00b7 $2 engine cost" in said
+        assert "40.00 \u00b7 $4 engine cost" in said
+        assert "engine not saturated (25% of samples)" in said
+        assert "Published, not measured here" in said
+        assert "No figures yet" not in said
+    assert "50.00" in figure_7_alt(repository)
+    assert readme_assets.main(["--check"]) == 0
+
+
+def test_figure_7_switched_over_with_no_result_file_says_there_is_none(
+    repository: Path,
+) -> None:
+    switch_figure_7(repository, "true")
+
+    assert readme_assets.main([]) == 0
+
+    for content in contents(repository, FIGURE_7):
+        assert b"No figures yet" in content
+
+
+def test_the_setting_is_true_or_false(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    switch_figure_7(repository, '"no"')
+
+    assert "from_results must be true or false" in check_errors(capsys)
+
+
+def test_check_fails_when_a_result_file_is_added_and_nothing_redrawn(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add_made_up_results(repository)
+
+    said = check_errors(capsys)
+
+    for name in CHART_AND_PAGE:
+        assert name in said
+
+
+@pytest.mark.parametrize(
+    ("name", "pattern", "replacement"),
+    [
+        ("docs/assets/accuracy-cost-light.svg", "No figures yet", "Some figures"),
+        ("docs/assets/accuracy-cost-dark.svg", "No figures yet", "Some figures"),
+        ("docs/benchmarks.md", "No result file is committed yet", "A result"),
+    ],
+)
+def test_check_fails_when_the_chart_or_the_page_is_edited_by_hand(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    pattern: str,
+    replacement: str,
+) -> None:
+    edit(repository / name, pattern, replacement)
+
+    assert f"{name}" in check_errors(capsys)
+
+
+def test_check_names_a_result_file_the_generator_refuses(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add_made_up_results(repository)
+    path = "results/olmocr-bench/slm-ocr/2000-01-01-fixture-accuracy.json"
+    edit(repository / path, '"kind": "modal"', '"kind": "simulator"')
+
+    assert f"{path}: its engine is 'simulator'" in check_errors(capsys)
+
+
+def test_the_charts_themes_are_the_figures_palettes() -> None:
+    for theme, palette in zip(charts.THEMES, readme_assets.PALETTES, strict=True):
+        for name, value in dataclasses.asdict(theme).items():
+            assert getattr(palette, name) == value, (theme.name, name)

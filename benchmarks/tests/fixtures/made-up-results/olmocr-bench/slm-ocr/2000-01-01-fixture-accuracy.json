@@ -1,0 +1,101 @@
+{
+  "schema_version": "1.0.0",
+  "run": {
+    "id": "fixture-accuracy",
+    "kind": "accuracy",
+    "commands": [
+      "slm-ocr-bench olmocr-bench --made-up fixture-accuracy"
+    ],
+    "harness_commit": "0000000000000000000000000000000000000000",
+    "started_at": "2000-01-01T00:00:00Z",
+    "ended_at": "2000-01-01T01:00:00Z"
+  },
+  "benchmark": {
+    "name": "olmocr-bench",
+    "version": "fixture",
+    "dataset": {
+      "repository": "fixture/made-up-dataset",
+      "revision": "0000000000000000000000000000000000000000"
+    },
+    "page_set": {
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "pages": 1000,
+      "subset": false
+    },
+    "scorer": {
+      "repository": "https://fixture.invalid/scorer",
+      "commit": "0000000000000000000000000000000000000000",
+      "environment": "fixture",
+      "pins": {},
+      "configuration": {}
+    }
+  },
+  "system": {
+    "kind": "pipeline",
+    "name": "slm-ocr",
+    "version": "0.0.0-fixture",
+    "commit": "0000000000000000000000000000000000000000",
+    "shape": "two-stage",
+    "profile": "glm-ocr",
+    "layout_model_revision": "0000000000000000000000000000000000000000",
+    "max_document_bytes": 33554432,
+    "configuration": {
+      "concurrency": 32,
+      "page_images": 2
+    },
+    "configuration_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "engine": {
+    "kind": "modal",
+    "engine": "vllm",
+    "version": "0.0.0-fixture",
+    "image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "recogniser": {
+      "repository": "fixture/made-up-recogniser",
+      "revision": "0000000000000000000000000000000000000000"
+    },
+    "served_name": "fixture",
+    "app": "fixture-app",
+    "function": "serve",
+    "gpu": "L4",
+    "max_containers": 1
+  },
+  "client": {
+    "architecture": "fixture-arch",
+    "processor": "fixture processor",
+    "operating_system": "fixture OS"
+  },
+  "scores": {
+    "overall": {
+      "value": 30.0,
+      "interval": {
+        "low": 29.0,
+        "high": 31.0,
+        "level": 0.95
+      }
+    },
+    "metrics": {
+      "overall_without_headers_footers": {
+        "value": 25.0
+      }
+    },
+    "categories": {
+      "baseline": {
+        "value": 90.0
+      },
+      "table_tests": {
+        "value": 20.0
+      }
+    },
+    "attributes": {}
+  },
+  "pages": [],
+  "failures": {
+    "terminal": {
+      "cut_off": 1
+    },
+    "retried": {}
+  },
+  "pages_over_10_mib": [],
+  "predictions_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+}
