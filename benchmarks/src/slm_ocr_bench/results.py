@@ -138,7 +138,9 @@ class Run(_Part):
     commands: Annotated[tuple[_Text, ...], Field(min_length=1)]
     harness_commit: _Commit
     """This repository's commit the run was made from, whatever system ran: a
-    baseline's figures depend on its driver and settings too."""
+    baseline's figures depend on its driver and settings too. Where a run's
+    predictions were scored again, it is the commit they were scored at, and a
+    pipeline's ``system.commit`` is the one that parsed."""
     started_at: _Timestamp
     ended_at: _Timestamp
     diagnostic: _Text | None = _optional()

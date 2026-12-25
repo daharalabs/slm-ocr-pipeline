@@ -97,6 +97,7 @@ The image is 13.65 GB compressed, and the harness never pulls it: without it, pa
 | Option | What it does |
 |---|---|
 | `--run-id ID` | Resumes that run, or names a new one |
+| `--reparse` | Parses again the pages of the run that were parsed under another configuration, which is otherwise refused |
 | `--limit N`, `--page NAME` | Runs a subset, scored against a ground truth of exactly those pages; the result marks it, and no comparison with a published figure may use it |
 | `--documents-at-once N` | Pages parsed side by side (default 8) |
 | `--wait-ready SECONDS` | How long to wait for the engine before the first page (default `SLM_OCR_WAIT_READY`, or 900) |
@@ -110,13 +111,38 @@ The image is 13.65 GB compressed, and the harness never pulls it: without it, pa
 Each run keeps a directory under `~/.cache/slm-ocr/runs/<run id>/`, outside the repository, with a prediction and a record for every page parsed. The predictions hold the dataset's text, so they are never committed (C127).
 
 - A page is **final** when it succeeded, when the document was refused, or when every region that failed was cut off by the token limit: those are the recogniser's or the document's own outcomes.
-- It is **retried** when a region failed otherwise (the engine refused, timed out or could not be reached) or the pipeline faulted. A later run parses it again, and after three runs that retried it, its last outcome is kept as a failure.
-- A run **stops** when the engine stops answering ready, or after five pages in a row end in a retried failure. A page an earlier run retried does not count towards the five: it is already known to fail, and pages the engine always refuses would otherwise stop every run once only they are left. It writes no record for those pages, so an interruption leaves no failure in the result, and it says how many pages remain.
+- It is **retried** when a region failed otherwise (the engine refused, timed out or could not be reached) or the pipeline faulted. A later run parses it again, and after three runs that retried it, its last outcome is kept as a failure. Its prediction is still what `slm-ocr parse` writes of that outcome: the Markdown of a partial page, with the failed element's comment in place, and nothing for a page whose parse failed as a whole.
+- A run **stops** when the engine stops answering ready, or after five pages in a row end in a retried failure. It writes no record for those pages, so an interruption leaves no failure in the result, and it says how many pages remain. It does keep their names, in `held.json`. A page that an earlier run retried or held does not count towards the five: it is already known to fail, and once the other pages are done, pages the engine always refuses are side by side and would stop every run.
 - A record counts only for the same page bytes and the same configuration: the commit, the engine's image digest, the recogniser's and the layout model's revisions, the document limit and the pipeline's configuration. The engine's URL and headers, which change from one session to the next, are left out.
 
-The result file is written only once every page has a final record under one configuration, and a run directory that holds records of two is refused: start a new run. Before anything is scored, every page must have its prediction; a missing one is reported, never scored as an empty page.
+If any selected page has a record made under another configuration, the run is **refused before anything is parsed**, and the message names the commit those records were made at. Go back to that commit, with the same settings and engine, to keep them; or pass `--reparse` to parse those pages again on the engine. Records of another configuration for pages that are not selected are refused even with `--reparse`, since one result file holds one configuration.
+
+The result file is written only once every page has a final record under one configuration. Before anything is scored, every page must have its prediction, unchanged since it was parsed; a missing or changed one is reported, never scored as an empty page.
 
 A result file of a Modal engine over the pinned dataset is written to `results/omnidocbench/slm-ocr/`; any other stays in its run directory, as nothing from the simulator, a laptop or a fixture is a result.
+
+### Scoring a run again
+
+A change to the scoring code, or to the formula metric, needs no engine time: the predictions are in the run directory.
+
+```
+uv run --locked slm-ocr-bench score --run-id <run id>
+```
+
+`score` parses nothing and asks no engine. It takes `--dataset`, `--no-cdm`, `--workers`, `--results` and `--runs` as above, scores every page the run was asked to parse, and refuses a run with a page that is not final, a prediction that changed, or a dataset other than the one parsed. Its result file keeps the parsed commit, configuration, engine and client as the system's, records the commit it was scored at as `harness_commit`, and takes the elapsed time from the parsing alone. It has the same name as the run's earlier result file and replaces it.
+
+### Paid runs
+
+A resumed run counts only the records made at the same commit, so keep a checkout of the commit a paid run started at, and leave it alone until the run is finished:
+
+```
+git worktree add --detach ../slm-ocr-run <commit>
+cd ../slm-ocr-run
+uv sync --locked
+just bench-envs
+```
+
+Run every session of that run from there; its result file is written under that checkout's `results/`, to be copied to a branch. Fixes merged meanwhile then cost nothing: apply a fix to the scoring code by running `score` from a checkout that has it.
 
 ### The scorer and its pins
 

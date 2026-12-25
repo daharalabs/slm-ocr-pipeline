@@ -118,7 +118,7 @@
           "items": { "$ref": "#/$defs/text" }
         },
         "harness_commit": {
-          "description": "This repository's commit the run was made from, whatever system ran: a baseline's figures depend on its driver and settings too.",
+          "description": "This repository's commit the run was made from, whatever system ran: a baseline's figures depend on its driver and settings too. Where a run's predictions were scored again, it is the commit they were scored at, and a pipeline's system.commit is the one that parsed.",
           "$ref": "#/$defs/commit"
         },
         "started_at": { "$ref": "#/$defs/timestamp" },

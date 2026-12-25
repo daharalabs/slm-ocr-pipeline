@@ -29,7 +29,7 @@ A run on another engine or recogniser revision retires nothing: once it has both
 
 | Field | What it holds |
 |---|---|
-| `run` | The run's identifier and kind (`accuracy` or `throughput`), its command lines, this repository's commit it was made from, when it started and ended, and, for a diagnostic, what was changed |
+| `run` | The run's identifier and kind (`accuracy` or `throughput`), its command lines, this repository's commit it was made from (for predictions scored again, the commit they were scored at; `system` keeps the one that parsed), when it started and ended, and, for a diagnostic, what was changed |
 | `benchmark` | The benchmark, its dataset at a revision, which pages ran and whether they are a subset, and the official scorer with its commit, environment, pins and configuration |
 | `system` | What was measured: this project's pipeline (commit, shape, recogniser profile, layout model, effective configuration and its hash, and the largest document it accepted) or a baseline (tool, version, layout model and effective configuration) |
 | `engine` | What served it: the kind (`modal`, `simulator` or `mac-local`), the engine and its version and image digest, the recogniser at a revision, the served name, and on Modal the app, function, GPU and number of containers |
