@@ -357,6 +357,16 @@ def test_a_point_whose_engine_was_not_saturated_says_so(root: Path) -> None:
     assert "not saturated" not in row(points, "glmocr")
 
 
+def test_a_points_two_runs_may_differ_in_concurrency(root: Path) -> None:
+    add(root, *EVERY_FILE)
+    change(root, OURS_ACCURACY, put("system", "configuration", "concurrency", value=64))
+
+    assert draw(root) == 0
+
+    assert "50.00 \u00b7 $2 engine cost" in words(chart(root))
+    assert row(section(page(root), "### The chart's points"), "slm-ocr", "50.00")
+
+
 def test_cost_is_labelled_engine_cost(root: Path) -> None:
     add(root, *EVERY_FILE)
 
