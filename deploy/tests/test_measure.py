@@ -88,3 +88,21 @@ def test_the_workers_are_stopped_while_it_measures_and_put_back(
         assert any(call[0] == "wait" and "--for=delete" in call for call in asked)
 
     assert replicas() == ["--replicas=0", "--replicas=2"]
+
+
+def test_the_workers_are_put_back_when_they_are_not_gone_in_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[tuple[str, ...]] = []
+
+    def kubectl(*arguments: str, **_: object) -> subprocess.CompletedProcess[str]:
+        asked.append(arguments)
+        if arguments[0] == "wait":
+            raise RuntimeError("timed out waiting for the condition")
+        out = "2" if arguments[0] == "get" else ""
+        return subprocess.CompletedProcess(arguments, 0, out, "")
+
+    monkeypatch.setattr(cluster, "kubectl", kubectl)
+    with pytest.raises(RuntimeError, match="timed out"), measure.workers_stopped():
+        pass
+    assert asked[-1][-1] == "--replicas=2"

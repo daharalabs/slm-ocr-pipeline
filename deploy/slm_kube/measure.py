@@ -169,23 +169,27 @@ def _empty() -> None:
 @contextmanager
 def workers_stopped() -> Generator[None]:
     """No worker while the job store is measured, so that none takes the
-    entries the measurement counts; their replicas are put back after."""
+    entries the measurement counts; their replicas are put back after.
+
+    For 9.5: the measurement's entries count in ``XLEN``, so KEDA would scale
+    the workers up again; the worker's ``ScaledObject`` has to be paused for as
+    long as this block runs."""
     worker = ["deployment/worker", "--namespace", NAMESPACE]
     replicas = cluster.kubectl(
         "get", *worker, "--output", "jsonpath={.spec.replicas}"
     ).stdout
-    cluster.kubectl("scale", *worker, "--replicas=0")
-    cluster.kubectl(
-        "wait",
-        "pod",
-        "--namespace",
-        NAMESPACE,
-        "--selector",
-        "app.kubernetes.io/name=worker",
-        "--for=delete",
-        "--timeout=120s",
-    )
     try:
+        cluster.kubectl("scale", *worker, "--replicas=0")
+        cluster.kubectl(
+            "wait",
+            "pod",
+            "--namespace",
+            NAMESPACE,
+            "--selector",
+            "app.kubernetes.io/name=worker",
+            "--for=delete",
+            "--timeout=120s",
+        )
         yield
     finally:
         cluster.kubectl("scale", *worker, f"--replicas={replicas}")
