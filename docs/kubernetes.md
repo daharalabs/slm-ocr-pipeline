@@ -1,6 +1,18 @@
 # The Kubernetes target
 
-The Kubernetes **target** is the Rust [API](api.md), the [worker](worker.md), an **engine** and the [job store](job-store.md). The [milestone 9 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-09-kubernetes.md) sets out how it is deployed and scaled. This page begins with the two images the project builds; the cluster, its layout, scaling, security and metrics are added as they are built.
+The Kubernetes **target** is the Rust [API](api.md), the [worker](worker.md), an **engine** and the [job store](job-store.md), deployed with Kustomize from [`deploy/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/): on a [kind](https://kind.sigs.k8s.io) cluster here and in CI, with a **simulator** as its engine and fake GPUs, and in a production shape that is checked but not applied. The [milestone 9 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-09-kubernetes.md) sets out how it is deployed and scaled. In place are [the two images](#the-images) the project builds, the cluster, its platform and the [job store](#the-job-store) on it; the API, the worker and the engine on the cluster, autoscaling and scraping follow in that milestone. Terms in **bold** are defined in [`GLOSSARY.md`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/GLOSSARY.md).
+
+| Path | What it holds |
+|---|---|
+| [`deploy/kubernetes/base/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/base/) | What every cluster gets: so far the job store's Service, StatefulSet and configuration, and the [users](#users) it is given. No namespace, no Secrets' values and no sizes that differ by cluster. |
+| [`deploy/kubernetes/overlays/kind/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/overlays/kind/) | The namespace `slm-ocr`, sizes that fit a laptop's Docker, and Secrets generated from files that git ignores. |
+| [`deploy/kubernetes/overlays/production/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/overlays/production/) | Production sizes, a storage class to fill in, and Secrets named but made by the operator. |
+| [`deploy/kubernetes/platform/kind/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/platform/kind/) | What the kind cluster runs beneath the stack: KEDA, the Prometheus Operator and one Prometheus. |
+| [`deploy/kind/cluster.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kind/cluster.yaml) | The kind cluster. |
+| [`deploy/slm_kube/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/slm_kube/) | The code behind the recipes. |
+| [`deploy/tests/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/tests/) | Tests of the rendered manifests, which need no cluster, and tests on kind, marked `kubernetes`. |
+
+The namespace enforces Pod Security's `restricted` profile and warns about it, so that the server refuses a pod that runs as root, keeps a capability or lacks a seccomp profile, and warns about a Deployment or StatefulSet whose pods it would refuse. Every container also runs with a read-only root file system and no service account token, and every third-party image is pinned by digest.
 
 ## The images
 
@@ -36,3 +48,154 @@ Both run on `python:3.12-slim-trixie`. The API's binary is compiled in `rust:1.1
 - The program itself is the entry point, with no shell and no init process: the API waits for every checker it starts, and the worker for every parse process.
 
 Neither image sets where its program listens. By default the API listens on `127.0.0.1:8080` and the worker answers [its health](worker.md#health-and-readiness) on `127.0.0.1:8081`, so a container that is to be reached sets `API_LISTEN_ADDR=0.0.0.0:8080` or `WORKER_LISTEN_ADDR=0.0.0.0:8081`. The other settings are the programs' own: [the API's](api.md) and [the worker's](worker.md).
+
+## Running it
+
+It needs Docker, with about 8 GiB of memory for its virtual machine on a Mac; `just kind-up` downloads the pinned `kind` and `kubectl` into `~/.cache/slm-ocr/tools/` once and checks their SHA-256s.
+
+```sh
+just kind-up        # the local registry, the cluster, its fake GPUs and its platform
+just kind-secrets   # the job store's passwords and users, in files git ignores
+just kind-deploy    # the kind overlay
+just kind-test      # the tests on kind, which change the job store
+just kind-down      # delete the cluster; --all deletes the registry too
+```
+
+`just kind-up` writes the cluster's kubeconfig to a file of its own, so that your current context is left as it is, and prints the `export KUBECONFIG=…` that points `kubectl` at it. `just kind-deploy` stops, naming `just kind-secrets`, when the files are missing or out of date.
+
+### The cluster
+
+[Three nodes](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kind/cluster.yaml) from kind's node image for Kubernetes v1.37.0: a control plane, a node labelled `slm-ocr.dev/pool=cpu` and one labelled `slm-ocr.dev/pool=gpu`. After creating them, `just kind-up` advertises 2 `nvidia.com/gpu` on the GPU node by patching its status, and taints it `nvidia.com/gpu=present:NoSchedule`, so that the scheduler places pods on it as on a real GPU pool: the engine will request a GPU and tolerate the taint, and nothing else does.
+
+The kubelets run with `singleProcessOOMKill: true`. Without it, a container that reaches its memory limit has every process killed; with it, only the process that took it past the limit is, so a parse that needs too much memory is killed alone and its worker goes on. It is a requirement of any cluster that runs this stack, set in the kubelet's configuration, which a managed cluster may not let its operator change.
+
+The platform, from [`platform/kind/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/platform/kind/): KEDA 2.21.2 in `keda`, and the Prometheus Operator v0.96.0 with one Prometheus v3.17.0 in `monitoring`. Their release manifests are downloaded by version, checked against SHA-256s in the repository and applied with every image overridden to a digest.
+
+### The local registry
+
+`kind load` does not work with images pinned by digest, so the nodes pull third-party images from registries on this machine. `just kind-up` runs one CNCF Distribution registry for each upstream, Docker Hub, GitHub's and Quay's, each published on 127.0.0.1 only and attached to the cluster's Docker network, and copies into them, with `docker buildx imagetools create`, every image the manifests name: the whole multi-platform index, under its own digest. Each node's containerd is told, in a `hosts.toml` per upstream, to pull from that upstream's local registry and from nothing else. A `_default/hosts.toml` does the same for every registry that is not mirrored, naming Docker Hub's local registry in its place; without it, containerd goes to such a registry on the internet. So an image the local registries do not hold fails with `ErrImagePull` and is never pulled from a public registry. kind's own images are in its node image and are not pulled.
+
+The registries keep what they hold in volumes, so that a machine fetches each image once; `just kind-down --all` removes them.
+
+## The job store
+
+[Valkey](adr/0008-valkey-for-the-job-store.md), the image [`compose.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/compose.yaml) pins, unmodified, as a StatefulSet of one replica behind the Service `valkey:6379`, with a volume claim at `/data`. It runs as UID 999 with a read-only root file system, started as `valkey-server` with [its configuration](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/base/valkey.conf) from a ConfigMap. It stays one server: the [job store's scripts](job-store.md#what-a-worker-does) span keys that Redis Cluster would split, and a replica with failover is not part of this milestone.
+
+**Persistence.** The append-only file, with `appendfsync always`: each write is on disk before it is answered, so a job the API has answered 202 for survives a crash of the server, where `everysec`, Valkey's default, can lose up to a second of them. [What it costs](#measurements) is below. There are no RDB snapshots. A deleted pod comes back with everything it held, pending entries among it.
+
+**Probes and shutdown.** Liveness is a TCP connection; readiness is `valkey-cli -e --user probe PING`, whose `-e` makes an error reply, as of a wrong password or a server still loading its file, exit 1. The server has 60 seconds to finish writing on SIGTERM.
+
+### Users
+
+The default user is off. Each program has a user of its own, with only the commands and keys it needs, on the default key prefix `slm-ocr`: [`users.acl.template`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/base/users.acl.template). Each password is stored as its SHA-256.
+
+| User | For | May |
+|---|---|---|
+| `api` | The [API](api.md) | Write and read jobs, add to the job stream, read the dead-letter stream and `INFO` |
+| `worker` | The [worker](worker.md) | What its [scripts and loop](job-store.md#what-a-worker-does) call, on every key of the prefix |
+| `keda` | The autoscaler | `PING` and the job stream's length |
+| `probe` | The readiness probe | `PING` |
+| `inspect` | Operators and the tests | Read the store, the server's configuration and the commands it refused (`ACL LOG`), and clear that record (`ACL LOG RESET`) |
+
+`CLIENT SETINFO`, which client libraries send when they connect, is allowed to all but `probe`, so that `ACL LOG` holds only real refusals. A deployment with another `API_KEY_PREFIX` and `WORKER_KEY_PREFIX` changes the key patterns with them.
+
+**On kind**, `just kind-secrets` writes a random password for each user into [`overlays/kind/secrets/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/overlays/kind/secrets/), which git ignores, and from them the ACL file and the clients' URLs; running it again keeps the passwords. The overlay's `secretGenerator` reads them.
+
+**In production**, the operator creates these Secrets in the namespace `slm-ocr`; the manifests only name them:
+
+| Secret | Keys |
+|---|---|
+| `valkey-users` | `users.acl`: the template with each `${user}` replaced by the SHA-256 of that user's password, `printf %s "$password" \| sha256sum`, and its comment lines removed |
+| `valkey-probe` | `probe`: the probe user's password, with no newline |
+| `valkey-inspect` | `password`: the inspect user's |
+| `api-redis` | `url`: `redis://api:<password>@valkey:6379/0` |
+| `worker-redis` | `url`: `redis://worker:<password>@valkey:6379/0` |
+| `keda-redis` | `username`: `keda`; `password` |
+
+### Sizing
+
+**Memory** follows [the job store's arithmetic](job-store.md#unfinished-jobs-are-limited): the margin the API leaves below `maxmemory` holds a result for every job that can be unfinished at once. A test renders each overlay and fails if its values do not hold it.
+
+| | kind | production |
+|---|---|---|
+| `API_MAX_UNFINISHED` | 32 | 100 |
+| `API_MAX_SUBMISSIONS` | 8 | 16 |
+| API replicas | 1 | 2 |
+| `WORKER_MAX_RESULT_BYTES` | 2 MiB | 16 MiB |
+| The margin needed | 100 MiB | 2,640 MiB |
+| `maxmemory` | 512 MiB, a margin of 102.4 MiB | 13 GiB, a margin of 2,662 MiB |
+| Container memory limit | 1 GiB | 24 GiB |
+| Volume claim | 2 GiB, 4 × `maxmemory` | 104 GiB, 8 × `maxmemory` |
+
+**The container's memory limit** is above `maxmemory` by what a rewrite of the append-only file takes: the server forks, and every page it writes while the fork runs is copied. The largest peak of anonymous memory [measured](#measurements) was 1.53 × `maxmemory`, writing as fast as the server takes it; the production limit, 24 GiB, is 1.85 ×.
+
+**The volume** holds every write since the last rewrite, deleted documents included. Valkey rewrites the file when it has doubled, writing a new base file beside the old base and increments, and what is written while it rewrites goes to a new increment. With *M* the data held, at most `maxmemory`, and *W* the writes during one rewrite, the peak is about 3 × (*M* + *W*): the old base and increments, up to 2 × (*M* + *W*), and the new base and increment. So a claim of 4 × `maxmemory` holds while the writes during a rewrite stay under a third of `maxmemory`, and one of 8 × while they stay under five thirds of it. A rewrite takes as long as the volume takes to write the data, so what rate of writes a claim holds depends on the volume's speed, which on a cloud volume may be lower than on the hosts measured. Every claim is at least 4 × `maxmemory`, which a test checks.
+
+**How fast the store may be written.** Nothing configured bounds the rate at which jobs finish. Calculated, not measured: a document may be 10 MiB, [production allows 20 workers](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-09-kubernetes.md#choices-this-breakdown-assumes), and the shortest job costs about a parse process's start with one layout run, 1.0 s to 2.4 s in [What a parse takes](worker.md#what-a-parse-takes): about **80 to 200 MiB/s of documents alone**, and the API bounds it no lower. On [the measured](#measurements) hosts a claim of 4 × held at up to 50 MiB/s in every run, was passed at 88 MiB/s in one run on CI's runner and held at about that rate in others, and was passed in every run that wrote as fast as the server takes it. So **production claims 8 ×** (104 GiB), which no run passed (at most 7.6 ×). kind claims 4 ×, as its write rates are tiny. Passing a claim also takes a store that holds much data at the time, as a document is deleted when its job finishes.
+
+**A full volume.** With `appendfsync always`, a write to the append-only file that fails stops the server: Valkey cannot take back a reply that may be on its way. Its pod restarts until there is room, and meanwhile the API answers new submissions that the job store is unavailable. Watch the volume's use, and grow the claim, on a storage class that allows it, before it fills.
+
+### Measurements
+
+Taken with `just kind-up`, `just kind-secrets`, `just kind-deploy` and `just kind-measure`, with kind v0.33.0, Kubernetes v1.37.0, containerd 2.3.4, Valkey 9.2.2, `maxmemory` 512 MiB and the volume on kind's local-path provisioner, on two hosts:
+
+- **Mac:** an Apple M6 MacBook with 32 GB (macOS 27.2.1), in Docker Desktop 29.9.3's virtual machine with 12 CPUs and 7.75 GiB (containerd image store).
+- **CI:** GitHub's `ubuntu-24.04` runner with 4 CPUs and 16 GB, Docker 28.0.4 (classic image store), [run of pull request #154](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51787632713/job/160101360903).
+
+A cloud block volume fsyncs and rewrites differently, so these are figures for kind, not for a production disk. `just kind-measure` prints the same tables on any host, and CI's `kubernetes` job prints its runner's in its log when it [measures](#in-ci).
+
+**A submission's latency**, as the API's writes: `SET` of the document, then `HSET`, `EXPIRE` and `XADD` in one `MULTI`/`EXEC`, run as the user `api` by `valkey-benchmark` with one client from a pod on the server's node, through the Service. 1,000 submissions for each row, in two rounds: 1,000 `SET`s, or 1,000 transactions, which are 5,000 of `valkey-benchmark`'s requests, and a round fails unless the job stream holds an entry for each. Milliseconds, the mean of the rounds' percentiles (max: the worst).
+
+| `appendfsync` | Document | Round trip | Mac p50 | p99 | max | CI p50 | p99 | max |
+|---|---|---|---|---|---|---|---|---|
+| `always` | 100 KiB | the document | 0.83 | 4.08 | 10.60 | 0.41 | 0.81 | 1.33 |
+| `always` | 100 KiB | the record and entry | 0.32 | 1.50 | 4.56 | 0.23 | 0.52 | 1.23 |
+| `always` | 1 MiB | the document | 1.18 | 3.97 | 6.06 | 1.39 | 23.90 | 45.28 |
+| `always` | 1 MiB | the record and entry | 0.67 | 1.78 | 2.96 | 0.24 | 0.79 | 2.31 |
+| `everysec` | 100 KiB | the document | 0.07 | 0.14 | 0.53 | 0.14 | 0.33 | 0.64 |
+| `everysec` | 100 KiB | the record and entry | 0.03 | 0.06 | 0.12 | 0.06 | 0.13 | 0.53 |
+| `everysec` | 1 MiB | the document | 0.41 | 1.52 | 8.52 | 0.85 | 2.75 | 7.58 |
+| `everysec` | 1 MiB | the record and entry | 0.03 | 0.10 | 0.14 | 0.06 | 0.10 | 0.43 |
+
+At the median `always` adds 0.4 to 1.4 ms to a submission, the sum of its two round trips; a submission also checks its document in a process of its own, which takes about 0.1 s ([C36](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-07-rust-api.md#choices-this-breakdown-assumes)). The tail follows the disk: with 1 MiB documents on CI's runner, `always` reaches 24 ms at the 99th percentile and `everysec` 3 ms in this run, and an [earlier run](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51775465879/job/160062456000) measured 94 ms and 43 ms for the document's round trip. `always` stays.
+
+**Rewrites under writes.** The server is filled with 440 documents of 1,048,500 bytes (0.86 × `maxmemory`), which 8 clients then overwrite at random until 4 rewrites have run; the server's memory and the volume's use are sampled every 0.1 s. Peaks as multiples of `maxmemory`; `memory.peak` is the container's, the page cache of the append-only file too, which the kernel reclaims under pressure:
+
+| Host | Writes, measured | Server's resident peak (VmHWM) | Anonymous memory, the fork's too | `memory.peak` | Volume |
+|---|---|---|---|---|---|
+| Mac | 24 MiB/s | 0.91 | 0.93 | 1.64 | 2.74 |
+| Mac | 48 MiB/s | 0.91 | 0.99 | 1.61 | 3.01 |
+| Mac | 90 MiB/s | 0.91 | 1.04 | 1.63 | 3.29 |
+| Mac | 454 MiB/s, as fast as they go | 0.94 | 1.41 | 1.91 | **6.22** |
+| CI | 24 MiB/s | 0.91 | 0.97 | 2.00 | 2.90 |
+| CI | 48 MiB/s | 0.91 | 1.03 | 2.00 | 3.24 |
+| CI | 92 MiB/s | 0.92 | 1.16 | 2.00 | 3.90 |
+| CI | 296 MiB/s, as fast as they go | 0.93 | 1.47 | 2.01 | **6.64** |
+
+Earlier runs on the Mac, writing as fast as they go, measured 1.42 to 1.53 × of anonymous memory and 6.1 to 7.6 × of volume, and an [earlier CI run](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51775465879/job/160062456000) 4.43 × of volume at 88 MiB/s. `just kind-measure` fails if the volume passes its claim at 25 MiB/s or less.
+
+**Cluster up.** `just kind-up` took 581 s from nothing on the Mac: filling the registry 435 s over its network, creating the cluster 111 s with the node image's pull, and the platform 35 s. With the registry filled and the node image present it took 64 s in an earlier run. On CI's runner it took 130 s: 47 s, 40 s and 43 s.
+
+## The pins under `deploy/`
+
+Dependabot covers none of these: each is raised by hand, in a pull request of its own, when a version moves. The job store's image is the exception that moves with `compose.yaml`, which Dependabot does update: a test keeps the two equal, so a Dependabot pull request fails until the manifests follow.
+
+| What | Where | Taken from | How to check a new one |
+|---|---|---|---|
+| kind v0.33.0 | [`pins.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/slm_kube/pins.py) | The release's `.sha256sum` files | Download them from the release |
+| kubectl v1.37.0 | `pins.py` | `https://dl.k8s.io/release/<version>/bin/<os>/<arch>/kubectl.sha256` | The same |
+| KEDA 2.21.2 manifest | `pins.py` | `keda-2.21.2.yaml` of the release | `shasum -a 256` of the file |
+| Prometheus Operator v0.96.0 bundle | `pins.py` | `bundle.yaml` of the release | `shasum -a 256` of the file |
+| kind node image, Kubernetes v1.37.0 | [`cluster.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kind/cluster.yaml) | The digest in kind v0.33.0's release notes | The new release's notes |
+| Registry, `registry:3` | `pins.py` | `docker buildx imagetools inspect registry:3` | The same |
+| KEDA's three images | [`platform/kind/keda/`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/platform/kind/keda/kustomization.yaml) | `imagetools inspect` of each tag | The same |
+| Operator, reloader, Prometheus | [`platform/kind/monitoring/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/platform/kind/monitoring/) | `imagetools inspect` of each tag | The same; the reloader is patched into the operator's arguments, and a patch `test` fails on a new tag |
+| Valkey 9.2.2 | [`base/valkey.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/base/valkey.yaml) and `compose.yaml` | `imagetools inspect` of the tag | Dependabot, with `compose.yaml` |
+
+Every digest is that of the multi-platform index, so it names the same image on `linux/amd64` and `linux/arm64`. A new image goes into [`NOTICE`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/NOTICE) with its notable contents, and an image not named in [ADR 0005](adr/0005-licence-and-terms-constraints.md)'s amendment of 2026-12-25 needs a further one.
+
+## In CI
+
+The `kubernetes` job of [`ci.yml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/.github/workflows/ci.yml), which `ci-ok` requires, runs `just kind-up`, `just kind-secrets`, `just kind-deploy` and `just kind-test` on GitHub's runner, and prints every pod's state and logs when one fails. The tests of the rendered manifests run in the Python job.
+
+The measurements take most of the job's time and their figures are [recorded here](#measurements), so it runs `just kind-measure` only when the job store's configuration or the code that measures it changes against the base (the files listed in the workflow's `MEASURED`), or when the workflow is started by hand (`workflow_dispatch`).

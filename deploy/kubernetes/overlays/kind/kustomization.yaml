@@ -1,0 +1,53 @@
+# The stack on kind (C91), with sizes that fit Docker's VM. `just kind-secrets`
+# writes the files of secrets/, which git ignores (C98).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: slm-ocr
+resources:
+  - namespace.yaml
+  - ../../base
+patches:
+  - path: valkey-size.yaml
+    target:
+      kind: StatefulSet
+      name: valkey
+configMapGenerator:
+  - name: valkey-config
+    behavior: merge
+    files:
+      - size.conf
+  # The API's and the worker's settings that the job store's memory is sized
+  # from (C99); their Deployments come in task 9.4.
+  - name: api-config
+    literals:
+      - API_MAX_UNFINISHED=32
+      - API_MAX_SUBMISSIONS=8
+    options:
+      annotations:
+        slm-ocr.dev/api-replicas: "1"
+  - name: worker-config
+    literals:
+      - WORKER_MAX_RESULT_BYTES=2097152
+secretGenerator:
+  - name: valkey-users
+    files:
+      - users.acl=secrets/users.acl
+  - name: valkey-probe
+    files:
+      - probe=secrets/probe.password
+  - name: valkey-inspect
+    files:
+      - password=secrets/inspect.password
+  - name: api-redis
+    files:
+      - url=secrets/api-redis.url
+  - name: worker-redis
+    files:
+      - url=secrets/worker-redis.url
+  # Named by KEDA's TriggerAuthentication (9.5), so without a hash.
+  - name: keda-redis
+    files:
+      - username=secrets/keda.username
+      - password=secrets/keda.password
+    options:
+      disableNameSuffixHash: true

@@ -1,0 +1,11 @@
+# What every cluster gets (C91): no namespace, no Secrets' values and no sizes
+# that differ by cluster.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - valkey.yaml
+  - valkey-service.yaml
+configMapGenerator:
+  - name: valkey-config
+    files:
+      - valkey.conf

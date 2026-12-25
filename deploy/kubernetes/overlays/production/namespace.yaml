@@ -1,0 +1,9 @@
+# Pod Security refuses a pod that is not restricted, and warns about a workload
+# whose pods would be (C104).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: slm-ocr
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted

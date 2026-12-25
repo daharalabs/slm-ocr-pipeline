@@ -1,0 +1,96 @@
+"""When CI's ``kubernetes`` job measures the job store: on demand, or when the
+job store's configuration or the code that measures it changed."""
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+CONFIGURATION = "deploy/kubernetes/base/valkey.conf"
+
+
+def _steps() -> list[dict[str, Any]]:
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    )
+    return workflow["jobs"]["kubernetes"]["steps"]
+
+
+def _decision() -> dict[str, Any]:
+    [step] = [s for s in _steps() if s.get("id") == "measure"]
+    return step
+
+
+def test_the_measurements_wait_for_the_decision() -> None:
+    [step] = [s for s in _steps() if s.get("run") == "just kind-measure"]
+    assert step["if"] == "steps.measure.outputs.run == 'true'"
+    [checkout] = [s for s in _steps() if "actions/checkout" in s.get("uses", "")]
+    # The first parent, which the decision compares with.
+    assert checkout["with"]["fetch-depth"] == 2
+
+
+def test_the_watched_files_are_the_configuration_and_the_measurement() -> None:
+    watched = _decision()["env"]["MEASURED"].split()
+    assert [path for path in watched if not (ROOT / path).is_file()] == []
+    assert {
+        CONFIGURATION,
+        "deploy/kubernetes/base/valkey.yaml",
+        "deploy/kubernetes/overlays/kind/size.conf",
+        "deploy/kubernetes/overlays/kind/valkey-size.yaml",
+        "deploy/slm_kube/measure.py",
+    } <= set(watched)
+
+
+@pytest.mark.parametrize(
+    ("event", "changed", "measures"),
+    [
+        ("pull_request", "README.md", False),
+        ("pull_request", CONFIGURATION, True),
+        ("push", "deploy/slm_kube/measure.py", True),
+        ("push", "docs/kubernetes.md", False),
+        ("workflow_dispatch", "README.md", True),
+    ],
+)
+def test_the_decision(tmp_path: Path, event: str, changed: str, measures: bool) -> None:
+    """The step's own script, in a repository whose last commit changed one
+    file."""
+    bash, git = shutil.which("bash"), shutil.which("git")
+    if bash is None or git is None:
+        pytest.skip("needs bash and git")
+    repository, output = tmp_path / "repository", tmp_path / "output"
+    repository.mkdir()
+    output.touch()
+
+    def run(*arguments: str) -> None:
+        subprocess.run(  # noqa: S603 - no shell
+            [git, "-c", "user.name=t", "-c", "user.email=t@t", *arguments],
+            cwd=repository,
+            check=True,
+            capture_output=True,
+        )
+
+    run("init", "--quiet")
+    run("commit", "--quiet", "--allow-empty", "--no-verify", "--message=base")
+    path = repository / changed
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("changed\n", encoding="utf-8")
+    run("add", "--all")
+    run("commit", "--quiet", "--no-verify", "--message=change")
+    step = _decision()
+    subprocess.run(  # noqa: S603 - the workflow's own script
+        [bash, "-e", "-o", "pipefail", "-c", step["run"]],
+        cwd=repository,
+        check=True,
+        env={
+            **os.environ,
+            "EVENT": event,
+            "MEASURED": step["env"]["MEASURED"],
+            "GITHUB_OUTPUT": str(output),
+        },
+    )
+    assert output.read_text(encoding="utf-8") == ("run=true\n" if measures else "")
