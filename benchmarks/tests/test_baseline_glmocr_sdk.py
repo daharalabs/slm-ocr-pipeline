@@ -27,7 +27,14 @@ from jsonschema.protocols import Validator
 from pydantic import JsonValue
 
 from conftest import SCHEMA_PATH
-from engine_server_support import Answer, Asked, EngineServer, engine_server, reads
+from engine_server_support import (
+    Answer,
+    Asked,
+    EngineServer,
+    closed_port_url,
+    engine_server,
+    reads,
+)
 from omnidocbench_support import FIXTURE, ground_truth, page_names
 from simulator_support import MODEL, Simulator, send
 from slm_ocr_bench import baseline_glmocr, glmocr_sdk, omnidocbench
@@ -290,11 +297,11 @@ def test_the_token_is_in_the_runs_configuration_alone(planted: Planted) -> None:
     assert PROXY_VALUE not in "\n".join(baseline.said)
 
 
-# What the SDK makes of the run's configuration and of the shipped one, asked of
-# the SDK itself; and what it would make without ``--env-file``.
+# What the SDK makes of the run's configuration, what the shipped file says by
+# itself, asked of the SDK itself; and what it would make without ``--env-file``.
 _LOADED = """
 import json, pathlib, sys, glmocr
-from glmocr.config import load_config
+from glmocr.config import GlmOcrConfig, load_config
 config, env_file = sys.argv[1:]
 shipped = str(pathlib.Path(glmocr.__file__).with_name("config.yaml"))
 def made(path, **arguments):
@@ -302,7 +309,7 @@ def made(path, **arguments):
 print(json.dumps({
     "effective": made(config, mode="selfhosted", env_file=env_file,
                       api_key=None, layout_device=None, _dotted={}),
-    "shipped": made(shipped, env_file=env_file),
+    "shipped": GlmOcrConfig.from_yaml(shipped).to_dict(),
     "without_the_env_file": made(config),
 }))
 """
@@ -377,6 +384,37 @@ def test_the_effective_configuration_is_the_shipped_one_but_for_the_named_keys(
     assert isinstance(recorded, BaselineSystem)
     assert recorded.configuration["effective"] != {}
     assert "Modal-Secret" not in json.dumps(recorded.configuration)
+
+
+@pytest.mark.parametrize(
+    ("variable", "value", "key"),
+    [
+        ("GLMOCR_OCR_API_KEY", VENDOR_KEY, "pipeline.ocr_api.api_key"),
+        ("GLMOCR_OCR_API_HOST", "elsewhere.invalid", "pipeline.ocr_api.api_host"),
+        ("GLMOCR_API_URL", "http://elsewhere.invalid/", "pipeline.maas.api_url"),
+        ("GLMOCR_LAYOUT_DEVICE", "cuda", "pipeline.layout.device"),
+    ],
+)
+def test_a_variable_that_reached_the_sdk_would_be_refused(
+    tmp_path: Path,
+    glmocr_bench_environment: Path,
+    variable: str,
+    value: str,
+    key: str,
+) -> None:
+    sdk = glmocr_sdk.Sdk(REPOSITORY, os.environ, tmp_path / "sdk")
+    # The runner passes none on: this is the second line of defence.
+    sdk.environment[variable] = value
+
+    with pytest.raises(glmocr_sdk.SdkError, match=key):
+        sdk.configure(
+            glmocr_sdk.changes(
+                base_url="http://127.0.0.1:9",
+                headers={},
+                model=MODEL,
+                weights=tmp_path / "weights",
+            )
+        )
 
 
 def test_the_diagnostic_scores_the_raw_json_formatted_with_merging_off(
@@ -458,8 +496,9 @@ def test_pages_with_a_failed_request_are_parsed_again_and_given_up_after_three(
     dataset = _dataset(tmp_path, dict.fromkeys(names, math_page))
     baseline = Baseline(tmp_path, dataset, _repository(tmp_path))
     # A chunk is one page here, and each chunk's SDK first asks the engine for a
-    # greeting, which counts the chunks. The pages of chunks 1, 3, 4 and 6 are
-    # refused: the first page every time it is tried, the third once.
+    # greeting, which counts the chunks. The formulas of the pages of chunks 1,
+    # 3, 4 and 6 are refused: of the first page every time it is tried, of the
+    # third once.
     chunks: list[None] = []
     refused: list[None] = []
 
@@ -467,7 +506,7 @@ def test_pages_with_a_failed_request_are_parsed_again_and_given_up_after_three(
         if asked.json()["messages"][0]["content"][0].get("text") == "hello":
             chunks.append(None)
             return False
-        if len(chunks) not in (1, 3, 4, 6):
+        if len(chunks) not in (1, 3, 4, 6) or b"Formula Recognition:" not in asked.body:
             return False
         refused.append(None)
         return True
@@ -488,8 +527,61 @@ def test_pages_with_a_failed_request_are_parsed_again_and_given_up_after_three(
     assert result.failures.terminal == {"retries_exhausted": 1}
     assert result.failures.unfinished_pages == 1
     predictions = baseline.run.predictions
-    assert (predictions / "a.md").read_bytes() == b""
-    assert (predictions / "c.md").read_bytes() == (predictions / "b.md").read_bytes()
+    whole = (predictions / "b.md").read_text("utf-8")
+    given_up = (predictions / "a.md").read_text("utf-8")
+    # What the SDK wrote of the page: the regions that were read, and no formula.
+    assert "$$" in whole
+    assert given_up.strip()
+    assert "$$" not in given_up
+    assert (predictions / "c.md").read_text("utf-8") == whole
+
+    # Its raw JSON formats to the same, so the diagnostic is made of it too.
+    said: list[str] = []
+    code = baseline_glmocr.diagnose(
+        omnidocbench.ScoreArguments(
+            run_id="sdk",
+            command="slm-ocr-bench score --run-id sdk --unmerged-formula-numbers",
+            runs=baseline.tmp_path / "runs",
+            dataset=baseline.dataset,
+            cdm=False,
+        ),
+        environ=os.environ,
+        repository=baseline.repository,
+        say=said.append,
+        scorer=lambda run: EnvironmentScorer(REPOSITORY, os.environ),
+    )
+    assert code == 0, said
+    unmerged = baseline.tmp_path / "runs" / "sdk-unmerged" / "predictions" / "a.md"
+    assert unmerged.read_text("utf-8").strip()
+
+
+# The runner tells a command that stopped part way from one that never started
+# by its progress bar (``baseline_glmocr``).
+def test_only_a_command_that_started_draws_its_progress_bar(
+    tmp_path: Path,
+    planted: Planted,
+    glmocr_layout_weights: Path,
+) -> None:
+    started = sorted((planted.baseline.run.path / "sdk" / "logs").iterdir())
+    assert "Parsing:" in started[0].read_text("utf-8")
+
+    sdk = glmocr_sdk.Sdk(REPOSITORY, os.environ, tmp_path / "sdk")
+    sdk.configure(
+        glmocr_sdk.changes(
+            base_url=closed_port_url(),
+            headers={},
+            model=MODEL,
+            weights=glmocr_layout_weights,
+        )
+    )
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    shutil.copyfile(FIXTURE / "images" / page_names()[0], staging / "0000.jpg")
+
+    done = sdk.parse(staging, tmp_path / "output")
+
+    assert done.returncode != 0
+    assert "Parsing:" not in done.stdout + done.stderr
 
 
 def test_layout_detection_is_timed_on_the_cpu(

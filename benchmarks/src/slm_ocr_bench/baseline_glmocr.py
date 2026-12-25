@@ -6,11 +6,12 @@ command says that a region was not recognised only in its log, and writes the
 page's Markdown without it, so a page is done only when the log shows no failed
 request for it, its raw JSON holds no unrecognised region and it has output.
 Another page is put back for a later chunk; after three tries it is kept as a
-failure, with an empty prediction. An interruption counts as no try: the engine
-gone, or the SDK not run. The done pages' predictions are the SDK's Markdown,
-flattened to the names the scorer expects, and their raw JSON is kept in the run
-directory. Scoring and the result file are the OmniDocBench runner's
-(``omnidocbench``).
+failure. An interruption counts as no try: the engine gone, the SDK not run, or
+the SDK stopped before the page was written. A page's prediction is the SDK's
+Markdown, flattened to the names the scorer expects, that of its last try for a
+page given up on, and empty only where the SDK wrote none; the raw JSON behind it
+is kept in the run directory. Scoring and the result file are the OmniDocBench
+runner's (``omnidocbench``).
 
 ``diagnose`` runs the SDK's result formatter over a run's raw JSON again with
 formula-number merging off (owner question 8), in a run directory of its own,
@@ -50,6 +51,10 @@ from slm_ocr_bench.results import (
 NAME = "glmocr"
 CHUNK = 50
 
+# A page the SDK stopped before, in this many chunks that finished no page,
+# counts a try the next time.
+_UNCOUNTED_STOPS = 3
+
 _DIAGNOSTIC = (
     "formula-number merging off: the SDK's result formatter, run again over the "
     "raw JSON of run {run_id}"
@@ -72,6 +77,8 @@ _FAILED = re.compile(r"Recognition failed for page (\d+)")
 _LAYOUT_FAILED = re.compile(r"Layout detection failed for pages \[([\d, ]*)\]")
 _SKIPPED = re.compile(r"Skipping source \(unit (\d+)\)")
 _NOT_SAVED = re.compile(r"Failed: (\d+)\.(?:jpg|png):")
+# The command's progress bar, which it draws once the SDK has started.
+_STARTED = "Parsing:"
 
 _Kind = Literal["failed_request", "no_output"]
 
@@ -178,12 +185,19 @@ def _unrecognised(raw: Path, skip_labels: frozenset[str]) -> bool:
 
 @dataclass(frozen=True)
 class _Judged:
-    prediction: bytes | None
-    """The page's prediction, if it is done."""
+    kind: _Kind | None
+    """Why the page is not done, if it is not."""
+
+    failed_requests: int
+    markdown: bytes | None
+    """What the SDK wrote of the page, done or not."""
 
     raw: Path | None
-    kind: _Kind | None
-    failed_requests: int
+    """The raw JSON that Markdown was made of."""
+
+    unwritten: bool = False
+    """Whether the SDK wrote nothing of the page, and no line of its log says
+    why."""
 
 
 def _judge(
@@ -193,18 +207,21 @@ def _judge(
     stem = f"{index:04d}"
     markdown = output / stem / f"{stem}.md"
     raw = output / stem / f"{stem}_model.json"
+    written = markdown.read_bytes() if markdown.is_file() else None
+    kept = raw if written is not None and raw.is_file() else None
     failed = read.failed_requests[index]
     if (
         failed
         or index in read.failed_layout
         or (raw.is_file() and _unrecognised(raw, skip_labels))
     ):
-        return _Judged(None, None, "failed_request", failed)
+        return _Judged("failed_request", failed, written, kept)
     if index in read.not_loaded or index in read.not_saved:
-        return _Judged(None, None, "no_output", 0)
-    if not (markdown.is_file() and raw.is_file()):
-        return _Judged(None, None, "no_output", 0)
-    return _Judged(markdown.read_bytes(), raw, None, 0)
+        return _Judged("no_output", 0, written, kept)
+    if kept is None:
+        unwritten = not (output / stem).exists()
+        return _Judged("no_output", 0, written, kept, unwritten)
+    return _Judged(None, 0, written, kept)
 
 
 def _record(
@@ -258,6 +275,11 @@ class _Driving:
     pending: list[tuple[pages.Page, str]] = field(
         default_factory=list[tuple[pages.Page, str]]
     )
+    held_before: frozenset[str] = frozenset[str]()
+    """The pages of a chunk that stopped an earlier run."""
+    stopped_before: Counter[str] = field(default_factory=Counter[str])
+    """The chunks that finished no page and that the SDK stopped before each
+    page of, by its name."""
 
     def drive(self, selected: Sequence[pages.Page]) -> str | None:
         """Run the SDK until every page of ``selected`` has a final record, and
@@ -271,13 +293,21 @@ class _Driving:
                 self.pending.append((page, input_hash))
         kept = len(selected) - len(self.pending)
         self.log(f"{len(self.pending)} pages to parse, {kept} kept")
+        # Last, so that an engine that reads nothing is found out on other pages
+        # before these are given their tries.
+        self.held_before = self.run.held(self.configuration_sha256)
+        self.pending.sort(key=lambda entry: entry[0].name in self.held_before)
         while self.pending:
             try:
                 self.engine.wait_until_ready(self.ready_timeout)
             except EngineError as error:
                 return f"the engine was not ready: {error}"
-            chunk = self.pending[: self.chunk_size]
-            del self.pending[: self.chunk_size]
+            # A page the SDK stopped before goes alone, so that one that stops it
+            # every time is told from those beside it.
+            alone = self.stopped_before[self.pending[0][0].name]
+            size = 1 if alone else self.chunk_size
+            chunk = self.pending[:size]
+            del self.pending[:size]
             if stopped := self._chunk(chunk):
                 return stopped
         return None
@@ -321,34 +351,57 @@ class _Driving:
         )
         if not unfinished:
             return None
-        return self._put_back(unfinished, finished, done.returncode, output, log_path)
+        return self._put_back(unfinished, finished, done, output, log_path)
 
     def _put_back(
         self,
         unfinished: Sequence[tuple[pages.Page, str, _Judged]],
         finished: int,
-        returncode: int,
+        done: glmocr_sdk.Completed,
         output: Path,
         log_path: Path,
     ) -> str | None:
         """Record a try of each page that is not done and give it a later chunk,
-        unless what stopped it is not the page's, and then say what."""
-        if returncode != 0 and not any(output.rglob("*.json")):
-            return f"the SDK did not run: it exited {returncode}; its log is {log_path}"
+        unless what stopped it is not the page's: then say what stopped the run,
+        or give a page the SDK stopped before a later chunk and no try."""
+        code = done.returncode
+        started = _STARTED in done.stdout + done.stderr
+        if code != 0 and not started and not any(output.rglob("*.json")):
+            return f"the SDK did not run: it exited {code}; its log is {log_path}"
         try:
             self.engine.wait_until_ready(self.gone_timeout)
         except EngineError:
             return _GONE
+        # As the pipeline's runner does, but of pages of one chunk: a page an
+        # earlier run retried or held is already known to fail, so it says
+        # nothing new about the engine.
         fresh = sum(
-            pages.counting_record(self.run, page, input_hash, self.configuration_sha256)
+            page.name not in self.held_before
+            and pages.counting_record(
+                self.run, page, input_hash, self.configuration_sha256
+            )
             is None
             for page, input_hash, _ in unfinished
         )
-        # As the pipeline's runner does, but of pages of one chunk.
         if not finished and fresh >= pages.RETRIED_IN_A_ROW:
+            # Held, so that pages that always fail cannot stop every run.
+            self.run.hold(
+                self.configuration_sha256, [page.name for page, _, _ in unfinished]
+            )
             return f"no page of a chunk was done; its log is {log_path}"
         for page, input_hash, found in unfinished:
-            if not self._write(page, input_hash, found).terminal:
+            # The SDK can stop part way, as its health watchdog does at one
+            # failed connection. A chunk that finished a page leaves fewer to
+            # parse, so the run ends; one that did not is counted.
+            if (
+                code != 0
+                and found.unwritten
+                and (finished or self.stopped_before[page.name] < _UNCOUNTED_STOPS)
+            ):
+                if not finished:
+                    self.stopped_before[page.name] += 1
+                self.pending.append((page, input_hash))
+            elif not self._write(page, input_hash, found).terminal:
                 self.pending.append((page, input_hash))
         return None
 
@@ -361,18 +414,25 @@ class _Driving:
         record = _record(page, input_hash, self.configuration_sha256, judged, before)
         prediction = None
         if record.terminal:
-            # A page given up on predicts nothing: what the SDK wrote of it holds
-            # some of its regions and reads as a whole page.
-            prediction = judged.prediction or b""
+            # A page given up on predicts what the SDK wrote of it on its last
+            # try, as the pipeline's does (C117): each system is scored on what
+            # it writes. Its record says that it failed.
+            prediction = judged.markdown or b""
             record = record.model_copy(
                 update={"prediction_sha256": hashlib.sha256(prediction).hexdigest()}
             )
-        if judged.raw is not None:
-            raw = self.run.path / "raw" / Path(page.prediction).with_suffix(".json")
-            raw.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(judged.raw, raw)
+            self._keep_raw(page, judged.raw)
         self.run.write(page, record, prediction)
         return record
+
+    def _keep_raw(self, page: pages.Page, raw: Path | None) -> None:
+        """Keep the raw JSON of the page's prediction, and of no earlier one."""
+        kept = self.run.path / "raw" / Path(page.prediction).with_suffix(".json")
+        if raw is None:
+            kept.unlink(missing_ok=True)
+        else:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(raw, kept)
 
 
 def _configuration_sha256(
@@ -413,6 +473,13 @@ def _made(
     )
     commit = pages.clean_commit(repository)
     run = omnidocbench.run_directory(arguments.run_id, arguments.runs, repository)
+    # Its records count under the run's own configuration, so they would be kept
+    # and written as the baseline's.
+    if omnidocbench.holds_a_diagnostic(run):
+        raise omnidocbench.RunError(
+            f"{run.path} holds a diagnostic, not a run of the baseline: give "
+            "another --run-id"
+        )
     results = omnidocbench.results_directory(
         arguments.results, engine, dataset, repository, run
     )
@@ -563,17 +630,14 @@ def _reformatted(
     finished: omnidocbench.Finished,
     output: Path,
 ) -> dict[str, bytes]:
-    """The prediction of each page from its raw JSON: empty for a page that was
-    given up on, as its own prediction is."""
+    """The prediction of each page from its raw JSON: empty for a page the SDK
+    wrote nothing of, which has none."""
     shutil.rmtree(output, ignore_errors=True)
     sdk.reformat(result_formatter, finished.run.path / "raw", output)
     predictions: dict[str, bytes] = {}
     for page in finished.selected:
         written = output / page.prediction
-        succeeded = finished.records[page.name].outcome == "succeeded"
-        predictions[page.name] = (
-            written.read_bytes() if succeeded and written.is_file() else b""
-        )
+        predictions[page.name] = written.read_bytes() if written.is_file() else b""
     return predictions
 
 
@@ -605,6 +669,11 @@ def _diagnosed(
     target = omnidocbench.run_directory(
         f"{arguments.run_id}{_DIAGNOSTIC_SUFFIX}", arguments.runs, repository
     )
+    if target.path.exists() and not omnidocbench.holds_a_diagnostic(target):
+        raise omnidocbench.RunError(
+            f"{target.path} is not a diagnostic, so it is not removed: move it to "
+            "make the diagnostic"
+        )
     sdk = glmocr_sdk.Sdk(repository, environ, finished.run.path / "sdk", execute)
     work = finished.run.path / "diagnostic"
     # Formatted as the run was, the raw JSON has to give the run's predictions:
@@ -622,18 +691,7 @@ def _diagnosed(
         )
     unmerged = _reformatted(sdk, unmerging, finished, work / "unmerged")
 
-    shutil.rmtree(target.path, ignore_errors=True)
-    for page in finished.selected:
-        prediction = unmerged[page.name]
-        record = finished.records[page.name].model_copy(
-            update={"prediction_sha256": hashlib.sha256(prediction).hexdigest()}
-        )
-        target.write(page, record, prediction)
     configuration_sha256 = finished.parsed.configuration_sha256
-    target.count_failed_requests(
-        configuration_sha256,
-        finished.run.failed_requests(configuration_sha256),
-    )
     formatted = {**pipeline, "result_formatter": unmerging}
     parsed = finished.parsed.model_copy(
         update={
@@ -648,7 +706,19 @@ def _diagnosed(
             "diagnostic": _DIAGNOSTIC.format(run_id=arguments.run_id),
         }
     )
+    shutil.rmtree(target.path, ignore_errors=True)
+    # First, so that one that is interrupted is still known for a diagnostic.
     omnidocbench.keep_parsed(target, parsed, Secrets())
+    for page in finished.selected:
+        prediction = unmerged[page.name]
+        record = finished.records[page.name].model_copy(
+            update={"prediction_sha256": hashlib.sha256(prediction).hexdigest()}
+        )
+        target.write(page, record, prediction)
+    target.count_failed_requests(
+        configuration_sha256,
+        finished.run.failed_requests(configuration_sha256),
+    )
     # Without their times: how long the SDK parsed says nothing of this.
     pages.copy_invocations_untimed(finished.run, target)
     return omnidocbench.score(

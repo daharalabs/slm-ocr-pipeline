@@ -87,9 +87,16 @@ class FakeSdk:
     """For chunk ``number``, from 0, a command that fails in place of parsing."""
 
     before_parse: Callable[[int], None] = lambda number: None
+    stops_at: Callable[[int, str], bool] = lambda index, name: False
+    """Whether parsing stops at the page ``name``, at ``index`` of its chunk: as
+    when the SDK shuts its pipeline down, or its process dies, it and the pages
+    after it are not written and no line of the log blames any."""
     driver_fails: str | None = None
     answered: str | None = None
     """What ``configure`` answers in place of its answer."""
+
+    logs: tuple[str, ...] = ()
+    """Lines the SDK logs of a chunk besides those about its pages."""
 
     reformatted: Callable[[str, dict[str, Any]], str] | None = None
     runs: list[Run] = field(default_factory=list[Run])
@@ -145,8 +152,13 @@ class FakeSdk:
         if failed := self.parse_fails(number):
             return failed
         said = ["Loading images: staging", f"Found {len(staged)} file(s)"]
+        said.append(f"Parsing:   0%|          | 0/{len(staged)} [00:00<?, ?file/s]")
+        said += self.logs
         loaded = 0
         for index, (path, name) in enumerate(zip(staged, names, strict=True)):
+            if self.stops_at(index, name):
+                said.append("Error: HealthWatchdog: the service is no longer available")
+                return Completed(1, "", "\r".join(said) + "\n")
             self.attempts[name] = self.attempts.get(name, 0) + 1
             page = self.pages(name, self.attempts[name])
             directory = output / path.stem
@@ -168,10 +180,11 @@ class FakeSdk:
             markdown = page.markdown if page.markdown is not None else f"{name}\n"
             empty = not page.loaded or page.failed_layout or markdown == ""
             if not empty:
-                content = (
-                    None if page.failed_requests or page.unrecognised else markdown
-                )
-                regions.append({"label": "text", "content": content, "bbox_2d": None})
+                # A region that was not read is left out of the Markdown, which
+                # holds the others.
+                if page.failed_requests or page.unrecognised:
+                    regions.append({"label": "text", "content": None, "bbox_2d": None})
+                regions.append({"label": "text", "content": markdown, "bbox_2d": None})
                 (directory / f"{path.stem}.md").write_text(markdown, "utf-8")
             (directory / f"{path.stem}.json").write_text("[]")
             (directory / f"{path.stem}_model.json").write_text(

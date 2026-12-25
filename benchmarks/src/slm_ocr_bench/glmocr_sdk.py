@@ -6,7 +6,8 @@ where the pages are sent, or to how they travel there. It runs with an
 environment that holds only what it needs, so that no variable of the caller's,
 the vendor's API key among them, reaches it, and with an empty ``--env-file``,
 so that it looks for no ``.env``. What the SDK makes of the file is read back
-and refused if anything else differs, or if the vendor's cloud is on.
+and refused if a changed key does not have the value meant, if anything else
+differs from the shipped file alone, or if the vendor's cloud is on.
 
 Nothing here imports the SDK: ``benchmarks/envs/glmocr/driver.py`` does.
 """
@@ -226,12 +227,13 @@ def _checked(answer: _Configured, made: Changes) -> Configuration:
     maas = _section(effective, "pipeline", "maas")
     if maas.get("enabled") is not False:
         raise SdkError("the SDK's cloud mode is on, so it is not run")
-    ocr = _section(effective, "pipeline", "ocr_api")
-    for key in ("api_url", "headers", "model"):
-        if ocr.get(key) != made.where_to_send[f"pipeline.ocr_api.{key}"]:
+    named = {**made.where_to_send, **made.transport}
+    for key, meant in named.items():
+        *parents, last = key.split(".")
+        found = _section(effective, *parents).get(last)
+        if (type(found), found) != (type(meant), meant):
             # Not quoted: the headers and the address are secrets.
-            raise SdkError(f"the SDK's engine {key} is not the run's")
-    named = [*made.where_to_send, *made.transport]
+            raise SdkError(f"the SDK's {key} is not the run's")
     if unnamed := [
         key
         for key in _differences(answer.shipped, effective, "")

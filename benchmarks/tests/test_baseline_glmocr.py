@@ -107,8 +107,10 @@ class Harness:
             "run_id": "one",
             "dataset": self.dataset,
             "runs": self.tmp_path / "runs",
-            "gone_timeout": 0.2,
-            "wait_ready": 0.5,
+            # Long enough for a ready engine to be heard on a busy machine; a
+            # test of an engine that is not ready gives a short one.
+            "gone_timeout": 10,
+            "wait_ready": 10,
         } | arguments
         said: list[str] = []
         code = baseline_glmocr.run(
@@ -360,11 +362,35 @@ def test_the_token_is_in_the_runs_configuration_alone_which_its_owner_reads(
     assert PROXY_VALUE not in made.said
 
 
+def test_the_chunk_log_is_kept_without_the_engines_address_or_the_token(
+    harness: Harness,
+) -> None:
+    # As the SDK names the engine when it cannot reach it, which on Modal is the
+    # workspace's name, and as a library could quote a header.
+    url = f"{harness.engine.base_url}/v1/chat/completions"
+    harness.sdk.logs = (
+        f"Failed to connect to API server at {url}",
+        f"Request headers: {{'Modal-Secret': '{PROXY_VALUE}'}}",
+    )
+
+    made = harness.make()
+
+    assert made.code == 0, made.said
+    (log,) = (made.run.path / "sdk" / "logs").iterdir()
+    text = log.read_text("utf-8")
+    assert "Failed to connect to API server at <redacted>" in text
+    assert "Request headers: {'<redacted>': '<redacted>'}" in text
+    assert url not in text
+    assert harness.engine.base_url not in text
+    assert PROXY_VALUE not in text
+
+
 def test_an_engine_over_tls_is_verified_as_a_transport_change(
     harness: Harness,
 ) -> None:
     made = harness.make(
         environ=harness.environ(SLM_OCR_ENGINE_URL="https://engine.invalid/v"),
+        wait_ready=0.5,
     )
 
     # The stand-in engine is not there: the run stops at its readiness.
@@ -423,6 +449,16 @@ def _no_cloud_section(made: dict[str, Any]) -> dict[str, Any]:
     return made
 
 
+def _set(
+    section: str, key: str, value: object
+) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    def made_of_it(made: dict[str, Any]) -> dict[str, Any]:
+        made["pipeline"][section][key] = value
+        return made
+
+    return made_of_it
+
+
 @pytest.mark.parametrize(
     ("made_of_it", "said"),
     [
@@ -433,9 +469,21 @@ def _no_cloud_section(made: dict[str, Any]) -> dict[str, Any]:
             "changes: pipeline.max_workers",
         ),
         (_another_type, "pipeline.result_formatter.enable_merge_formula_numbers"),
-        (_no_headers, "the SDK's engine headers is not the run's"),
-        (_another_engine, "the SDK's engine api_url is not the run's"),
+        (_no_headers, "the SDK's pipeline.ocr_api.headers is not the run's"),
+        (_another_engine, "the SDK's pipeline.ocr_api.api_url is not the run's"),
         (_no_cloud_section, "no section pipeline.maas"),
+        (
+            _set("maas", "api_url", "https://vendor.example/api"),
+            "the SDK's pipeline.maas.api_url is not the run's",
+        ),
+        (
+            _set("layout", "device", "cuda"),
+            "the SDK's pipeline.layout.device is not the run's",
+        ),
+        (
+            _set("layout", "model_dir", "PaddlePaddle/another"),
+            "the SDK's pipeline.layout.model_dir is not the run's",
+        ),
     ],
     ids=[
         "cloud on",
@@ -444,6 +492,9 @@ def _no_cloud_section(made: dict[str, Any]) -> dict[str, Any]:
         "no headers",
         "another engine",
         "no section",
+        "the vendor's address",
+        "another device",
+        "other weights",
     ],
 )
 def test_an_effective_configuration_other_than_the_one_meant_is_refused(
@@ -459,6 +510,21 @@ def test_an_effective_configuration_other_than_the_one_meant_is_refused(
     assert said in made.said
     assert harness.sdk.chunks == []
     assert PROXY_VALUE not in made.said
+
+
+def test_an_engine_over_tls_that_is_not_verified_is_refused(
+    harness: Harness,
+) -> None:
+    harness.sdk.effective = lambda made: _set("ocr_api", "verify_ssl", False)(
+        json.loads(json.dumps(made))
+    )
+
+    made = harness.make(
+        environ=harness.environ(SLM_OCR_ENGINE_URL="https://engine.invalid/v"),
+    )
+
+    assert made.code == 1
+    assert "the SDK's pipeline.ocr_api.verify_ssl is not the run's" in made.said
 
 
 def test_another_release_of_the_sdk_is_refused(harness: Harness) -> None:
@@ -607,39 +673,82 @@ def test_a_page_with_a_failed_request_is_parsed_again_in_a_later_chunk(
     assert "2 failed requests" in made.said
 
 
-def test_a_page_that_never_succeeds_is_a_failure_with_an_empty_prediction(
+def test_a_page_given_up_on_predicts_what_the_sdk_last_wrote_of_it(
     harness: Harness,
 ) -> None:
-    harness.sdk.pages = lambda name, attempt: Page(
-        failed_requests=1 if name == "page1.png" else 0
+    harness.sdk.pages = lambda name, attempt: (
+        Page(failed_requests=1, markdown=f"most of the page, try {attempt}\n")
+        if name == "page1.png"
+        else Page()
     )
 
     made = harness.make()
 
     assert made.code == 0, made.said
     assert harness.sdk.chunks == [named(3), ["page1.png"], ["page1.png"]]
-    assert predictions(made)["page1.md"] == ""
+    assert predictions(made)["page1.md"] == "most of the page, try 3\n"
+    # Scored, and still not a success.
     assert outcomes(made)[1] == ("page1.png", "failed")
     failures = made.result().failures
     assert failures.failed_requests == 3
     assert failures.retried == {"failed_request": 3}
     assert failures.terminal == {"retries_exhausted": 1}
     assert failures.unfinished_pages == 1
+    assert (made.run.path / "raw" / "page1.json").is_file()
+
+
+def test_a_page_the_sdk_last_wrote_nothing_of_predicts_nothing(
+    harness: Harness,
+) -> None:
+    harness.sdk.pages = lambda name, attempt: (
+        Page()
+        if name != "page1.png"
+        else Page(failed_requests=1, markdown="a part\n")
+        if attempt < 3
+        else Page(loaded=False)
+    )
+
+    made = harness.make()
+
+    assert made.code == 0, made.said
+    assert predictions(made)["page1.md"] == ""
+    assert not (made.run.path / "raw" / "page1.json").exists()
+
+
+def test_a_page_parsed_again_keeps_no_raw_json_of_its_earlier_parse(
+    harness: Harness,
+) -> None:
+    harness.make()
+    commit_more(harness.repository)
+    harness.sdk.pages = lambda name, attempt: (
+        Page(loaded=False) if name == "page1.png" else Page()
+    )
+
+    made = harness.make(reparse=True)
+
+    assert made.code == 0, made.said
     assert not (made.run.path / "raw" / "page1.json").exists()
 
 
 @pytest.mark.parametrize(
-    "page",
-    [Page(markdown=""), Page(loaded=False), Page(saved=False)],
+    ("page", "predicted"),
+    [
+        (Page(markdown=""), ""),
+        (Page(loaded=False), ""),
+        # What it wrote before the save failed is what it wrote.
+        (Page(saved=False), "page0.png\n"),
+    ],
     ids=["an empty result", "not loaded", "not saved"],
 )
-def test_a_page_with_no_output_is_counted(harness: Harness, page: Page) -> None:
+def test_a_page_with_no_output_is_counted(
+    harness: Harness, page: Page, predicted: str
+) -> None:
     harness.sdk.pages = lambda name, attempt: page if name == "page0.png" else Page()
 
     made = harness.make()
 
     assert made.code == 0, made.said
-    assert predictions(made)["page0.md"] == ""
+    assert predictions(made)["page0.md"] == predicted
     assert outcomes(made) == [
         ("page0.png", "failed"),
         ("page1.png", "succeeded"),
@@ -713,7 +822,7 @@ def test_an_engine_that_is_gone_stops_the_run_and_counts_no_try(
 
     harness.ready = answered
 
-    stopped = harness.make()
+    stopped = harness.make(gone_timeout=0.5)
 
     assert stopped.code == 1
     assert "the engine stopped answering ready" in stopped.said
@@ -735,7 +844,7 @@ def test_an_engine_that_is_gone_stops_the_run_and_counts_no_try(
 def test_an_engine_that_is_not_ready_is_not_sent_a_chunk(harness: Harness) -> None:
     harness.ready = lambda: False
 
-    made = harness.make()
+    made = harness.make(wait_ready=0.5)
 
     assert made.code == 1
     assert "the engine was not ready" in made.said
@@ -748,6 +857,7 @@ def test_an_engine_that_refuses_the_readiness_question_stops_the_run(
 ) -> None:
     made = harness.make(
         environ=harness.environ(SLM_OCR_ENGINE_URL=closed_port_url()),
+        wait_ready=0.5,
     )
 
     assert made.code == 1
@@ -782,6 +892,85 @@ def test_a_chunk_with_no_page_done_stops_the_run(harness: Harness) -> None:
     assert "6 pages remain" in made.said
     assert made.run.records() == []
     assert len(harness.sdk.chunks) == 1
+
+
+def test_pages_that_stopped_a_run_are_given_up_when_it_is_resumed(
+    harness: Harness,
+) -> None:
+    dataset = dataset_of(harness.tmp_path / "six", named(6))
+    harness.sdk.pages = lambda name, attempt: Page(failed_requests=1)
+    stopped = harness.make(dataset=dataset)
+
+    resumed = harness.make(dataset=dataset)
+
+    assert stopped.code == 1
+    assert resumed.code == 0, resumed.said
+    assert [len(chunk) for chunk in harness.sdk.chunks] == [6, 6, 6, 6]
+    assert outcomes(resumed) == [(name, "failed") for name in named(6)]
+    assert resumed.result().failures.unfinished_pages == 6
+
+
+def test_pages_that_stopped_a_run_are_parsed_after_the_others(
+    harness: Harness,
+) -> None:
+    dataset = dataset_of(harness.tmp_path / "twelve", named(12))
+    # An engine that answers ready and refuses every request.
+    harness.sdk.pages = lambda name, attempt: Page(failed_requests=1)
+    harness.make(dataset=dataset, chunk_size=6)
+
+    again = harness.make(dataset=dataset, chunk_size=6)
+
+    assert again.code == 1
+    assert "no page of a chunk was done" in again.said
+    assert harness.sdk.chunks[1] == named(12)[6:]
+    # So the engine is found out before a page is given up for it.
+    assert again.run.records() == []
+
+
+def test_the_pages_a_chunk_was_abandoned_before_count_no_try(
+    harness: Harness,
+) -> None:
+    dataset = dataset_of(harness.tmp_path / "six", named(6))
+    # Each chunk stops after its first page, with the engine ready again.
+    harness.sdk.stops_at = lambda index, name: index == 1
+
+    made = harness.make(dataset=dataset)
+
+    assert made.code == 0, made.said
+    assert [len(chunk) for chunk in harness.sdk.chunks] == [6, 5, 4, 3, 2, 1]
+    assert outcomes(made) == [(name, "succeeded") for name in named(6)]
+    failures = made.result().failures
+    assert failures.retried == {}
+    assert failures.unfinished_pages == 0
+
+
+def test_a_page_that_stops_the_sdk_every_time_is_given_up_on_alone(
+    harness: Harness,
+) -> None:
+    # The first page of the set, so that no page of its chunk is written.
+    harness.sdk.stops_at = lambda index, name: name == "page0.png"
+
+    made = harness.make()
+
+    assert made.code == 0, made.said
+    assert outcomes(made) == [
+        ("page0.png", "failed"),
+        ("page1.png", "succeeded"),
+        ("page2.png", "succeeded"),
+    ]
+    assert predictions(made)["page0.md"] == ""
+    failures = made.result().failures
+    assert failures.retried == {"no_output": 3}
+    assert failures.unfinished_pages == 1
+    # With the others once, then alone: twice more for no try, so that an
+    # interruption is not taken for the page's fault, and three tries.
+    assert harness.sdk.chunks == [
+        named(3),
+        ["page0.png"],
+        ["page1.png"],
+        ["page2.png"],
+        *[["page0.png"]] * 4,
+    ]
 
 
 def test_pages_tried_before_do_not_stop_a_run_alone(harness: Harness) -> None:
@@ -881,7 +1070,8 @@ def test_the_diagnostic_formats_the_raw_json_again_with_merging_off(
     assert made.code == 0, made.said
     assert predictions(made) == {
         "page0.md": "unmerged page0.png\n",
-        "page1.md": "",
+        # Given up on, and formatted as the others are.
+        "page1.md": "unmerged page1.png\n",
         "page2.md": "unmerged page2.png\n",
     }
     result = made.result()
@@ -937,3 +1127,50 @@ def test_a_diagnostic_is_not_made_of_a_diagnostic(harness: Harness) -> None:
 
     assert made.code == 1
     assert "not a run of the SDK baseline" in made.said
+
+
+def test_the_baseline_is_not_run_over_a_diagnostic(harness: Harness) -> None:
+    harness.sdk.reformatted = _unmerge
+    harness.make()
+    harness.diagnose()
+
+    made = harness.make(run_id="one-unmerged")
+
+    assert made.code == 1
+    assert "holds a diagnostic" in made.said
+    assert len(harness.sdk.chunks) == 1
+    assert made.result().run.diagnostic is not None
+    assert predictions(made)["page0.md"] == "unmerged page0.png\n"
+
+
+def test_a_diagnostic_does_not_remove_a_run_of_its_name(harness: Harness) -> None:
+    harness.sdk.reformatted = _unmerge
+    harness.make()
+    run = harness.make(run_id="one-unmerged")
+
+    made = harness.diagnose()
+
+    assert made.code == 1
+    assert "not a diagnostic, so it is not removed" in made.said
+    assert made.run.records() == run.run.records()
+    assert predictions(made) == predictions(run)
+    assert made.result().run.diagnostic is None
+
+
+def test_a_diagnostic_that_was_interrupted_can_be_made_again(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness.make()
+    with monkeypatch.context() as patched:
+
+        def interrupted(*arguments: object) -> None:
+            raise KeyboardInterrupt
+
+        patched.setattr(RunDirectory, "count_failed_requests", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            harness.diagnose()
+
+    made = harness.diagnose()
+
+    assert made.code == 0, made.said
+    assert made.result().run.diagnostic is not None

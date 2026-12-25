@@ -354,6 +354,15 @@ def read_parsed(run: pages.RunDirectory, configuration_sha256: str) -> Parsed:
         raise RunError(f"{path} does not say what parsed the run: {error}") from error
 
 
+def holds_a_diagnostic(run: pages.RunDirectory) -> bool | None:
+    """Whether what ``run`` keeps as parsed is a diagnostic's, and ``None`` if it
+    keeps nothing."""
+    kept = [
+        read_parsed(run, path.stem) for path in (run.path / "parsed").glob("*.json")
+    ]
+    return any(parsed.diagnostic is not None for parsed in kept) if kept else None
+
+
 def keep_parsed(run: pages.RunDirectory, parsed: Parsed, hidden: Secrets) -> None:
     """Write ``parsed``, with the pages of earlier invocations under the same
     configuration."""

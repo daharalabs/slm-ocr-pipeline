@@ -224,7 +224,7 @@ It is the installed package's own `glmocr/config.yaml`, read at run time, with o
 | | `pipeline.layout.model_dir` | The pinned weights |
 | Transport | `pipeline.ocr_api.verify_ssl` | `true`, for an HTTPS engine: the shipped `false` would give the proxy's token to whoever stands in the way |
 
-Nothing else changes: `max_tokens` 8,192, greedy decoding, a repetition penalty of 1.1, PDF pages at 200 DPI, the layout threshold, the task prompts and label mapping, `max_workers` 32, formula numbers and text blocks merged, and the timeouts and retries are as shipped. Before anything is parsed, the runner reads what the SDK makes of the file (`load_config`, with the arguments the command passes it) and refuses any difference beyond the keys above, or a cloud mode that is on. The result file records the whole effective configuration without the headers, the address and the weights' location, the names of the changed keys, and the versions of PyTorch, Transformers and the other packages that can change a figure.
+Nothing else changes: `max_tokens` 8,192, greedy decoding, a repetition penalty of 1.1, PDF pages at 200 DPI, the layout threshold, the task prompts and label mapping, `max_workers` 32, formula numbers and text blocks merged, and the timeouts and retries are as shipped. A key the shipped file does not have is refused, but for `pipeline.layout.device`, which it leaves out in a comment. Before anything is parsed, the runner reads what the SDK makes of the file (`load_config`, with the arguments the command passes it) and refuses it unless each key above has the value meant, nothing else differs from what the shipped file says by itself, with no environment variable and no `.env` applied, and the cloud mode is off. The result file records the whole effective configuration without the headers, the address and the weights' location, the names of the changed keys, and the versions of PyTorch, Transformers and the other packages that can change a figure.
 
 ### No path to the vendor's cloud
 
@@ -240,9 +240,15 @@ The written configuration holds the engine's headers, so it is kept in the run d
 
 ### Chunks, and which pages are done
 
-The batch command does not skip pages it has already written, and when a region's request fails it only logs `Recognition failed for page …` and writes the page without that region. So the runner gives it the pages still to do in chunks, through a staging directory, and waits for the engine to answer ready before each chunk. A page is **done** only when the log shows no failed request and no failed layout detection for it, its raw JSON holds no unrecognised region, and it has output. Any other page goes to a later chunk, and after three tries it is kept as a failure with an empty prediction, never as a partial page. The result file counts the failed requests and the pages that never finished. It gives no seconds for a page, which the batch command does not say, and the run's elapsed time is that of the batch command over every chunk, its start-up in each included.
+The batch command does not skip pages it has already written, and when a region's request fails it only logs `Recognition failed for page …` and writes the page without that region. So the runner gives it the pages still to do in chunks, through a staging directory, and waits for the engine to answer ready before each chunk. A page is **done** only when the log shows no failed request and no failed layout detection for it, its raw JSON holds no unrecognised region, and it has output. Any other page goes to a later chunk, and after three tries it is given up on and kept as a failure.
 
-An interruption counts as no try. The run stops, and `--run-id` resumes it, when the engine stops answering ready, when the SDK does not run at all, or when a chunk finishes no page and at least five of its pages had not failed before.
+A page given up on is scored as the pipeline's is: **each system on what it writes**. Its prediction is the Markdown of its last try, without the regions that were not read, and empty only where the SDK wrote none. It is never counted as a success: its record says `failed`, and the result file lists it among the pages that did not finish.
+
+The result file counts the failed requests and the pages that never finished. It gives no seconds for a page, which the batch command does not say, and the run's elapsed time is that of the batch command over every chunk, its start-up in each included.
+
+An interruption counts as no try. The run stops, and `--run-id` resumes it, when the engine stops answering ready, when the SDK does not run at all, or when a chunk finishes no page and at least five of its pages had not failed or been held before. The pages of the last kind of stop are held, as the pipeline's runner holds them: a resumed run parses them after the others and does not count them towards the five, so pages that always fail cannot stop every run.
+
+The SDK can also stop part way through a chunk, as its health watchdog does at one failed connection to the engine. A page it then left no output of, and that no line of its log blames, counts no try and goes to a later chunk. Where the chunk had finished no page, such a page is next parsed alone, and after three such stops it counts a try each time, so that a page that stops the SDK every time is given up on by itself.
 
 ### The diagnostic: formula numbers unmerged
 
@@ -252,7 +258,7 @@ The SDK's defaults merge a formula's number into the formula, which the vendor s
 uv run --locked slm-ocr-bench score --run-id <run id> --unmerged-formula-numbers
 ```
 
-It runs the SDK's result formatter again over the run's raw JSON, which the run directory keeps, with merging off, and writes a second result file, `<run id>-unmerged`, that says it is a diagnostic, so that no chart takes it for the baseline. It first formats the raw JSON with the run's own settings and refuses to go on unless that gives the run's predictions exactly.
+It runs the SDK's result formatter again over the run's raw JSON, which the run directory keeps, with merging off, and writes a second result file, `<run id>-unmerged`, that says it is a diagnostic, so that no chart takes it for the baseline. It first formats the raw JSON with the run's own settings and refuses to go on unless that gives the run's predictions exactly, those of pages given up on among them. `baseline-glmocr` refuses a run directory that holds a diagnostic, and the diagnostic replaces no directory but an earlier diagnostic's.
 
 ### Licences of the SDK and its dependencies
 
