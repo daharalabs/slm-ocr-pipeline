@@ -367,6 +367,12 @@ def with_current(
             "harness (track B), and milestone 9, Kubernetes target and autoscaling "
             "(track A), are current.",
         ),
+        (
+            (4, 5, 6, 9),
+            "; milestone 4, Inference on Modal (track B), milestone 5, Evaluation "
+            "harness (track B), milestone 6, Modal target (track B), and milestone "
+            "9, Kubernetes target and autoscaling (track A), are current.",
+        ),
     ],
 )
 def test_the_status_line_names_each_current_milestones_track(
@@ -386,7 +392,7 @@ def status_texts(content: str) -> list[tuple[float, float, str]]:
     ]
 
 
-@pytest.mark.parametrize("current", [(4,), (4, 5), (4, 5, 9)])
+@pytest.mark.parametrize("current", [(4,), (4, 5), (4, 5, 9), (4, 5, 6, 9)])
 @pytest.mark.parametrize(
     ("name", "right_edge"),
     # The hero's line ends before the drawing of a page, at 712.
@@ -408,16 +414,17 @@ def test_a_figures_line_of_current_milestones_fits(
         assert str(number) in words
 
 
-def test_milestones_on_both_tracks_can_be_current_and_two_on_one(
+def test_milestones_on_both_tracks_can_be_current_and_three_on_one(
     repository: Path,
 ) -> None:
     showcase = repository / "docs" / "assets" / "showcase.toml"
-    for number in (4, 5, 9):
+    for number in (4, 5, 6, 9):
         edit(showcase, rf'(number = {number}\nstatus = )"\w+"', r'\g<1>"current"')
 
     assert readme_assets.main([]) == 0
     assert readme_assets.main(["--check"]) == 0
     readme = (repository / "README.md").read_text(encoding="utf-8")
+    assert "milestone 6, Modal target (track B)" in readme
     assert "milestone 9, Kubernetes target and autoscaling (track A)" in readme
 
 
