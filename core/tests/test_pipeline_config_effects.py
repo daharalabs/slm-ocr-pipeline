@@ -87,6 +87,7 @@ CASES: dict[str, tuple[object, str]] = {
     "recognition.profile": ("qwen3.5-4b", "requests"),
     "recognition.crop_margin": (5, "requests"),
     "recognition.max_tokens": (99, "requests"),
+    "documents.max_document_bytes": (100, "outcome"),  # TWO_SIZES is larger.
     "documents.max_pages": (1, "outcome"),
     "documents.dpi": (100, "page_sizes"),
     "documents.max_long_side": (400, "page_sizes"),

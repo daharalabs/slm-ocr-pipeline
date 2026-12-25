@@ -4,7 +4,7 @@ The **pipeline** turns a **document** (a PDF, PNG or JPEG) into `result.v1` JSON
 
 ## The steps
 
-1. **Check the document.** By its signature it is a PDF, PNG or JPEG. It is at most 10 MiB, it parses, it needs no user password, it has no more pages than the limit, and an image is within [the limits on its size](#the-limits-on-an-image).
+1. **Check the document.** By its signature it is a PDF, PNG or JPEG. It is at most 10 MiB (a library caller may set another limit, `DocumentConfig.max_document_bytes`; the command, the worker and the API may not), it parses, it needs no user password, it has no more pages than the limit, and an image is within [the limits on its size](#the-limits-on-an-image).
 2. **Page triage**, page by page. Today every page goes on to be recognised. The signals a later version will decide on go into the parse report.
 3. **Rasterise** the page: a PDF page at the configured DPI, an image at its own pixels, either scaled down until its long side is within the cap. Rotation and orientation are applied.
 4. **Layout detection** (**two-stage** only): PP-DocLayoutV3 finds and labels the **regions**, and boxes that repeat or nest are dropped.

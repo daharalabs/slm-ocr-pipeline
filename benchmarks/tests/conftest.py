@@ -1,12 +1,93 @@
-"""Result files written out by hand, for the tests of the format.
+"""Result files written out by hand, for the tests of the format, and what the
+runners' tests run against: the engine **simulator**, the layout model's weights
+and the scorers' environments.
 
-Every figure in them is made up, and plainly so: they are not results.
+Every figure in the result files is made up, and plainly so: they are not
+results. Without Docker, the weights or a scorer's environment, the tests that
+need one are skipped. With ``SLM_OCR_REQUIRE_SIMULATOR=1``,
+``SLM_OCR_REQUIRE_LAYOUT_MODEL=1`` and ``SLM_OCR_REQUIRE_SCORERS=1``, as in CI,
+they fail instead.
 """
 
+import os
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from layout_model_support import REQUIRE_LAYOUT_MODEL_VARIABLE
+from simulator_support import (
+    REQUIRE_VARIABLE,
+    Simulator,
+    running_simulator,
+    why_docker_is_unavailable,
+)
+from slm_ocr.pipeline import models
+
+REQUIRE_SCORERS_VARIABLE = "SLM_OCR_REQUIRE_SCORERS"
+
+_REPOSITORY = Path(__file__).resolve().parents[2]
+
+
+# The names are those of the core's tests, whose hook marks by them the tests
+# that need Docker or the layout model.
+
+
+@pytest.fixture(scope="session")
+def docker() -> None:
+    """Docker, to run the simulator with."""
+    reason = why_docker_is_unavailable()
+    if reason is not None:
+        message = f"Docker is not available, so the simulator cannot start: {reason}"
+        if os.environ.get(REQUIRE_VARIABLE) == "1":
+            pytest.fail(f"{message} ({REQUIRE_VARIABLE}=1)", pytrace=False)
+        pytest.skip(message)
+
+
+@pytest.fixture(scope="session")
+def simulator(docker: None) -> Iterator[Simulator]:
+    """The running simulator, started once for the session."""
+    with running_simulator() as running:
+        yield running
+
+
+@pytest.fixture(scope="session")
+def layout_weights() -> Path:
+    """The directory of the layout model's weights (``just fetch-models``)."""
+    try:
+        return models.check_layout_model()
+    except models.MissingWeightsError as error:
+        if os.environ.get(REQUIRE_LAYOUT_MODEL_VARIABLE) == "1":
+            pytest.fail(f"{error} ({REQUIRE_LAYOUT_MODEL_VARIABLE}=1)", pytrace=False)
+        pytest.skip(str(error))
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    # Before `-m` selects, mark every test that runs a scorer.
+    for item in items:
+        if isinstance(item, pytest.Function) and any(
+            name.endswith("bench_environment") for name in item.fixturenames
+        ):
+            item.add_marker(pytest.mark.scorer)
+
+
+@pytest.fixture(scope="session")
+def omnidocbench_environment() -> Path:
+    """OmniDocBench's scorer's environment, installed (``just bench-envs``).
+
+    Installing it downloads its dependencies, so a test run does not do that
+    unless the scorers are required.
+    """
+    project = _REPOSITORY / "benchmarks" / "envs" / "omnidocbench"
+    if not (project / ".venv").is_dir():
+        message = f"the scorer's environment is not installed in {project}"
+        if os.environ.get(REQUIRE_SCORERS_VARIABLE) == "1":
+            return project  # `uv run --locked` installs it.
+        pytest.skip(f"{message}: `just bench-envs` installs it")
+    return project
+
 
 SCHEMA_PATH = (
     Path(__file__).resolve().parents[2] / "results" / "schema" / "result.v1.schema.json"

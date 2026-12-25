@@ -156,6 +156,10 @@ _Avoid_: eval, test set
 One pass of a system over a benchmark's pages, recorded in a result file.
 _Avoid_: experiment, job (one request to parse one document), session (one run of an app on Modal)
 
+**Run directory**:
+Where a **run** keeps its pages' predictions and records, outside the repository, so that it can be resumed.
+_Avoid_: cache, work directory
+
 **Result file**:
 The JSON file that records one run: what ran, on what, and what was measured (`results/README.md`).
 _Avoid_: report (the parse report is one parse's), result (what a job returns)

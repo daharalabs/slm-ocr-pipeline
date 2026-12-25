@@ -9,7 +9,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Generator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,6 +68,12 @@ class Simulator:
 
     url: str
     strict_url: str
+
+    kill: Callable[[], None]
+    """Kill the service of ``url``, as an engine that dies does."""
+
+    restart: Callable[[], str]
+    """Start it again and give its URL, once it answers ready."""
 
     def gauge(self, name: str) -> float:
         """The value of the gauge ``vllm:<name>`` of ``url``."""
@@ -207,13 +213,25 @@ def running_simulator(*overrides: Path) -> Generator[Simulator]:
         except RuntimeError as error:
             return str(error)  # Reported below the failure that led here.
 
+    def kill() -> None:
+        compose("kill", "simulator")
+
+    def restart() -> str:
+        compose("start", "simulator")
+        url = base_url("simulator")
+        wait_until_ready(url)
+        return url
+
     try:
         # A failed start has its reason only in the container logs, which `down`
         # removes, so they go into the error.
         try:
             compose("up", "--detach")
             simulator = Simulator(
-                url=base_url("simulator"), strict_url=base_url("simulator-strict")
+                url=base_url("simulator"),
+                strict_url=base_url("simulator-strict"),
+                kill=kill,
+                restart=restart,
             )
             wait_until_ready(simulator.url)
             wait_until_ready(simulator.strict_url)

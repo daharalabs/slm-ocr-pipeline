@@ -1,0 +1,380 @@
+[
+  {
+    "layout_dets": [
+      {
+        "anno_id": 1,
+        "category_type": "title",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "text": "Reading a Page Region by Region",
+        "order": 1
+      },
+      {
+        "anno_id": 2,
+        "category_type": "title",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "text": "1. Finding the regions",
+        "order": 2
+      },
+      {
+        "anno_id": 3,
+        "category_type": "text_block",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "text": "A page is read by first finding its regions and then recognising each one. The two steps fail in different ways, so they are timed apart. A region that is missed loses its text, and a region that is found twice repeats it, which is why the boxes are compared before anything else is done with them.",
+        "order": 3
+      },
+      {
+        "anno_id": 4,
+        "category_type": "text_block",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "text": "The order of the regions matters as much as their number. A reader goes down the first column and then down the second, and a result that crosses from one to the other in the middle of a sentence is of little use to the programs that read it afterwards.",
+        "order": 4
+      },
+      {
+        "anno_id": 5,
+        "category_type": "title",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "text": "2. Reading them",
+        "order": 5
+      },
+      {
+        "anno_id": 6,
+        "category_type": "text_block",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "text": "Each region is cut out of the page and sent on its own. Small crops are quick to read and can be read side by side, up to a limit that keeps the engine busy without filling its queue. The limit is set once, for the whole run, and every document shares it.",
+        "order": 6
+      },
+      {
+        "anno_id": 7,
+        "category_type": "text_block",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "text": "A region that cannot be read is reported as failed, never as empty. A page with no words and a page whose words were lost must not look the same to the program that receives the result.",
+        "order": 7
+      },
+      {
+        "anno_id": 8,
+        "category_type": "table_caption",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "text": "Table 1. Time spent in each step for one document.",
+        "order": 8
+      },
+      {
+        "anno_id": 9,
+        "category_type": "table",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "html": "<table><tr><td>Step</td><td>Pages</td><td>Seconds</td><td>Share</td></tr><tr><td>Rasterise</td><td>128</td><td>3.1</td><td>4 %</td></tr><tr><td>Layout</td><td>128</td><td>41.7</td><td>49 %</td></tr><tr><td>Recognition</td><td>128</td><td>40.2</td><td>47 %</td></tr></table>",
+        "order": 9
+      },
+      {
+        "anno_id": 10,
+        "category_type": "text_block",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "text": "The spread of the times is their variance:",
+        "order": 10
+      },
+      {
+        "anno_id": 11,
+        "category_type": "equation_isolated",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "latex": "$$\n\\sigma^{2} = \\frac{1}{n} \\sum_{i=1}^{n} (x_i - \\mu)^{2}\n$$",
+        "order": 11
+      },
+      {
+        "anno_id": 12,
+        "category_type": "equation_caption",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "text": "(1)",
+        "order": 12
+      },
+      {
+        "anno_id": 13,
+        "category_type": "text_block",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "text": "Here the times of n pages are compared with their mean. A large value says that some pages take much longer than others, which is what decides how many of them are worth working on at once.",
+        "order": 13
+      },
+      {
+        "anno_id": 14,
+        "category_type": "page_number",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "text": "1",
+        "order": 14
+      }
+    ],
+    "extra": {
+      "relation": []
+    },
+    "page_info": {
+      "page_attribute": {
+        "data_source": "fixture",
+        "language": "english",
+        "layout": "double_column",
+        "special_issue": []
+      },
+      "page_no": 0,
+      "width": 827,
+      "height": 1170,
+      "image_path": "fixture_text-page.png"
+    }
+  },
+  {
+    "layout_dets": [
+      {
+        "anno_id": 1,
+        "category_type": "title",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "text": "Timing a Run",
+        "order": 1
+      },
+      {
+        "anno_id": 2,
+        "category_type": "text_block",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "text": "The mean of the times of the pages is found first, and every page is then compared with it.",
+        "order": 2
+      },
+      {
+        "anno_id": 3,
+        "category_type": "equation_isolated",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "latex": "$$\n\\mu = (x_{1} + ... + x_{n}) / n\n$$",
+        "order": 3
+      },
+      {
+        "anno_id": 4,
+        "category_type": "text_block",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "text": "The rate of a run is the pages it read divided by the seconds between the first page's start and the last page's end.",
+        "order": 4
+      },
+      {
+        "anno_id": 5,
+        "category_type": "equation_isolated",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "latex": "$$\nr = p / (t_{end} - t_{start})\n$$",
+        "order": 5
+      },
+      {
+        "anno_id": 6,
+        "category_type": "table",
+        "ignore": false,
+        "poly": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "html": "<table><tr><td>Run</td><td>Pages</td></tr><tr><td>First</td><td>40</td></tr><tr><td>Second</td><td>88</td></tr></table>",
+        "order": 6
+      }
+    ],
+    "extra": {
+      "relation": []
+    },
+    "page_info": {
+      "page_attribute": {
+        "data_source": "fixture",
+        "language": "english",
+        "layout": "single_column",
+        "special_issue": []
+      },
+      "page_no": 0,
+      "width": 827,
+      "height": 1170,
+      "image_path": "fixture_math-page.jpg"
+    }
+  }
+]
