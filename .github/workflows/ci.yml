@@ -3,8 +3,10 @@
 # own, `just hooks` in another, the worker's worst cases (`just parse-limits`)
 # in another, and the contract suite and Schemathesis twice over: against the
 # in-memory implementation in one, and against the Rust API with the worker in
-# the last. `ci-ok` stands for every job in this workflow, so it is
-# the one check from this workflow that branch protection needs.
+# another. The last builds the API's and the worker's images and checks them
+# (`just images`, `just test-images`). `ci-ok` stands for every job in this
+# workflow, so it is the one check from this workflow that branch protection
+# needs.
 #
 # Third-party actions are pinned to a commit SHA, with the release tag in a
 # comment. Bump the SHA and the comment together.
@@ -632,9 +634,75 @@ jobs:
           tail --lines=200 "$RUNNER_TEMP"/api-*.log "$RUNNER_TEMP"/worker-*.log
           docker compose --profile valkey logs --tail=50 simulator
 
+  # The two container images, built for linux/amd64 and checked: each runs as
+  # UID 10001 with a read-only root file system and no capability, the API
+  # serves once its checker has answered, and the worker passes its check at
+  # startup without a network (docs/kubernetes.md). Nothing is pushed to a
+  # registry.
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # List every test, and show what the passing ones print: the .pyc files of
+      # the checker's imports.
+      PYTEST_ADDOPTS: --verbose -rP
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: just@1.59.0
+
+      - name: Install the locked environment
+        run: uv sync --locked
+
+      # A builder that can keep its layer cache in GitHub's Actions cache. Its
+      # BuildKit, which runs privileged and makes the images, is pinned by
+      # digest; Dependabot does not bump a driver-opts value, so a new version
+      # is taken by hand.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+
+      - name: Name the images after the commit
+        run: echo "IMAGE_TAG=$(uv run --locked python scripts/images.py tag)" >> "$GITHUB_ENV"
+
+      # What `just images` builds, from the same docker-bake.hcl. An action is
+      # given the address and token of the Actions cache, and no later step is.
+      # Only main saves the cache, as with the others.
+      - name: Build the images, as just images does
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          IMAGE_GHA_CACHE: "1"
+          IMAGE_SAVE_CACHE: ${{ github.ref == 'refs/heads/main' && '1' || '' }}
+          # No build record to export or upload.
+          DOCKER_BUILD_SUMMARY: "false"
+        with:
+          # The files checked out, not the repository at its Git address.
+          source: .
+          files: docker-bake.hcl
+          set: "*.platform=linux/amd64"
+
+      - name: just test-images
+        run: just test-images
+
+      - name: just image-sizes
+        run: just image-sizes
+
+      - name: just image-check-cost
+        run: just image-check-cost
+
   ci-ok:
     if: always()
-    needs: [python, worker, rust, hooks, parse-limits, contract, contract-api]
+    needs: [python, worker, rust, hooks, parse-limits, contract, contract-api, images]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
