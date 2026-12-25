@@ -35,6 +35,7 @@ WORKDIR /build
 # The dependencies first. `uv sync --locked` reads every member of the
 # workspace, so each one's manifest is here.
 COPY pyproject.toml uv.lock ./
+COPY benchmarks/pyproject.toml benchmarks/
 COPY contract-suite/pyproject.toml contract-suite/
 COPY core/pyproject.toml core/
 COPY services/worker/pyproject.toml services/worker/

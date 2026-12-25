@@ -5,6 +5,7 @@
 !Cargo.toml
 !pyproject.toml
 !uv.lock
+!benchmarks/pyproject.toml
 !contract-suite/pyproject.toml
 !core/pyproject.toml
 !core/src
