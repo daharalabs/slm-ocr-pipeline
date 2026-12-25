@@ -43,3 +43,26 @@ The rule above stands, and the allowance for third-party images extends to one m
 - Unmodified means what it means for an engine image.
 - The image's notable contents are recorded in `NOTICE`, by digest.
 - What the project itself ships keeps the rule.
+
+## Amendment, 2026-12-25: infrastructure images, and images the project does not publish
+
+The rule above stands, with two further allowances. The owner agreed them with the [milestone 9 breakdown](../../plans/milestone-09-kubernetes.md) (owner question 2). Debian's C library cannot be avoided in the project's own images, since ONNX Runtime publishes no wheel for musl.
+
+**Infrastructure images.** The third-party images named here are allowed when each is pulled from its publisher at a pinned digest, used unmodified and never redistributed by the project, with its notable contents recorded in `NOTICE`:
+
+- the simulator
+- Valkey
+- KEDA
+- the Prometheus Operator
+- Prometheus
+- Grafana, in the kind platform only
+- CNCF Distribution's registry
+- kind's node image, and what kind installs
+
+Their copyleft may be in the base system (the C library, the shell and core tools, such as glibc, GNU tools and BusyBox) and, where this amendment names it, in the main program itself: Grafana, under the AGPL-3.0.
+
+- Unmodified means what it means for an engine image.
+- This does not cover recognisers, layout models or weights, which keep the rule as it stands.
+- An image not on the list is covered only if its copyleft is confined to its base system. Any other needs a further amendment.
+
+**The project's own images.** An image the project builds from its own Dockerfiles may use an official Debian-based base pinned by digest, as long as the project does not publish the image. Publishing is a separate decision with its own licence review. What the project adds to an image keeps the rule.
