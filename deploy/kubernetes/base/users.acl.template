@@ -1,0 +1,23 @@
+# The job store's users (C98): one for each program, each with only the commands
+# and keys it needs, on the default key prefix slm-ocr. `just kind-secrets`
+# replaces each ${user} with the SHA-256 of that user's password and leaves out
+# these lines, which an ACL file may not hold; docs/kubernetes.md says how to
+# make the file for another cluster. deploy/tests/ checks each command listed.
+#
+# api: the API (services/api/src/store/), and the reads of its metrics.
+user default off
+user api on #${api} resetchannels ~slm-ocr:job:* ~slm-ocr:jobs %R~slm-ocr:jobs:dead -@all +ping +unwatch +info +set +get +del +hset +hgetall +expire +multi +exec +xadd +xlen +xinfo|groups +xgroup|create +xpending +client|setinfo
+#
+# worker: the worker (services/worker/src/slm_ocr_worker/store.py) and what its
+# Lua scripts call.
+user worker on #${worker} resetchannels ~slm-ocr:* -@all +ping +eval +evalsha +xreadgroup +xautoclaim +xpending +xclaim +xack +xdel +xadd +xrange +xinfo|groups +xinfo|consumers +xgroup|create +xgroup|delconsumer +get +set +del +hget +hset +expire +type +client|setinfo
+#
+# keda: the scaler reads the job stream's length.
+user keda on #${keda} resetchannels %R~slm-ocr:jobs -@all +ping +xlen +client|setinfo
+#
+# probe: the server's readiness probe.
+user probe on #${probe} resetchannels -@all +ping
+#
+# inspect: operators and the tests, which read the store, the server's
+# configuration and the commands it has refused.
+user inspect on #${inspect} resetchannels %R~slm-ocr:* -@all +ping +info +exists +type +ttl +pttl +strlen +get +hget +hgetall +xlen +xrange +xrevrange +xpending +xinfo|stream +xinfo|groups +xinfo|consumers +config|get +acl|log +client|setinfo

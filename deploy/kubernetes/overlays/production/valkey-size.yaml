@@ -1,0 +1,20 @@
+# A volume of 4 x the maxmemory of 13 GiB (C97), and memory to rewrite the
+# append-only file in: about 1.85 x maxmemory, where the largest peak measured on
+# kind was 1.53 x (docs/kubernetes.md, "Measurements"). The class is the
+# cluster's to name.
+- op: add
+  path: /spec/volumeClaimTemplates/0/spec/storageClassName
+  value: replace-with-a-storage-class
+- op: add
+  path: /spec/volumeClaimTemplates/0/spec/resources
+  value:
+    requests:
+      storage: 52Gi
+- op: add
+  path: /spec/template/spec/containers/0/resources
+  value:
+    requests:
+      cpu: "1"
+      memory: 24Gi
+    limits:
+      memory: 24Gi

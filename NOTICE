@@ -92,6 +92,63 @@ allowed by the amendment of 2026-12-24 to docs/adr/0005.
 
 ---
 
+The kind cluster of `deploy/` (docs/kubernetes.md). `just kind-up` downloads
+kind v0.33.0, kubectl v1.37.0 and the release manifests of KEDA 2.21.2 and of
+the Prometheus Operator v0.96.0, each Apache License, Version 2.0, and pulls
+the images below, by digest, from their publishers into registries on the
+machine that runs it. None is included in this repository or redistributed by
+the project; they are allowed by the amendment of 2026-12-25 to docs/adr/0005.
+
+  - KEDA, Apache License, Version 2.0: ghcr.io/kedacore/keda,
+    keda-metrics-apiserver and keda-admission-webhooks, version 2.21.2:
+
+        sha256:23a924c8e5af169e337d6dd2615428b568e7512aeafb09cf292805ddd623a9f0
+        sha256:312450410c89ef0e0aa0d3f93457f6ffa474d34931da2050d45e4ff63fe7c3ca
+        sha256:6cdf87de6a64d0822bc575d6a630d77256ebc5ec64a8e4de3b3d021192ab8804
+
+    Each is one statically linked program on a distroless Debian 13 base,
+    which holds base-files, ca-certificates, media-types, netbase and tzdata.
+
+  - The Prometheus Operator and its config reloader, Apache License, Version
+    2.0: quay.io/prometheus-operator/prometheus-operator and
+    prometheus-config-reloader, version v0.96.0:
+
+        sha256:a723905fc35f36f63aad2cfbf2487d284fc0f5250ab64995581798a4750aabb0
+        sha256:02d6d5a3370df886addab82bc6c117c7b103899964e886d919a12bdd3a775a2d
+
+    Each is on Prometheus' BusyBox base, BusyBox 1.38.0 under the GNU General
+    Public License, version 2, built on amd64 and arm64 against uClibc-ng,
+    under the GNU Lesser General Public License, version 2.1.
+
+  - Prometheus, Apache License, Version 2.0: quay.io/prometheus/prometheus,
+    version v3.17.0, on the same BusyBox base:
+
+        sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438
+
+  - CNCF Distribution's registry, Apache License, Version 2.0: registry:3:
+
+        sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
+
+    Built on Alpine Linux 3.25, with BusyBox 1.38.0 and apk-tools under the
+    GNU General Public License, version 2, musl under the MIT License,
+    OpenSSL under the Apache License, Version 2.0, and ca-certificates under
+    the MPL-2.0.
+
+  - kind's node image, Apache License, Version 2.0: kindest/node:v1.37.0:
+
+        sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+    Built on Debian 13, with, among its 160 packages, GNU Bash, coreutils,
+    grep, gzip, sed, tar, findutils and iptables and nftables under the GNU
+    General Public License, and systemd under the GNU Lesser General Public
+    License. It holds containerd 2.3.4, runc 1.4.3, crictl and the CNI
+    plugins, and the images kind installs: Kubernetes v1.37.0, etcd, CoreDNS,
+    pause, kindnetd (distroless Debian, with iptables, nftables and ipset),
+    local-path-provisioner and its helper (distroless Debian, with Bash and
+    coreutils), each program under the Apache License, Version 2.0.
+
+---
+
 The local engine of `just mac-engine` (scripts/mac_engine.py), for trying the
 pipeline on a Mac. The recipe downloads it and the weights below; none of them
 is included in this repository.

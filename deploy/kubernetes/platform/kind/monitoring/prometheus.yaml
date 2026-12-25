@@ -1,0 +1,21 @@
+# One Prometheus, which selects every monitor in the cluster; the stack's
+# monitors come with task 9.6.
+apiVersion: monitoring.coreos.com/v1
+kind: Prometheus
+metadata:
+  name: slm-ocr
+spec:
+  image: quay.io/prometheus/prometheus:v3.17.0@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438
+  version: v3.17.0
+  replicas: 1
+  retention: 2h
+  serviceAccountName: prometheus
+  serviceMonitorSelector: {}
+  serviceMonitorNamespaceSelector: {}
+  podMonitorSelector: {}
+  podMonitorNamespaceSelector: {}
+  resources:
+    requests:
+      memory: 256Mi
+    limits:
+      memory: 1Gi
