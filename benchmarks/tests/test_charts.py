@@ -10,6 +10,7 @@ import re
 import shutil
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -195,6 +196,152 @@ def test_each_system_with_both_runs_is_a_point(root: Path) -> None:
     ):
         assert f"\n{command}\n" in points
     assert "fixture-throughput-64" not in points
+
+
+# A y-axis label's baseline sits this far under the tick it names.
+BASELINE = 4.5
+
+
+@dataclass(frozen=True)
+class Drawing:
+    """What a chart draws, read back against its own tick labels."""
+
+    svg: ET.Element
+    # The tick labels of each axis: the value each names, and where it stands.
+    costs: dict[float, float]
+    scores: dict[float, float]
+
+    @classmethod
+    def read(cls, svg: str) -> "Drawing":
+        root = ET.fromstring(svg)  # noqa: S314 - our own output
+        costs: dict[float, float] = {}
+        scores: dict[float, float] = {}
+        for element in root.iter(f"{SVG}text"):
+            label = "".join(element.itertext())
+            anchor = element.get("text-anchor")
+            if anchor == "middle" and label.startswith("$"):
+                costs[float(label[1:])] = float(element.attrib["x"])
+            elif anchor == "end" and label.replace(".", "").isdigit():
+                scores[float(label)] = float(element.attrib["y"]) - BASELINE
+        return cls(root, costs, scores)
+
+    def cost_at(self, x: float) -> float:
+        low, high = min(self.costs), max(self.costs)
+        return low + (high - low) * (x - self.costs[low]) / (
+            self.costs[high] - self.costs[low]
+        )
+
+    def score_at(self, y: float) -> float:
+        low, high = min(self.scores), max(self.scores)
+        return low + (high - low) * (y - self.scores[low]) / (
+            self.scores[high] - self.scores[low]
+        )
+
+    def circles(self) -> tuple[list[ET.Element], list[ET.Element]]:
+        """The markers on the plot, and those of the legend to its right."""
+        circles = list(self.svg.iter(f"{SVG}circle"))
+        edge = self.costs[max(self.costs)]
+        return (
+            [c for c in circles if float(c.attrib["cx"]) <= edge],
+            [c for c in circles if float(c.attrib["cx"]) > edge],
+        )
+
+    def filled(self, circle: ET.Element) -> bool:
+        """Whether a marker is filled with its own colour, or hollow: the card's."""
+        card = self.svg.findall(f"{SVG}rect")[0].attrib["fill"]
+        fill, stroke = circle.attrib["fill"], circle.attrib["stroke"]
+        assert fill in (stroke, card)
+        return fill == stroke
+
+    def number_beside(self, circle: ET.Element) -> str:
+        x, y = float(circle.attrib["cx"]), float(circle.attrib["cy"])
+        [label] = [
+            "".join(element.itertext())
+            for element in self.svg.iter(f"{SVG}text")
+            if element.get("font-weight") == "700"
+            and abs(float(element.attrib["x"]) - x) < 24
+            and abs(float(element.attrib["y"]) - y) < 24
+        ]
+        return label
+
+
+@pytest.mark.parametrize("which", CHARTS)
+def test_the_markers_stand_at_their_figures_on_the_axes(which: str, root: Path) -> None:
+    add(root, *EVERY_FILE)
+
+    assert draw(root) == 0
+
+    drawing = Drawing.read(chart(root, which))
+    # Cost grows to the right and the score upwards.
+    across = [drawing.costs[value] for value in sorted(drawing.costs)]
+    up = [drawing.scores[value] for value in sorted(drawing.scores)]
+    assert across == sorted(set(across))
+    assert up == sorted(set(up), reverse=True)
+
+    plotted, legend = drawing.circles()
+    assert sorted(
+        (
+            round(drawing.cost_at(float(c.attrib["cx"])), 2),
+            round(drawing.score_at(float(c.attrib["cy"])), 2),
+            drawing.filled(c),
+            drawing.number_beside(c),
+        )
+        for c in plotted
+    ) == [
+        # Ours, not saturated: hollow. The baseline, saturated: filled.
+        (2.0, 50.0, False, "2"),
+        (4.0, 40.0, True, "1"),
+    ]
+    # The legend's numbers are the plot's, and its markers are drawn alike.
+    said = words(chart(root, which))
+    assert "1  glmocr 0.0.0-fixture (baseline)" in said
+    assert "2  slm-ocr 0.0.0-fixture" in said
+    by_height = sorted(legend, key=lambda c: float(c.attrib["cy"]))
+    assert [drawing.filled(c) for c in by_height] == [True, False]
+
+
+@pytest.mark.parametrize("which", CHARTS)
+def test_the_reference_line_stands_at_the_published_figure(
+    which: str, root: Path
+) -> None:
+    add(root, *EVERY_FILE)
+
+    assert draw(root) == 0
+
+    drawing = Drawing.read(chart(root, which))
+    assert min(drawing.scores) <= 95.22 <= max(drawing.scores)
+    # The one level line across the plot in the labels' colour; the grid's
+    # lines are fainter.
+    muted = next(
+        e.attrib["fill"]
+        for e in drawing.svg.iter(f"{SVG}text")
+        if e.get("text-anchor") == "middle"
+    )
+    width = max(drawing.costs.values()) - min(drawing.costs.values())
+    [line] = [
+        e
+        for e in drawing.svg.iter(f"{SVG}line")
+        if e.attrib["stroke"] == muted
+        and e.attrib["y1"] == e.attrib["y2"]
+        and float(e.attrib["x2"]) - float(e.attrib["x1"]) >= width - 0.01
+    ]
+    assert drawing.score_at(float(line.attrib["y1"])) == pytest.approx(95.22, abs=0.01)
+
+
+def test_a_saturated_share_is_never_rounded_up_to_the_share_it_takes(
+    root: Path,
+) -> None:
+    add(root, *EVERY_FILE)
+    change(
+        root, OURS_32, put("throughput", "saturation", "share_saturated", value=0.896)
+    )
+
+    assert draw(root) == 0
+
+    for said in (words(chart(root)), chart(root), page(root)):
+        assert "not saturated" in said
+        assert "(89% of samples)" in said
+        assert "90%" not in said
 
 
 def test_a_point_whose_engine_was_not_saturated_says_so(root: Path) -> None:
