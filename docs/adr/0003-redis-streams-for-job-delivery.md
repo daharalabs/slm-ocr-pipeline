@@ -20,3 +20,12 @@ The last consequence above no longer holds. Autoscaling reads the number of jobs
 - An entry is deleted when its job is acknowledged, so the stream holds only unfinished jobs, and the subtraction is exact.
 - An entry still pending for a worker that died is not counted as waiting. Milestone 9 must see that it is reclaimed even when no worker is running.
 - How KEDA is given the figure is for milestone 9 to settle.
+
+## Second amendment, 2026-12-25: autoscaling reads the jobs unfinished
+
+The first amendment's signal no longer holds. Autoscaling reads the number of jobs unfinished: the job stream's length (`XLEN`), through KEDA's `redis-streams` trigger in its `streamLength` mode. The owner agreed this with the [milestone 9 breakdown](../../plans/milestone-09-kubernetes.md) (C100, owner question 1).
+
+- The autoscaler computes the replicas wanted from the figure, so the figure has to count every job that needs a slot. The jobs waiting fall as soon as jobs are picked up, so the scaler would remove workers that are running jobs whenever fewer jobs wait than run, not only when a worker is idle. Each such worker's job finishes if it ends within `WORKER_SHUTDOWN_TIMEOUT`, and is otherwise handed back and run again.
+- The stream holds only unfinished jobs, so its length is the jobs waiting plus those running, which is the number of slots wanted. A scale-down happens only when there are fewer unfinished jobs than workers.
+- A scale-down may still remove a busy worker rather than an idle one.
+- An entry whose job record has expired counts until a worker drops it, which a worker does at once.

@@ -58,11 +58,11 @@ A failed **region** is a failed element, never an empty success. Every published
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/numbers-dark.svg">
-  <img alt="By the numbers, each measured or counted: 99% line and branch coverage (Python: the pipeline and the contract suite, in just check); 143 MB layout runtime installed (ONNX Runtime, against 902 MB for PyTorch and transformers); 0.57–1.16 s layout detection per page (on CPU, pre-processing included, 4-vCPU CI runners); 30 deviations from the reference (each with what it does instead, and why)." src="docs/assets/numbers-light.svg" width="100%">
+  <img alt="By the numbers, each measured or counted: 99% line and branch coverage (Python: the pipeline and the contract suite, in just check); 143 MB layout runtime installed (ONNX Runtime, against 902 MB for PyTorch and transformers); 0.57–1.16 s layout detection per page (on CPU, pre-processing included, 4-vCPU CI runners); 32 deviations from the reference (each with what it does instead, and why)." src="docs/assets/numbers-light.svg" width="100%">
 </picture>
 
 <!-- gen:sources -->
-<sub>**Sources.** Coverage: `just check` on `main` at `cf8f0d6` (`v0.3.0`) plus this README's changes, on an Apple M6, macOS 27.2.1, Python 3.12.16, 2026-12-23. Install size and time per page: [ADR 0007](docs/adr/0007-layout-detection-on-onnx-runtime.md), which gives the hardware, versions and runs. Deviations: the 30 rows of [`docs/deviations.md`](docs/deviations.md).</sub>
+<sub>**Sources.** Coverage: `just check` on `main` at `cf8f0d6` (`v0.3.0`) plus this README's changes, on an Apple M6, macOS 27.2.1, Python 3.12.16, 2026-12-23. Install size and time per page: [ADR 0007](docs/adr/0007-layout-detection-on-onnx-runtime.md), which gives the hardware, versions and runs. Deviations: the 32 rows of [`docs/deviations.md`](docs/deviations.md).</sub>
 <!-- /gen:sources -->
 
 ---

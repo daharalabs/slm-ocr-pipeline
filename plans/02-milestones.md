@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Version | v1.2 — 2026-12-24 (optional Mac smoke test added to milestone 4's scope) |
+| Version | v1.3 — 2026-12-25 (milestone 9 scales the worker on the jobs unfinished and takes the default-deny network policies from milestone 12) |
 | Order agreed | 2026-11-16 (decision D29 defines "done"); two tracks agreed 2026-12-23 |
 
 The order keeps GPU spend late and produces measured results early. Each milestone is a shippable increment and ends with a tagged release.
@@ -113,7 +113,7 @@ Terms in **bold** are defined in `GLOSSARY.md`. "Ref. week" is the reference cou
 
 **Goal.** Scale from zero and back, proven without a GPU.
 
-**Scope.** Kustomize base and overlays; KEDA scaling the worker on the jobs waiting (the job stream's length less its pending entries) and the engine on a signal that exists at zero replicas; metrics scraping configured; fake GPUs on kind so scheduling, taints and tolerations are exercised; the simulator as engine; non-root containers, probes, pinned images, Redis with persistence and authentication.
+**Scope.** Kustomize base and overlays; KEDA scaling the worker on the jobs unfinished (the job stream's length) and the engine on a signal that exists at zero replicas; metrics scraping configured; fake GPUs on kind so scheduling, taints and tolerations are exercised; the simulator as engine; non-root containers, probes, pinned images, Redis with persistence and authentication; default-deny network policies.
 
 **Exit evidence.** A CI job on kind that submits jobs to an idle cluster and asserts replicas go 0 → N → 0 with every job completed; dashboards committed.
 
@@ -141,7 +141,7 @@ Terms in **bold** are defined in `GLOSSARY.md`. "Ref. week" is the reference cou
 
 **Goal.** A safe perimeter and an agent-facing interface.
 
-**Scope.** Envoy Gateway with API keys and rate limiting; default-deny network policies; the stdio MCP tool `parse_document`, confined to a workspace folder, with size and type checks and a timeout that tolerates a cold start.
+**Scope.** Envoy Gateway with API keys and rate limiting; the gateway's own network-policy rules, which narrow the API's ingress to the gateway; the stdio MCP tool `parse_document`, confined to a workspace folder, with size and type checks and a timeout that tolerates a cold start.
 
 **Exit evidence.** CI shows unauthenticated and over-limit calls rejected; an agent parses a local file through the tool against each target.
 
