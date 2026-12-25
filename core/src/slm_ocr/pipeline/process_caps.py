@@ -1,16 +1,24 @@
 """How a process that handles a **document** caps itself before it reads it.
 
 The **checker** (``check_document``) and the worker's **parse process** both do,
-so that no document can take more of the host than a cap, and a crash leaves no
-copy of it in a core dump.
+so that no document can take more of the host than a cap, a crash leaves no
+copy of it in a core dump and, on Linux, a kernel that runs out of memory kills
+this process before the one that started it.
 """
 
+import contextlib
 import ctypes
 import signal
 import sys
+from pathlib import Path
 
 # PR_SET_DUMPABLE of <linux/prctl.h>.
 _PR_SET_DUMPABLE = 4
+
+# The score by which the kernel chooses what to kill when memory runs out, and
+# the most it can be: above any that a container's processes are given.
+_OOM_SCORE_ADJ = Path("/proc/self/oom_score_adj")
+_OOM_SCORE = 1000
 
 
 def prctl(option: int, value: int) -> None:
@@ -18,6 +26,17 @@ def prctl(option: int, value: int) -> None:
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.prctl(option, value, 0, 0, 0) != 0:
         raise OSError(ctypes.get_errno(), f"prctl({option}, {value}) failed")
+
+
+def _raise_oom_score() -> None:
+    """Have the kernel kill this process first when its container is at its
+    memory limit, so that the API or the worker that started it goes on (C103).
+
+    A defence in depth: a system that refuses it is no reason to refuse the
+    document.
+    """
+    with contextlib.suppress(OSError):
+        _OOM_SCORE_ADJ.write_text(str(_OOM_SCORE))
 
 
 def _make_undumpable() -> None:
@@ -33,7 +52,8 @@ def _make_undumpable() -> None:
 def cap(cpu_seconds: int, address_space: int) -> None:
     """Cap what this process may use, for the rest of its life: core files at
     size 0, its CPU time at ``cpu_seconds`` and, on Linux, its address space at
-    ``address_space`` bytes, and no core dump at all.
+    ``address_space`` bytes, no core dump at all, and itself the first the kernel
+    kills for want of memory.
 
     No limit is raised over one the process already has.
     """
@@ -62,5 +82,8 @@ def cap(cpu_seconds: int, address_space: int) -> None:
     signal.signal(signal.SIGXCPU, signal.SIG_DFL)
     lower(resource.RLIMIT_CPU, cpu_seconds, margin=1)
     if sys.platform == "linux":
+        # Before the process is made undumpable, after which its files in /proc
+        # are root's, and the score no longer its own to write.
+        _raise_oom_score()
         _make_undumpable()
         lower(resource.RLIMIT_AS, address_space)  # macOS refuses this cap.

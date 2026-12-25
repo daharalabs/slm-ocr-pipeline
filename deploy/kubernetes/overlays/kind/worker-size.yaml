@@ -1,0 +1,18 @@
+# kind's workers (C103): production's limit, above the largest parse measured
+# (2,050 MiB resident) and the worker's own process, and a smaller request.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+spec:
+  template:
+    spec:
+      containers:
+        - name: worker
+          imagePullPolicy: Never
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              memory: 3Gi

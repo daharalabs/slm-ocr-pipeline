@@ -16,7 +16,7 @@ from kind_support import (
     read_pod,
     wait_until,
 )
-from slm_kube import NAMESPACE, cluster, registries
+from slm_kube import NAMESPACE, cluster, manifests, registries
 
 pytestmark = pytest.mark.kubernetes
 
@@ -127,15 +127,21 @@ def test_every_running_pod_runs_the_digest_its_manifest_names() -> None:
         for container in [*spec.get("initContainers", []), *spec["containers"]]:
             image, _, digest = container["image"].partition("@")
             if not digest:
-                # Only kind's own pods, whose images are in its node image.
-                assert namespace in ("kube-system", "local-path-storage"), image
+                # kind's own pods, whose images are in its node image, and the
+                # project's, loaded into the cluster and never pulled.
+                if image.partition(":")[0] in manifests.PROJECT_IMAGES:
+                    assert container["imagePullPolicy"] == "Never", image
+                else:
+                    assert namespace in ("kube-system", "local-path-storage"), image
                 continue
             found = statuses[container["name"]]["imageID"]
             assert found.endswith(f"@{digest}"), (namespace, image, found)
             checked.add(container["name"])
-    # The job store, KEDA's three, the operator, Prometheus and its reloaders.
+    # The job store, the engine, KEDA's three, the operator, Prometheus and its
+    # reloaders.
     assert {
         "valkey",
+        "engine",
         "keda-operator",
         "keda-metrics-apiserver",
         "keda-admission-webhooks",

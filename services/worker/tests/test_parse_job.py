@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from engine_server_support import Answer, Asked, engine_server, reads
-from slm_ocr.pipeline import layout_onnx
+from slm_ocr.pipeline import layout_onnx, process_caps
 from slm_ocr.pipeline.documents import PageImage
 from slm_ocr.pipeline.layout import Region
 from slm_ocr.pipeline.report import ParseReport
@@ -60,6 +60,17 @@ def kernel(monkeypatch: pytest.MonkeyPatch) -> Kernel:
     monkeypatch.setattr(resource, "getrlimit", get)
     monkeypatch.setattr(resource, "setrlimit", record)
     return asked
+
+
+@pytest.fixture(autouse=True)
+def oom_score_adj(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Where a parse process that runs in this process writes its out-of-memory
+    score, in the place of this process's own, which could not be lowered
+    again."""
+    path = tmp_path / "oom_score_adj"
+    path.write_text("0")
+    monkeypatch.setattr(process_caps, "_OOM_SCORE_ADJ", path)
+    return path
 
 
 @pytest.fixture(autouse=True)
@@ -205,6 +216,27 @@ def test_it_caps_itself_before_it_reads(
     # PR_SET_DUMPABLE to 0.
     assert kernel.prctl == [(4, 0)]
     assert capped == [3]
+
+
+def test_on_linux_it_raises_its_oom_score_before_it_reads(
+    kernel: Kernel,
+    oom_score_adj: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsysbinary: pytest.CaptureFixture[bytes],
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    at_the_read: list[str] = []
+
+    class Watched(io.BytesIO):
+        def read(self, size: int | None = -1) -> bytes:
+            at_the_read.append(oom_score_adj.read_text())
+            return super().read(size)
+
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(Watched(b"text")))
+
+    parse_job.main([])
+
+    assert at_the_read == ["1000"]
 
 
 def test_the_default_caps_are_the_worker_s_defaults(
