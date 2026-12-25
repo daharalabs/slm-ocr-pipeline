@@ -1722,6 +1722,7 @@ dependencies = [
     { name = "modal" },
     { name = "pydantic" },
     { name = "slm-ocr" },
+    { name = "slm-ocr-worker" },
 ]
 
 [package.metadata]
@@ -1730,6 +1731,7 @@ requires-dist = [
     { name = "modal", specifier = ">=1.7.1,<1.8" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "slm-ocr", editable = "core" },
+    { name = "slm-ocr-worker", editable = "services/worker" },
 ]
 
 [[package]]

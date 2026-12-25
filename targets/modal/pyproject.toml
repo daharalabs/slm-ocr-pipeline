@@ -15,6 +15,8 @@ dependencies = [
     # The ledger's format.
     "pydantic>=2.14.4",
     "slm-ocr",
+    # The parse process and its `Parser` (C178).
+    "slm-ocr-worker",
 ]
 classifiers = [
   "Private :: Do Not Upload",
@@ -26,3 +28,4 @@ build-backend = "uv_build"
 
 [tool.uv.sources]
 slm-ocr = { workspace = true }
+slm-ocr-worker = { workspace = true }
