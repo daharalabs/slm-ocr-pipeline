@@ -32,6 +32,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Literal, cast
 
@@ -252,9 +253,12 @@ def parse_chunk(
     chunk: Sequence[pages.Page],
     writer: Writer,
     skip_labels: frozenset[str],
+    count_failed: Callable[[int], None] = lambda failed: None,
 ) -> Chunk:
     """Stage the pages of ``chunk``, run the SDK's command over them, keep its
-    log and judge each page."""
+    log and judge each page. ``count_failed`` is given the chunk's failed
+    requests before any page is judged, so that they are kept though one cannot
+    be."""
     staging = sdk.directory / "staging"
     output = sdk.directory / "output"
     for directory in (staging, output):
@@ -273,6 +277,7 @@ def parse_chunk(
     writer.write_log(said, log_path)
 
     read = _read_log(said, len(chunk))
+    count_failed(read.failed_requests.total())
     judged = [_judge(index, output, read, skip_labels) for index in range(len(chunk))]
     return Chunk(
         number,
@@ -376,12 +381,15 @@ class _Driving:
 
     def _chunk(self, chunk: Sequence[tuple[pages.Page, str]]) -> str | None:
         ran = parse_chunk(
-            self.sdk, [page for page, _ in chunk], self.writer, self.skip_labels
+            self.sdk,
+            [page for page, _ in chunk],
+            self.writer,
+            self.skip_labels,
+            partial(self.run.count_failed_requests, self.configuration_sha256),
         )
         self.seconds += ran.seconds
         done, judged = ran.done, ran.judged
         output, log_path, number = ran.output, ran.log_path, ran.number
-        self.run.count_failed_requests(self.configuration_sha256, ran.failed_requests)
         finished = 0
         unfinished: list[tuple[pages.Page, str, Judged]] = []
         for (page, input_hash), found in zip(chunk, judged, strict=True):
