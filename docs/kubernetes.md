@@ -1,10 +1,10 @@
 # The Kubernetes target
 
-The Kubernetes **target** is the Rust [API](api.md), the [worker](worker.md), an **engine** and the [job store](job-store.md), deployed with Kustomize from [`deploy/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/): on a [kind](https://kind.sigs.k8s.io) cluster here and in CI, with a **simulator** as its engine and fake GPUs, and in a production shape that is checked but not applied. The [milestone 9 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-09-kubernetes.md) sets out how it is deployed and scaled. In place are [the two images](#the-images) the project builds, the cluster, its platform, the [job store](#the-job-store) on it and [the API, the worker and the engine](#the-workloads), scaled by hand; autoscaling and scraping follow in that milestone. Terms in **bold** are defined in [`GLOSSARY.md`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/GLOSSARY.md).
+The Kubernetes **target** is the Rust [API](api.md), the [worker](worker.md), an **engine** and the [job store](job-store.md), deployed with Kustomize from [`deploy/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/): on a [kind](https://kind.sigs.k8s.io) cluster here and in CI, with a **simulator** as its engine and fake GPUs, and in a production shape that is checked but not applied. The [milestone 9 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-09-kubernetes.md) sets out how it is deployed and scaled. In place are [the two images](#the-images) the project builds, the cluster, its platform, the [job store](#the-job-store) on it, [the API, the worker and the engine](#the-workloads) and [their autoscaling](#scaling) from zero; scraping and more than one engine follow in that milestone. Terms in **bold** are defined in [`GLOSSARY.md`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/GLOSSARY.md).
 
 | Path | What it holds |
 |---|---|
-| [`deploy/kubernetes/base/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/base/) | What every cluster gets: the API, the worker, the engine and the job store, their Services and configuration, and the job store's [users](#users). No namespace, no Secrets' values and no sizes that differ by cluster. |
+| [`deploy/kubernetes/base/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/base/) | What every cluster gets: the API, the worker, the engine and the job store, their Services and configuration, their [ScaledObjects](#scaling) and the job store's [users](#users). No namespace, no Secrets' values and no sizes that differ by cluster. |
 | [`deploy/kubernetes/overlays/kind/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/overlays/kind/) | The namespace `slm-ocr`, sizes that fit a laptop's Docker, the images built here named by their tag, and Secrets generated from files that git ignores. |
 | [`deploy/kubernetes/overlays/production/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/overlays/production/) | Production sizes, a storage class and image registry to fill in, and Secrets named but made by the operator. |
 | [`deploy/kubernetes/platform/kind/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/platform/kind/) | What the kind cluster runs beneath the stack: KEDA, the Prometheus Operator and one Prometheus. |
@@ -65,7 +65,7 @@ just kind-down      # delete the cluster; --all deletes the registry too
 
 `just kind-up` writes the cluster's kubeconfig to a file of its own, so that your current context is left as it is, and prints the `export KUBECONFIG=…` that points `kubectl` at it. `just kind-deploy` stops, naming `just kind-secrets`, when the files are missing or out of date. It builds the two images as [`just images`](#building-them) does, loads them into the CPU node with `kind load docker-image`, writes their tag, the commit's, into the kind overlay (in `image-tag/`, which git ignores) and applies it, and waits for every workload to be ready. The overlay names them with `imagePullPolicy: Never`, so that an image that was not loaded fails at once instead of being pulled. A tree with changes is built under the same `-dirty` tag each time, so the API and the worker are then restarted to run what was built.
 
-Submit a document through a port forwarded to the API:
+An idle cluster runs no worker and no engine: [KEDA starts them](#scaling) when a job is submitted. Submit a document through a port forwarded to the API:
 
 ```sh
 kubectl port-forward --namespace slm-ocr service/api 8080:8080   # in one terminal
@@ -91,8 +91,8 @@ The registries keep what they hold in volumes, so that a machine fetches each im
 | Workload | Image | Replicas | Node | Reached by |
 |---|---|---|---|---|
 | `api` | [`slm-ocr-api`](#the-images) | Fixed by the overlay: kind 1, production 2 | CPU pool | Service `api:8080`, and `api-metrics:8082` for [its metrics](api.md#metrics) |
-| `worker` | [`slm-ocr-worker`](#the-images) | No `replicas` field: scaled by hand until autoscaling | CPU pool | No Service: it reads the job stream |
-| `engine` | The [simulator](simulator.md), as [`compose.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/compose.yaml) pins it | No `replicas` field | GPU pool, one `nvidia.com/gpu` each | Service `engine:8000` |
+| `worker` | [`slm-ocr-worker`](#the-images) | No `replicas` field: [KEDA's](#scaling), from 0 to kind 2, production 20 | CPU pool | No Service: it reads the job stream |
+| `engine` | The [simulator](simulator.md), as [`compose.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/compose.yaml) pins it | No `replicas` field: [KEDA's](#scaling), 0 or 1 until scaling on its queue | GPU pool, one `nvidia.com/gpu` each | Service `engine:8000` |
 | `valkey` | Valkey ([the job store](#the-job-store)) | 1 | CPU pool | Service `valkey:6379` |
 
 Applying the manifests again leaves the replicas of the worker and the engine as they are, so that a deployment does not undo what scales them.
@@ -146,6 +146,41 @@ Memory is limited, from [measurements](worker.md#what-a-parse-takes), and CPU is
 
 Each runs as its image's user, never root, with every capability dropped, no privilege escalation, the `RuntimeDefault` seccomp profile, a read-only root file system and no service account token; none needs a writable `/tmp`. The programs have their [job store users](#users) alone, from Secrets, and the parse process and the checker are never given the job store's URL. Nothing yet stops another pod from reaching the engine, whose `/admin/config` takes no credentials, or the programs' other ports: the network policies follow in this milestone.
 
+## Scaling
+
+KEDA scales the worker and the engine from zero and back, on the job stream: the `ScaledObject`s of [`base/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/base/), with each overlay's maximum, polling and cool-down. The API is not autoscaled.
+
+Both read `XLEN` of `slm-ocr:jobs`, the number of jobs unfinished: an entry is deleted only when its job ends, so the length counts the jobs waiting and those a worker holds, a dead worker's and a handed-back one among them ([ADR 0003](adr/0003-redis-streams-for-job-delivery.md#second-amendment-2026-12-25-autoscaling-reads-the-jobs-unfinished)). The scaler therefore keeps a worker for every job that needs one, and allows none only when the stream is empty. It signs in as the job store's [user `keda`](#users), which may send `PING` and read that length and nothing else, with the Secret `keda-redis` through a `TriggerAuthentication`.
+
+| | `worker` | `engine` |
+|---|---|---|
+| Replicas wanted | One for each job, up to the maximum (`streamLength` is `WORKER_MAX_JOBS`, 1) | 1 while any job is unfinished (formula `(jobs ?? 1) > 0 ? 1 : 0`) |
+| Minimum | 0 | 0 |
+| Maximum, kind and production | 2 and 20 | 2 and 4, the GPUs of the cluster's pool |
+| Polling, kind and production | 5 s and 30 s | the same |
+| Cool-down before zero | 30 s and 300 s | the same |
+| Scale-down window | 0 s and 300 s | the same |
+| While the job store cannot be read | The replicas stay | The replicas stay |
+
+**Up.** KEDA polls the stream, and on the first job it takes a Deployment from none to one replica. Beyond one, the HorizontalPodAutoscaler that KEDA makes (`keda-hpa-worker`, `keda-hpa-engine`) asks for one worker for each unfinished job, at the controller manager's interval, 15 s by default. A job submitted to an idle cluster waits for the engine and a worker to start: a worker whose engine is not ready takes nothing, so the job waits in the stream rather than failing.
+
+**Down.** The HPA lowers the workers as the jobs end, down to one; KEDA takes the last one, and the engine, to none once the stream has been empty for the cool-down. A scale-down may remove a worker that has a job running, since Kubernetes does not know which one is busy. It lets the attempt run for up to `WORKER_SHUTDOWN_TIMEOUT` and then hands the job back, not counted, to another worker: nothing is lost, but a job longer than that is run again from the start. An operator can choose which pod goes first with the annotation `controller.kubernetes.io/pod-deletion-cost`.
+
+**One engine for now.** The engine's formula asks for one engine however long the stream is; `XLEN` can pass the API's limit on unfinished jobs by the submissions in progress, so a plain target of that limit would ask for two. A second trigger, on the requests waiting at the engine, adds engines later in this milestone.
+
+**When the job store cannot be read**, the replicas stay as they are, a busy worker and its engine among them, and scaling goes on once it is back. Each `ScaledObject` sets a `fallback` of one replica: a failing trigger never counts as a reason to scale to zero. With `replicas: 0`, KEDA 2.21.2 would take a target whose trigger fails to none after the cool-down, busy or not.
+
+**To scale by hand**, pause KEDA for the object, which removes its HPA and leaves the replicas to you:
+
+```sh
+kubectl annotate --namespace slm-ocr scaledobject/worker autoscaling.keda.sh/paused=true
+kubectl annotate --namespace slm-ocr scaledobject/worker autoscaling.keda.sh/paused-   # resume
+```
+
+`just kind-measure` pauses both at no replicas while it measures, since the entries it writes count as jobs.
+
+**Namespace.** KEDA runs in a namespace of its own, so each trigger's address names the stack's: each overlay writes its namespace into it.
+
 ## The job store
 
 [Valkey](adr/0008-valkey-for-the-job-store.md), the image [`compose.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/compose.yaml) pins, unmodified, as a StatefulSet of one replica behind the Service `valkey:6379`, with a volume claim at `/data`. It runs as UID 999 with a read-only root file system, started as `valkey-server` with [its configuration](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/base/valkey.conf) from a ConfigMap. It stays one server: the [job store's scripts](job-store.md#what-a-worker-does) span keys that Redis Cluster would split, and a replica with failover is not part of this milestone.
@@ -162,7 +197,7 @@ The default user is off. Each program has a user of its own, with only the comma
 |---|---|---|
 | `api` | The [API](api.md) | Write and read jobs, add to the job stream, read the dead-letter stream and `INFO` |
 | `worker` | The [worker](worker.md) | What its [scripts and loop](job-store.md#what-a-worker-does) call, on every key of the prefix |
-| `keda` | The autoscaler | `PING` and the job stream's length |
+| `keda` | [KEDA](#scaling) | `PING` and the job stream's length |
 | `probe` | The readiness probe | `PING` |
 | `inspect` | Operators and the tests | Read the store, the server's configuration and the commands it refused (`ACL LOG`), and clear that record (`ACL LOG RESET`) |
 

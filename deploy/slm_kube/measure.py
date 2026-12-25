@@ -11,8 +11,8 @@
   documents overwritten while it rewrites. The claim must hold the volume's peak
   (C97), and the run fails if it does not.
 
-It empties the job store before and after, and stops the workers while it
-measures.
+It empties the job store before and after, and pauses KEDA's scaling, with no
+worker or engine, while it measures.
 """
 
 import json
@@ -27,7 +27,15 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from slm_kube import NAMESPACE, OVERLAYS, cluster, kind_secrets, manifests, tools
+from slm_kube import (
+    NAMESPACE,
+    OVERLAYS,
+    cluster,
+    kind_secrets,
+    manifests,
+    scaling,
+    tools,
+)
 
 BENCH = "job-store-bench"
 # Submissions per setting and document size, in two rounds of alternating order.
@@ -168,31 +176,21 @@ def _empty() -> None:
 
 @contextmanager
 def workers_stopped() -> Generator[None]:
-    """No worker while the job store is measured, so that none takes the
-    entries the measurement counts; their replicas are put back after.
-
-    For 9.5: the measurement's entries count in ``XLEN``, so KEDA would scale
-    the workers up again; the worker's ``ScaledObject`` has to be paused for as
-    long as this block runs."""
-    worker = ["deployment/worker", "--namespace", NAMESPACE]
-    replicas = cluster.kubectl(
-        "get", *worker, "--output", "jsonpath={.spec.replicas}"
-    ).stdout
-    try:
-        cluster.kubectl("scale", *worker, "--replicas=0")
+    """No worker while the job store is measured, so that none takes the entries
+    the measurement counts. Those entries count in ``XLEN``, which KEDA scales
+    on, so its scaling is paused at no replicas, the engine's too."""
+    with scaling.paused(replicas=0):
         cluster.kubectl(
             "wait",
             "pod",
             "--namespace",
             NAMESPACE,
             "--selector",
-            "app.kubernetes.io/name=worker",
+            "app.kubernetes.io/name in (worker, engine)",
             "--for=delete",
             "--timeout=120s",
         )
         yield
-    finally:
-        cluster.kubectl("scale", *worker, f"--replicas={replicas}")
 
 
 def _configuration() -> tuple[str, str]:

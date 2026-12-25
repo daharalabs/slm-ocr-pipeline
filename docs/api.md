@@ -122,7 +122,7 @@ The labels' values:
 
 The job store's gauges are [read when the scrape comes](job-store.md#what-the-metrics-read), in one round trip that has 1 s, over connections kept for this, so that a scrape takes none from the requests. A read that fails leaves out its gauges and no others, and `slm_ocr_api_job_store_up` is 0; with a server that does not answer, all of them are left out. The log says why, at most once a minute. The counts are read one after the other while workers run, so they can differ by what happened in between.
 
-Each replica of the API reads the same job store, so take the `max` of these gauges over replicas, not their `sum`. The API's own counts are added up as usual. The API always has a replica, so the queue shows here when no worker runs; the scaler of milestone 9 reads the job store itself, not these.
+Each replica of the API reads the same job store, so take the `max` of these gauges over replicas, not their `sum`. The API's own counts are added up as usual. The API always has a replica, so the queue shows here when no worker runs; the [autoscaler](kubernetes.md#scaling) reads the job store itself, not these.
 
 ## Configuration
 

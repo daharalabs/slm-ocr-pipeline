@@ -1,0 +1,30 @@
+# KEDA scales the worker from zero on the job stream (C100), whose length is the
+# jobs unfinished: the jobs waiting and those a worker holds, a dead worker's or
+# a handed-back one among them. The overlays set the maximum, the polling and the
+# cool-down, and put their namespace in the address: KEDA runs in another one.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker
+spec:
+  scaleTargetRef:
+    name: worker
+  minReplicaCount: 0
+  # While the job store cannot be read, the workers stay as they are. replicas
+  # has to be above 0: with 0, KEDA scales a target whose trigger is failing to
+  # zero after the cool-down, busy workers among them.
+  fallback:
+    failureThreshold: 3
+    replicas: 1
+    behavior: currentReplicas
+  triggers:
+    # With no consumerGroup, XLEN.
+    - type: redis-streams
+      name: jobs
+      metadata:
+        address: valkey.namespace.svc.cluster.local:6379
+        stream: slm-ocr:jobs
+        # The jobs one worker takes at once, WORKER_MAX_JOBS.
+        streamLength: "1"
+      authenticationRef:
+        name: keda-redis

@@ -1,0 +1,15 @@
+# kind's scaler (C100): two workers at most, on the CPU node, and short polling
+# and cool-down, so that scaling to zero and back takes under a minute.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker
+spec:
+  maxReplicaCount: 2
+  pollingInterval: 5
+  cooldownPeriod: 30
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 0

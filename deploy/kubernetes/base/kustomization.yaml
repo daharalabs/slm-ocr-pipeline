@@ -11,6 +11,9 @@ resources:
   - worker.yaml
   - engine.yaml
   - engine-service.yaml
+  - keda-authentication.yaml
+  - worker-scaledobject.yaml
+  - engine-scaledobject.yaml
 configMapGenerator:
   - name: valkey-config
     files:

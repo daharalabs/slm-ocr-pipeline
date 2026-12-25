@@ -1,10 +1,10 @@
 """The API, the worker and the engine on kind (task 9.4 of
 ``plans/milestone-09-kubernetes.md``). Run with ``just kind-test``, after
-``just kind-up``, ``just kind-secrets`` and ``just kind-deploy``. Until
-autoscaling, a test that wants more than one worker or engine scales by hand.
+``just kind-up``, ``just kind-secrets`` and ``just kind-deploy``. KEDA's
+scaling is paused while they run, so that each sets the replicas it needs by
+hand (``test_kind_scaling.py`` tests the scaling).
 
-Every test ends by checking that the job store refused neither the API's user
-nor the worker's (C98).
+Every test ends by checking that the job store refused no program's user (C98).
 """
 
 import functools
@@ -16,18 +16,30 @@ import time
 from collections.abc import Generator, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime
-from io import BytesIO
 from typing import Any
 
 import httpx
 import pytest
-from pypdf import PdfReader, PdfWriter
 
+from kind_jobs import (
+    api_client,
+    drained,
+    finished_job,
+    four_pages,
+    holder,
+    log_lines,
+    logged,
+    one_pod,
+    pod_of,
+    seconds,
+    submit,
+    two_pages,
+)
 from kind_support import (
     IN,
     Pending,
     apply,
-    assert_neither_program_was_refused,
+    assert_no_program_was_refused,
     following,
     get,
     in_pod,
@@ -49,36 +61,26 @@ from slm_ocr_contract.suite.documents import MULTIPART, document_part, multipart
 
 pytestmark = pytest.mark.kubernetes
 
-DOCUMENTS = ROOT / "contracts" / "examples" / "documents"
 SUITE = ROOT / "contract-suite" / "src" / "slm_ocr_contract" / "suite"
 # The UID each program runs as (C104).
 USERS = {"api": 10001, "worker": 10001, "engine": 65532, "valkey": 999}
 
 
 @pytest.fixture(scope="module", autouse=True)
-def one_of_each() -> None:
-    """One API, one worker and one engine, ready, as the overlay deploys them."""
+def one_of_each(scaled_by_hand: None) -> None:
+    """One API, one worker and one engine, ready."""
     for app in ("api", "worker", "engine"):
         scale(f"deployment/{app}", 1)
 
 
 @pytest.fixture(autouse=True)
 def refused_nothing() -> Iterator[None]:
-    """No job is left over from the test before, and the job store refuses
-    neither program during this one."""
-    wait_until("the job stream to be empty", _drained, 600)
+    """No job is left over from the test before, and the job store refuses no
+    program during this one."""
+    wait_until("the job stream to be empty", drained, 600)
     reset_refusals()
     yield
-    assert_neither_program_was_refused()
-
-
-def _drained() -> bool | None:
-    return True if unfinished() == (0, 0) else None
-
-
-def _one_pod(app: str) -> str:
-    [found] = pods(app)
-    return found["metadata"]["name"]
+    assert_no_program_was_refused()
 
 
 def _read_pod(name: str) -> Any:
@@ -109,73 +111,11 @@ def _rolled_out(app: str) -> None:
     wait_until(f"the old pods of {app} to be gone", only_the_new, 120)
 
 
-@contextmanager
-def _api() -> Generator[httpx.Client]:
-    """A client of the API, through its Service."""
-    with (
-        port_forward("service/api", 8080) as url,
-        httpx.Client(base_url=url, timeout=120) as client,
-    ):
-        yield client
-
-
-def _submit(client: httpx.Client, document: bytes) -> str:
-    response = client.post("/v1/jobs", files={"document": ("document", document)})
-    assert response.status_code == 202, response.text
-    return response.json()["job_id"]
-
-
-def _finished(client: httpx.Client, job_id: str, timeout: float = 180) -> Any:
-    def finished() -> Any:
-        job = client.get(f"/v1/jobs/{job_id}").json()
-        return job if job["status"] in ("succeeded", "partial", "failed") else None
-
-    return wait_until(f"job {job_id} to finish", finished, timeout)
-
-
-def _seconds(job: Any) -> float:
-    """How long the job ran, from the times of its record."""
-    started, finished = (
-        datetime.fromisoformat(job[name]) for name in ("started_at", "finished_at")
-    )
-    return (finished - started).total_seconds()
-
-
-def _two_pages() -> bytes:
-    return (DOCUMENTS / "two-page-text.pdf").read_bytes()
-
-
-def _four_pages() -> bytes:
-    """The two pages of text twice: 20 requests to the slowed engine, which takes
-    two at once, so 15 s or more, and a result of about 1.6 MiB, within the 2 MiB
-    that the kind workers keep (the simulator echoes each image back)."""
-    pages = PdfReader(BytesIO(_two_pages())).pages
-    writer = PdfWriter()
-    for _ in range(2):
-        for page in pages:
-            writer.add_page(page)
-    written = BytesIO()
-    writer.write(written)
-    return written.getvalue()
-
-
-def _log_lines(text: str) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in text.splitlines() if line.startswith("{")]
-
-
-def _logged(text: str, message: str, job_id: str) -> list[dict[str, Any]]:
-    return [
-        line
-        for line in _log_lines(text)
-        if line.get("message") == message and line.get("job_id") == job_id
-    ]
-
-
 # The contract, as the client of a cluster sees it.
 
 
 def test_the_contract_suite_passes_against_the_api_in_the_cluster() -> None:
-    worker = _one_pod("worker")
+    worker = one_pod("worker")
     with port_forward("service/api", 8080) as url:
         began = time.monotonic()
         ran = subprocess.run(  # noqa: S603 - this interpreter, on the suite
@@ -201,17 +141,19 @@ def test_the_contract_suite_passes_against_the_api_in_the_cluster() -> None:
         )
     print(ran.stdout[-20_000:])
     assert ran.returncode == 0, ran.stderr
-    wait_until("the worker to finish the suite's jobs", _drained, 600)
+    wait_until("the worker to finish the suite's jobs", drained, 600)
     print(f"the suite, and its jobs, took {time.monotonic() - began:.0f} s")
     assert unfinished() == (0, 0)
     # The suite's PDF of 500 pages, which the API accepts, fails at once.
-    lines = _log_lines(kubectl("logs", worker, IN).stdout)
+    lines = log_lines(kubectl("logs", worker, IN).stdout)
     assert [line for line in lines if line.get("code") == "too_many_pages"]
 
 
 def test_no_process_is_left_a_zombie() -> None:
-    with _api() as client:
-        assert _finished(client, _submit(client, _two_pages()))["status"] == "succeeded"
+    with api_client() as client:
+        assert (
+            finished_job(client, submit(client, two_pages()))["status"] == "succeeded"
+        )
     zombies = (
         "import pathlib\n"
         "print([p.parent.name for p in pathlib.Path('/proc').glob('[0-9]*/stat') "
@@ -219,7 +161,7 @@ def test_no_process_is_left_a_zombie() -> None:
     )
     # The worker waits for every parse process, the API for every checker.
     for app in ("worker", "api"):
-        assert in_pod(_one_pod(app), zombies).strip() == "[]", app
+        assert in_pod(one_pod(app), zombies).strip() == "[]", app
 
 
 # Where the pods run, and as whom.
@@ -406,7 +348,7 @@ def _pod_readiness(name: str, ready: bool) -> bool | None:
 
 
 def test_readiness_follows_the_engine_and_the_job_store() -> None:
-    worker, api = _one_pod("worker"), _one_pod("api")
+    worker, api = one_pod("worker"), one_pod("api")
     assert _readyz(worker) == "200 OK"
 
     scale("deployment/engine", 0)
@@ -421,7 +363,7 @@ def test_readiness_follows_the_engine_and_the_job_store() -> None:
     assert _readyz(worker) == "200 OK"
 
     # A restart of the job store forgets what it refused, so it is asked before.
-    assert_neither_program_was_refused()
+    assert_no_program_was_refused()
     with port_forward(f"pod/{api}", 8080) as url, httpx.Client(base_url=url) as client:
 
         def answers(status: int) -> bool | None:
@@ -493,21 +435,6 @@ def two_workers() -> Iterator[None]:
         yield
 
 
-def _holder() -> Pending:
-    """The one job's entry, once a worker holds it."""
-
-    def held() -> Pending | None:
-        entries = pending_entries()
-        return entries[0] if entries else None
-
-    return wait_until("a worker to take the job", held, 60, every=0.1)
-
-
-def _pod_of(consumer: str) -> str:
-    """The pod of a worker's consumer name, ``<hostname>-<pid>-<8 hex>``."""
-    return consumer.rsplit("-", 2)[0]
-
-
 @contextmanager
 def _sampling_the_job_stream() -> Generator[list[Pending]]:
     """The entries pending, read every second while the block runs."""
@@ -534,18 +461,18 @@ def _at(line: dict[str, Any]) -> datetime:
 
 @pytest.mark.usefixtures("two_workers")
 def test_a_deleted_worker_hands_a_long_job_back_and_the_other_finishes_it() -> None:
-    with _api() as client:
-        alone = _finished(client, _submit(client, _four_pages()))
+    with api_client() as client:
+        alone = finished_job(client, submit(client, four_pages()))
         assert alone["status"] == "succeeded", alone
-        took = _seconds(alone)
+        took = seconds(alone)
         print(f"the job of four pages took {took:.1f} s by itself")
         # Longer than the 5 s of WORKER_SHUTDOWN_TIMEOUT by far.
         assert took >= 15
-        wait_until("the job stream to be empty", _drained)
+        wait_until("the job stream to be empty", drained)
 
         workers = [p["metadata"]["name"] for p in pods("worker")]
-        job_id = _submit(client, _four_pages())
-        busy = _pod_of(_holder().consumer)
+        job_id = submit(client, four_pages())
+        busy = pod_of(holder().consumer)
         [other] = [name for name in workers if name != busy]
         with (
             _sampling_the_job_stream() as samples,
@@ -561,7 +488,7 @@ def test_a_deleted_worker_hands_a_long_job_back_and_the_other_finishes_it() -> N
                 kubectl("delete", "pod", busy, IN, "--wait=false")
                 wait_until("the deleted pod to be gone", lambda: _is_gone(busy), 60)
                 gone = time.monotonic() - deleted
-                finished = _finished(client, job_id)
+                finished = finished_job(client, job_id)
             finally:
                 kubectl("uncordon", cluster.cpu_node())
             log.to_its_end()
@@ -573,19 +500,19 @@ def test_a_deleted_worker_hands_a_long_job_back_and_the_other_finishes_it() -> N
     assert gone < 40
     [stopping] = [
         line
-        for line in _log_lines(log())
+        for line in log_lines(log())
         if line["message"] == "stopping: no more jobs are taken"
     ]
-    [handed] = _logged(log(), "the job was handed back", job_id)
+    [handed] = logged(log(), "the job was handed back", job_id)
     waited = (_at(handed) - _at(stopping)).total_seconds()
     print(f"the job was handed back {waited:.1f} s after the signal")
     assert 5 <= waited < 8
     assert 'slm_ocr_worker_attempts_ended_total{ending="handed_back"} 1.0' in heard()
-    assert not _logged(log(), "the job is succeeded", job_id)
+    assert not logged(log(), "the job is succeeded", job_id)
     # Never a second delivery counted, and the other worker's in the end.
     assert max(sample.deliveries for sample in samples) == 1
-    assert _pod_of(samples[-1].consumer) == other
-    assert _logged(kubectl("logs", other, IN).stdout, "the job is succeeded", job_id)
+    assert pod_of(samples[-1].consumer) == other
+    assert logged(kubectl("logs", other, IN).stdout, "the job is succeeded", job_id)
 
 
 def test_a_deleted_worker_finishes_a_job_shorter_than_its_shutdown() -> None:
@@ -596,7 +523,7 @@ def test_a_deleted_worker_finishes_a_job_shorter_than_its_shutdown() -> None:
     with (
         _patched("worker", environment={"WORKER_SHUTDOWN_TIMEOUT": "25"}),
         _workers(2),
-        _api() as client,
+        api_client() as client,
     ):
         first, second = (p["metadata"]["name"] for p in pods("worker"))
         with (
@@ -604,19 +531,19 @@ def test_a_deleted_worker_finishes_a_job_shorter_than_its_shutdown() -> None:
             following("logs", "--follow", first, IN) as first_log,
             following("logs", "--follow", second, IN) as second_log,
         ):
-            job_id = _submit(client, _two_pages())
-            busy = _pod_of(_holder().consumer)
+            job_id = submit(client, two_pages())
+            busy = pod_of(holder().consumer)
             kubectl("delete", "pod", busy, IN, "--wait=false")
-            finished = _finished(client, job_id)
+            finished = finished_job(client, job_id)
             wait_until("the deleted pod to be gone", lambda: _is_gone(busy), 60)
             followed = {first: first_log, second: second_log}[busy]
             followed.to_its_end()
 
     assert finished["status"] == "succeeded"
-    print(f"the job took {_seconds(finished):.1f} s")
-    assert _seconds(finished) >= 7
+    print(f"the job took {seconds(finished):.1f} s")
+    assert seconds(finished) >= 7
     log = followed()
-    lines = _log_lines(log)
+    lines = log_lines(log)
     [stopping] = [
         at
         for at, line in enumerate(lines)
@@ -629,12 +556,12 @@ def test_a_deleted_worker_finishes_a_job_shorter_than_its_shutdown() -> None:
     ]
     # The job was still running when the signal came, and this worker ended it.
     assert stopping < succeeded
-    assert not _logged(log, "the job was handed back", job_id)
+    assert not logged(log, "the job was handed back", job_id)
 
 
 def test_deleting_the_api_lets_a_submission_in_flight_finish() -> None:
-    api = _one_pod("api")
-    body = multipart(document_part(_two_pages()))
+    api = one_pod("api")
+    body = multipart(document_part(two_pages()))
     size = len(body) // 10 + 1
     sending = threading.Event()
 
@@ -672,12 +599,12 @@ def test_deleting_the_api_lets_a_submission_in_flight_finish() -> None:
     assert answer.status_code == 202, answer.text
     # Past the preStop's 5 s, so the signal came while the body was arriving.
     assert took > 6
-    messages = [line["message"] for line in _log_lines(log())]
+    messages = [line["message"] for line in log_lines(log())]
     assert "stopped" in messages
     assert "requests were still open at the drain deadline" not in messages
     _rolled_out("api")
-    with _api() as client:
-        assert _finished(client, answer.json()["job_id"])["status"] == "succeeded"
+    with api_client() as client:
+        assert finished_job(client, answer.json()["job_id"])["status"] == "succeeded"
 
 
 # Out of memory.
@@ -703,20 +630,20 @@ def _limited(app: str, memory: str, request: str, **environment: str) -> Generat
     """The one pod of ``app``, patched to a limit of ``memory``; undone after."""
     resources = {"requests": {"memory": request}, "limits": {"memory": memory}}
     with _patched(app, resources=resources, environment=environment):
-        yield _one_pod(app)
+        yield one_pod(app)
 
 
 def test_over_its_memory_limit_a_worker_loses_its_parse_process_alone() -> None:
     with (
         _limited("worker", "1280Mi", "512Mi", WORKER_CLAIM_IDLE="30") as worker,
-        _api() as client,
+        api_client() as client,
     ):
-        job_id = _submit(client, _large())
+        job_id = submit(client, _large())
         try:
             left = "the attempt failed, and the job is left to be taken back"
 
             def attempted() -> dict[str, Any] | None:
-                found = _logged(kubectl("logs", worker, IN).stdout, left, job_id)
+                found = logged(kubectl("logs", worker, IN).stdout, left, job_id)
                 return found[0] if found else None
 
             line = wait_until("the parse process to be killed", attempted, 120)

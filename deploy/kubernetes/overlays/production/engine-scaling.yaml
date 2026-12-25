@@ -1,0 +1,16 @@
+# Production's scaler (C101): a GPU pool of 4 GPUs, one engine on each. Set
+# maxReplicaCount to the GPUs of the cluster's pool, so that the scaler never
+# asks for an engine that cannot be placed.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: engine
+spec:
+  maxReplicaCount: 4
+  pollingInterval: 30
+  cooldownPeriod: 300
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 300

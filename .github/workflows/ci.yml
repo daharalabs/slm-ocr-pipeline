@@ -902,6 +902,8 @@ jobs:
           kubectl="$(ls "$HOME"/.cache/slm-ocr/tools/kubectl-*)"
           "$kubectl" get nodes -o wide
           "$kubectl" get pods --all-namespaces -o wide
+          "$kubectl" get scaledobjects,hpa --namespace slm-ocr -o wide
+          "$kubectl" describe scaledobjects --namespace slm-ocr
           "$kubectl" get events --all-namespaces --sort-by=.lastTimestamp
           for pod in $("$kubectl" get pods --all-namespaces \
             -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {end}'); do

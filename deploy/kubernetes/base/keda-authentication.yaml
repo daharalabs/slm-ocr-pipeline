@@ -1,0 +1,14 @@
+# How KEDA signs in to the job store: the user keda, which may read the job
+# stream's length (C98).
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: keda-redis
+spec:
+  secretTargetRef:
+    - parameter: username
+      name: keda-redis
+      key: username
+    - parameter: password
+      name: keda-redis
+      key: password

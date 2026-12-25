@@ -280,12 +280,13 @@ def reset_refusals() -> None:
     assert inspect("ACL LOG RESET") == ["OK"]
 
 
-def assert_neither_program_was_refused() -> None:
-    """``ACL LOG`` holds no refusal of the API's or the worker's commands, as it
-    would of a command their users lack (C98)."""
+def assert_no_program_was_refused() -> None:
+    """``ACL LOG`` holds no refusal of the API's, the worker's or the scaler's
+    commands, as it would of a command their users lack (C98)."""
     lines = inspect("ACL LOG 128")
     refused = {lines[at + 1] for at, line in enumerate(lines) if line == "username"} & {
         "api",
         "worker",
+        "keda",
     }
     assert not refused, "\n".join(lines)

@@ -13,3 +13,5 @@ PLATFORM = DEPLOY / "kubernetes" / "platform" / "kind"
 CLUSTER = "slm-ocr"
 CONTEXT = f"kind-{CLUSTER}"
 NAMESPACE = "slm-ocr"
+# The Deployments KEDA scales, each with a ScaledObject of its own name.
+SCALED = ("worker", "engine")
