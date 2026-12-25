@@ -7,7 +7,6 @@ The official scorer is run by ``test_omnidocbench_scorer.py``.
 
 import json
 import shutil
-import subprocess
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -25,6 +24,17 @@ from engine_server_support import Answer, Asked, engine_server, reads
 from hub_support import REVISION, manifest_of
 from large_documents import png_chunk
 from omnidocbench_support import FIXTURE, page_names
+from runner_support import (
+    MODAL_ENGINE,
+    PROXY_VALUE,
+    SIMULATOR_ENGINE,
+    commit_more,
+    committed_tree,
+    engine_file,
+    every_page_reads,
+    head,
+    variables,
+)
 from slm_ocr.pipeline import cli as slm_ocr_cli
 from slm_ocr.pipeline.documents import (
     DocumentConfig,
@@ -39,65 +49,7 @@ from slm_ocr_bench.pages import Page, RunDirectory
 from slm_ocr_bench.results import FormulaRenders, RenderCounts, ResultFile
 from slm_ocr_bench.scorer_environment import ScoringError
 
-MODEL = "test/recogniser"
-PROXY_VALUE = "Bearer a-made-up-value-of-the-proxy"
-
-SIMULATOR_ENGINE: dict[str, Any] = {
-    "kind": "simulator",
-    "engine": "llm-d-inference-sim",
-    "version": "v1.1.0",
-    "served_name": MODEL,
-}
-
-MODAL_ENGINE: dict[str, Any] = {
-    "kind": "modal",
-    "engine": "vllm",
-    "version": "0.0.0",
-    "image_digest": "sha256:" + "1" * 64,
-    "recogniser": {"repository": "example/recogniser", "revision": "2" * 40},
-    "served_name": MODEL,
-    "app": "example-app",
-    "function": "serve",
-    "gpu": "L4",
-    "max_containers": 1,
-}
-
 _SCHEMA: Validator = Draft202012Validator(json.loads(SCHEMA_PATH.read_text("utf-8")))
-
-
-def _git(repository: Path, *arguments: str) -> None:
-    identity = ["-c", "user.name=t", "-c", "user.email=t@example.test"]
-    subprocess.run(  # noqa: S603 - fixed arguments, no shell
-        ["git", "-C", str(repository), *identity, *arguments],  # noqa: S607
-        check=True,
-        capture_output=True,
-    )
-
-
-@pytest.fixture
-def repository(tmp_path: Path) -> Path:
-    """A committed tree standing in for this repository's."""
-    directory = tmp_path / "repository"
-    directory.mkdir()
-    _git(directory, "init", "--initial-branch=main")
-    (directory / "code.py").write_text("1\n")
-    _git(directory, "add", "code.py")
-    _git(directory, "commit", "-m", "one")
-    return directory
-
-
-def commit_more(repository: Path) -> None:
-    (repository / "code.py").write_text("2\n")
-    _git(repository, "commit", "-am", "two")
-
-
-def head(repository: Path) -> str:
-    return subprocess.run(  # noqa: S603 - fixed arguments, no shell
-        ["git", "-C", str(repository), "rev-parse", "HEAD"],  # noqa: S607
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
 
 
 @dataclass
@@ -136,26 +88,6 @@ class StandInScorer:
             formula_renders=self.renders,
         )
         return Scored(answer, "a stand-in", None)
-
-
-def every_page_reads(number: int, asked: Asked) -> Answer:
-    return reads("What the page says.")
-
-
-def variables(url: str, **more: str) -> dict[str, str]:
-    return {
-        "SLM_OCR_ENGINE_URL": url,
-        "SLM_OCR_MODEL": MODEL,
-        "SLM_OCR_PROFILE": "glm-ocr",
-        "SLM_OCR_SHAPE": "single-stage",
-        **more,
-    }
-
-
-def engine_file(tmp_path: Path, engine: dict[str, Any]) -> Path:
-    path = tmp_path / "engine.json"
-    path.write_text(json.dumps(engine))
-    return path
 
 
 @dataclass
@@ -442,12 +374,7 @@ def test_scoring_a_run_that_was_never_made_is_refused(harness: Harness) -> None:
 
 
 def test_scoring_a_run_with_a_page_still_to_retry_is_refused(tmp_path: Path) -> None:
-    repository = tmp_path / "repository"
-    repository.mkdir()
-    _git(repository, "init", "--initial-branch=main")
-    (repository / "code.py").write_text("1\n")
-    _git(repository, "add", "code.py")
-    _git(repository, "commit", "-m", "one")
+    repository = committed_tree(tmp_path / "repository")
 
     def second_fails(number: int, asked: Asked) -> Answer:
         return (400, {}, "no") if number == 1 else reads("Read.")

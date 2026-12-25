@@ -129,7 +129,7 @@ A change to the scoring code, or to the formula metric, needs no engine time: th
 uv run --locked slm-ocr-bench score --run-id <run id>
 ```
 
-`score` parses nothing and asks no engine. It takes `--dataset`, `--no-cdm`, `--workers`, `--results` and `--runs` as above, scores every page the run was asked to parse, and refuses a run with a page that is not final, a prediction that changed, or a dataset other than the one parsed. Its result file keeps the parsed commit, configuration, engine and client as the system's, records the commit it was scored at as `harness_commit`, and takes the elapsed time from the parsing alone. It has the same name as the run's earlier result file and replaces it.
+`score` parses nothing and asks no engine. The run says which benchmark it parsed, so the command is the same for [olmOCR-bench](#running-olmocr-bench). It takes `--dataset`, `--results` and `--runs` as above, and, for an OmniDocBench run, `--no-cdm` and `--workers`; scores every page the run was asked to parse, and refuses a run with a page that is not final, a prediction that changed, or a dataset other than the one parsed. Its result file keeps the parsed commit, configuration, engine and client as the system's, records the commit it was scored at as `harness_commit`, and takes the elapsed time from the parsing alone. It has the same name as the run's earlier result file and replaces it.
 
 ### Paid runs
 
@@ -181,6 +181,68 @@ The scorer runs only to measure, in its own environment, and nothing the project
 
 The image for CDM carries, beside Python's packages, TeX Live 2025, ImageMagick 7.1.1 and Ghostscript 9.55 (AGPL-3.0).
 
-### The fixtures
+### The fixtures of OmniDocBench
 
 [`benchmarks/tests/fixtures/omnidocbench/`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/tests/fixtures/omnidocbench/OmniDocBench.json) holds two pages in OmniDocBench's format, with formulas and tables, made by [`make_omnidocbench_fixture.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/scripts/make_omnidocbench_fixture.py) from the project's own pages; nothing is copied from the dataset. CI's `benchmarks` job runs them through the official scorer (`just test-scorers`): predictions written from the ground truth score a text edit distance of 0 and table TEDS of 100, and a run of the pipeline against the simulator writes a result file.
+
+## Running olmOCR-bench
+
+`slm-ocr-bench olmocrbench` parses olmOCR-bench's PDFs with this project's **pipeline** at 200 DPI (the pipeline's default, and the only resolution it accepts), has the official scorer score the predictions, and writes a result file under the benchmark's name, `olmocr-bench`. It is configured and run as [OmniDocBench is](#running-omnidocbench): the same `SLM_OCR_*` variables and engine file, a tree without uncommitted changes, and the same [rules for resuming](#resuming-and-which-outcomes-are-final) and for [paid runs](#paid-runs).
+
+```
+just bench-fetch olmocrbench
+just bench-envs
+just bench-chromium
+just bench-run olmocrbench slm-ocr --engine engine.json
+```
+
+The benchmark's math tests render equations in a headless Chromium, which `just bench-chromium` downloads once; on Linux it also needs the system libraries that `playwright install-deps chromium` installs. Before anything is parsed, the harness asks the scorer whether it can score the selected tests here: a missing browser is refused then, not after the engine has been paid for.
+
+| Option | What it does |
+|---|---|
+| `--category NAME` | Runs one category's PDFs and tests, a subset; repeat it for more. The categories are the dataset's JSONL files, without `.jsonl`: `arxiv_math`, `headers_footers`, `long_tiny_text`, `multi_column`, `old_scans`, `old_scans_math` and `table_tests` |
+| `--page NAME` | Runs one PDF, such as `tables/x.pdf`, a subset |
+| `--run-id`, `--reparse`, `--limit`, `--documents-at-once`, `--wait-ready`, `--dataset`, `--results`, `--runs` | As for [OmniDocBench](#running-omnidocbench) |
+
+A subset gives the scorer only its own PDFs and their tests, is marked as a subset in the result file, and is never compared with a published figure.
+
+Each PDF's prediction is what `slm-ocr parse` writes of it, at `<folder>/<stem>_pg1_repeat1.md` in the run directory's predictions, which is where the scorer looks. To score a run again, parsing nothing, use [`slm-ocr-bench score --run-id <run id>`](#scoring-a-run-again). The run directory's `scoring/bench/` holds what was scored, in the layout the scorer's own command takes.
+
+### The score
+
+The figures are the scorer's own, as percentages:
+
+- **Overall**: the unweighted mean of the pass rates of the benchmark's test files, with the baseline tests (which check that a page's output is not empty, not endlessly repeated and in the expected character sets) counted as one more. It is not the share of all tests that pass.
+- **Categories**: each file's pass rate, and the baseline's.
+- **The mean without `headers_footers`**, labelled `overall_without_headers_footers`, beside the overall: the same mean with that category left out. It is the form of GLM-OCR's published figure; its card states no benchmark version and no scorer commit.
+- **The 95 % interval** of the overall, from the scorer's bootstrap: 1,000 samples, resampled within each category, with NumPy seeded with 0 and the tests in a fixed order, so that the same predictions give the same interval. The result file records the seed.
+- **Test types**: the pass rate of each type of test.
+- For each PDF: its tests, how many passed, and whether it passed the baseline tests.
+
+At the pinned commit the scorer computes its score inside its command's `main()` and only prints it, so the project's [driver](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/envs/olmocrbench/driver.py) does what `main()` does, calling the scorer's own loader, tests, evaluation and bootstrap. A test on the fixture, whose categories differ in size, holds its figures to those that `python -m olmocr.bench.benchmark` prints for the same predictions.
+
+### The scorer and its pins
+
+| Part | Pin |
+|---|---|
+| Benchmark | olmOCR-bench, at the dataset revision above |
+| Scorer | [`allenai/olmocr`](https://github.com/allenai/olmocr/tree/f7cfe4c22098b154c76b6ec950d1c0a464eecf8d) at `f7cfe4c22098b154c76b6ec950d1c0a464eecf8d` (2026-03-25), not the PyPI release 0.4.27, whose scorer is older and cannot score one category alone |
+| Environment | [`benchmarks/envs/olmocrbench`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/envs/olmocrbench/pyproject.toml): a uv project of its own, Python 3.12, `olmocr[bench]` with NumPy, which the scorer imports and the extra does not list; its dependencies are unpinned, so they are resolved as of 2026-03-27 and fixed by `uv.lock` |
+| Browser for the math tests | `chromium-headless-shell` 145.0.7632.6 (revision 1208), which the lock's Playwright 1.58.0 fixes; each result file records it |
+
+### Licences of the measuring tools
+
+The scorer is under Apache-2.0 and runs only to measure ([ADR 0005](adr/0005-licence-and-terms-constraints.md), sixth amendment). Its dependencies, as installed by the lock:
+
+| Licence | Packages |
+|---|---|
+| Apache-2.0 code with data under CC BY-SA 4.0 | `wordfreq` |
+| MPL-2.0 (some with MIT or Apache-2.0) | `certifi`, `orjson`, `tqdm` |
+| Apache-2.0 (some with MIT, BSD or CNRI-Python) | `bleach`, `boto3`, `botocore`, `cached_path`, `cryptography`, `distro`, `ftfy`, `google-api-core`, `google-auth`, `google-cloud-core`, `google-cloud-storage`, `google-crc32c`, `google-genai`, `google-resumable-media`, `googleapis-common-protos`, `hf-xet`, `huggingface_hub`, `importlib_metadata`, `lingua-language-detector`, `mistralai`, `msgpack`, `openai`, `opentelemetry-api`, `opentelemetry-semantic-conventions`, `packaging`, `playwright`, `proto-plus`, `python-dateutil`, `regex`, `requests`, `s3transfer`, `sequence_align`, `tenacity`, `tinyhost`, `tornado` |
+| MIT, BSD, ISC, PSF or HPND | the others, among them `anthropic`, `beautifulsoup4`, `fuzzysearch`, `lxml`, `markdownify`, `numpy`, `pillow`, `pypdf`, `pypdfium2` and `RapidFuzz` |
+
+The scorer's package bundles KaTeX (MIT). Playwright carries a Node.js runtime (MIT), and the Chromium it downloads is under BSD-3-Clause and the licences of its parts. Several of these packages are clients of hosted services that the `bench` extra installs for other tools of olmOCR; scoring calls none of them.
+
+### The fixtures of olmOCR-bench
+
+[`benchmarks/tests/fixtures/olmocrbench/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/benchmarks/tests/fixtures/olmocrbench) holds three single-page PDFs and tests in the benchmark's JSONL format, in three categories of four, three and two tests, made by [`make_olmocrbench_fixture.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/scripts/make_olmocrbench_fixture.py) from the project's own pages; nothing is copied from the dataset. CI's `benchmarks` job runs them through the official scorer. None of them is a math test, so CI downloads no browser, and the math tests are first run when the benchmark's own are.

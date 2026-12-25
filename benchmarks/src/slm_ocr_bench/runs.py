@@ -668,6 +668,15 @@ def parsed_of(run: pages.RunDirectory) -> Parsed:
     return _read_parsed(run, hashes[0])
 
 
+def benchmark_of(run_id: str, runs: Path | None, repository: Path) -> str | None:
+    """The benchmark whose pages the run ``run_id`` parsed, or ``None`` if the
+    run directory does not say."""
+    try:
+        return parsed_of(run_directory(run_id, runs, repository)).dataset.name
+    except RunError:
+        return None
+
+
 def score_again(
     arguments: ScoreArguments,
     *,
