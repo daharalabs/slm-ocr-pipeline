@@ -1,4 +1,4 @@
-# kind's engine, the simulator. It holds about 32 MiB for each request in flight
+# kind's engine, the simulator. It holds about 32 MB for each request in flight
 # or waiting, and two workers have up to 64: the largest peak measured was
 # 2,129 MiB (docs/simulator.md, "Memory"). GOMEMLIMIT, Go's soft limit, is 80% of
 # the container's, so that garbage is collected before the kernel has to act.

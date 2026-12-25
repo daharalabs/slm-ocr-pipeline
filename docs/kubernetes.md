@@ -129,7 +129,7 @@ Memory is limited, from [measurements](worker.md#what-a-parse-takes), and CPU is
 
 - **The worker's limit** is above the largest resident peak measured for a parse, 2,050 MiB, and the worker's own process, for one job at a time (`WORKER_MAX_JOBS` 1). `WORKER_JOB_MEMORY` caps the parse process's address space, which is not what the limit counts.
 - **The API's limit** holds `API_MAX_CHECKS` checks of up to 1.75 GiB each and `API_MAX_SUBMISSIONS` submissions of about 25 MiB each ([submitting a document](api.md#submitting-a-document)): kind 2 and 8, production 4 and 16. `API_MAX_CHECKS` is always set, never left to the node's CPUs.
-- **The engine's limit** is for the [simulator](simulator.md#memory), which holds about 32 MiB for each request in flight or waiting: kind's two workers have up to 64, and the largest peak measured was 2,129 MiB. Production's is calculated from that for about six busy workers to each engine. `GOMEMLIMIT` is 80% of each. No figure is set for a real engine; its memory is set with its container.
+- **The engine's limit** is for the [simulator](simulator.md#memory), which holds about 32 MB for each request in flight or waiting: kind's two workers have up to 64, and the largest peak measured was 2,129 MiB. Production's is calculated from that for about six busy workers to each engine. `GOMEMLIMIT` is 80% of each. No figure is set for a real engine; its memory is set with its container.
 - The API is not autoscaled: its own limits bound its work, and its replicas are part of [the job store's arithmetic](#sizing).
 
 ### Out of memory
