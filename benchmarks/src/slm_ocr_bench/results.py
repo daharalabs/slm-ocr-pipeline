@@ -20,14 +20,16 @@ import platform
 import re
 import tempfile
 from collections.abc import Mapping
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Literal, Self, cast
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     JsonValue,
@@ -40,15 +42,61 @@ from slm_ocr.pipeline.documents import MAX_DOCUMENT_BYTES
 
 SCHEMA_VERSION = "1.0.0"
 
+
+# The models read what the schema accepts, and nothing else.
+
+
+def _whole_number(value: object) -> object:
+    # JSON has one kind of number, and JSON Schema calls 2.0 an integer.
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+# The forms the schema's patterns give. Pydantic would also read "20270105" as a
+# time, and "0" as a day.
+_TIMESTAMP = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?"
+    r"(Z|[+-][0-9]{2}:[0-9]{2})"
+)
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def _written_time(value: object, info: ValidationInfo) -> object:
+    if info.mode == "json" and isinstance(value, str):
+        if not _TIMESTAMP.fullmatch(value):
+            raise ValueError("write a time as RFC 3339 does, with Z or an offset")
+        return datetime.fromisoformat(value)
+    return value
+
+
+def _written_date(value: object, info: ValidationInfo) -> object:
+    if info.mode == "json" and isinstance(value, str):
+        if not _DATE.fullmatch(value):
+            raise ValueError("write a date as YYYY-MM-DD")
+        return date.fromisoformat(value)
+    return value
+
+
+def _finite(value: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    # JSON has no NaN and no Infinity, and allow_inf_nan does not reach inside
+    # a JsonValue.
+    json.dumps(value, allow_nan=False)
+    return value
+
+
 _Slug = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")]
 _Text = Annotated[str, Field(min_length=1)]
 _Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 _Commit = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 _ImageDigest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
-_Count = Annotated[int, Field(ge=0)]
-_PositiveCount = Annotated[int, Field(ge=1)]
+_Integer = Annotated[int, BeforeValidator(_whole_number)]
+_Count = Annotated[_Integer, Field(ge=0)]
+_PositiveCount = Annotated[_Integer, Field(ge=1)]
 _Amount = Annotated[float, Field(ge=0)]
-_Configuration = dict[str, JsonValue]
+_Timestamp = Annotated[AwareDatetime, BeforeValidator(_written_time)]
+_Date = Annotated[date, BeforeValidator(_written_date)]
+_Configuration = Annotated[dict[str, JsonValue], AfterValidator(_finite)]
 
 
 def _is_none(value: object) -> bool:
@@ -91,8 +139,8 @@ class Run(_Part):
     harness_commit: _Commit
     """This repository's commit the run was made from, whatever system ran: a
     baseline's figures depend on its driver and settings too."""
-    started_at: AwareDatetime
-    ended_at: AwareDatetime
+    started_at: _Timestamp
+    ended_at: _Timestamp
     diagnostic: _Text | None = _optional()
 
 
@@ -199,7 +247,7 @@ class Interval(_Part):
     high: float
     level: Annotated[float, Field(gt=0, lt=1)]
     resamples: _PositiveCount | None = _optional()
-    seed: int | None = _optional()
+    seed: _Integer | None = _optional()
 
 
 class Score(_Part):
@@ -247,7 +295,7 @@ class Failures(_Part):
 
 class LargePage(_Part):
     name: _Text
-    bytes: Annotated[int, Field(gt=MAX_DOCUMENT_BYTES)]
+    bytes: Annotated[_Integer, Field(gt=MAX_DOCUMENT_BYTES)]
 
 
 class Window(_Part):
@@ -302,7 +350,7 @@ class EngineCost(_Part):
 
     gpu: _Text
     prices_source: _Text
-    prices_checked: date
+    prices_checked: _Date
     usd_per_second_at_requests: _Amount
     usd_per_second_at_limits: _Amount
     usd_per_1000_pages_at_requests: _Amount

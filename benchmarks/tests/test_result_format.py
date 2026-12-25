@@ -100,6 +100,9 @@ OPTIONAL = {
     "benchmark.version",
     "benchmark.scorer.image_digest",
     "client.processor",
+    "run.diagnostic",
+    "scores.overall.interval.resamples",
+    "scores.overall.interval.seed",
     "system.layout_model_revision",
     "scores.overall",
     "scores.overall.interval",
@@ -202,6 +205,16 @@ def _set(*path: str) -> Callable[[object], Change]:
         _set("run", "commands")([]),
         _set("run", "started_at")("yesterday"),
         _set("run", "started_at")("2027-01-05T10:00:00"),
+        _set("run", "started_at")("1"),
+        _set("run", "started_at")("20270105"),
+        _set("run", "started_at")("2027-01-05T10:00Z"),
+        _set("run", "ended_at")("2027-01-05T10:00:00+0100"),
+        _set("run", "ended_at")("2027-01-05 10:00:00Z"),
+        _set("run", "id")("0a1b2c3d\n"),
+        _set("system", "name")("slm-ocr\n"),
+        _set("system", "commit")("2" * 40 + "\n"),
+        _set("engine", "image_digest")("sha256:" + "1" * 64 + "\n"),
+        _set("predictions_sha256")("3" * 64 + "\n"),
         _set("benchmark", "name")("../outside"),
         _set("system", "name")("a/b"),
         _set("system", "kind")("other"),
@@ -246,3 +259,34 @@ def test_every_run_names_the_commit_of_this_repository_that_ran_it(
     del document["run"]["harness_commit"]
 
     refused_by_both(document, schema)
+
+
+def test_a_whole_number_written_with_a_point_is_an_integer_to_both(
+    accuracy_run: Run, schema: Validator
+) -> None:
+    # JSON has one kind of number, and the schema cannot tell 2.0 from 2.
+    accuracy_run["benchmark"]["page_set"]["pages"] = 2.0
+
+    assert schema.is_valid(accuracy_run)
+    result = ResultFile.model_validate_json(json.dumps(accuracy_run))
+    assert result.benchmark.page_set.pages == 2
+    assert type(result.benchmark.page_set.pages) is int
+
+
+@pytest.mark.parametrize("day", ["0", "2027-13-01", "2026-12-23\n"])
+def test_a_date_is_written_as_year_month_and_day(
+    day: str, throughput_run: Run, schema: Validator
+) -> None:
+    throughput_run["engine_cost"]["prices_checked"] = day
+
+    refused_by_both(throughput_run, schema)
+
+
+def test_a_time_with_an_offset_is_read_by_both(
+    accuracy_run: Run, schema: Validator
+) -> None:
+    accuracy_run["run"]["started_at"] = "2027-01-05T10:00:00.5+05:30"
+
+    assert schema.is_valid(accuracy_run)
+    result = ResultFile.model_validate_json(json.dumps(accuracy_run))
+    assert result.run.started_at.isoformat() == "2027-01-05T10:00:00.500000+05:30"

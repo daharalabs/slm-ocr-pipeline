@@ -12,7 +12,7 @@ results/
   <benchmark>/<system>/<YYYY-MM-DD>-<run id>.json    one run each
 ```
 
-The day is the one the run started on, in the time zone of its `started_at`. `just check` validates every file that matches `results/<benchmark>/<system>/*.json`, and fails on one that does not validate, whose engine is not `modal`, or that does not sit where its own contents say. So no figure from the simulator or from a laptop can be committed as a result.
+The day is the one the run started on, in the time zone of its `started_at`. `just check` reads every file that matches `results/<benchmark>/<system>/*.json` against both the schema and the models, and fails on one that either refuses, whose engine is not `modal`, or that does not sit where its own contents say. So no figure from the simulator or from a laptop can be committed as a result.
 
 ## The format
 

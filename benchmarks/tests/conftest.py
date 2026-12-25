@@ -79,7 +79,7 @@ def accuracy_run() -> dict[str, Any]:
     """An accuracy run of the pipeline, with every part such a run has."""
     return {
         "schema_version": "1.0.0",
-        "run": _run("accuracy"),
+        "run": {**_run("accuracy"), "diagnostic": "made up"},
         "benchmark": _benchmark(scorer=True),
         "system": {
             "kind": "pipeline",
@@ -98,7 +98,13 @@ def accuracy_run() -> dict[str, Any]:
         "scores": {
             "overall": {
                 "value": 1.0,
-                "interval": {"low": 0.5, "high": 1.5, "level": 0.95},
+                "interval": {
+                    "low": 0.5,
+                    "high": 1.5,
+                    "level": 0.95,
+                    "resamples": 1000,
+                    "seed": 7,
+                },
             },
             "metrics": {"table_teds": {"value": 2.0}},
             "categories": {"tables": {"value": 3.0}},

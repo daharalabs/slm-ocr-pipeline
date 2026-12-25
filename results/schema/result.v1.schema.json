@@ -73,20 +73,28 @@
     "slug": {
       "description": "A name that is also a folder's name.",
       "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+      "not": { "pattern": "\\n" }
     },
     "text": { "type": "string", "minLength": 1 },
-    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "not": { "pattern": "\\n" } },
     "commit": {
       "description": "A Git commit, or a repository revision on the Hugging Face Hub.",
       "type": "string",
-      "pattern": "^[0-9a-f]{40}$"
+      "pattern": "^[0-9a-f]{40}$",
+      "not": { "pattern": "\\n" }
     },
-    "image_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "image_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "not": { "pattern": "\\n" } },
     "count": { "type": "integer", "minimum": 0 },
     "positive_count": { "type": "integer", "minimum": 1 },
     "amount": { "type": "number", "minimum": 0 },
-    "timestamp": { "type": "string", "format": "date-time" },
+    "timestamp": {
+      "description": "An RFC 3339 date-time with Z or an offset.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$",
+      "not": { "pattern": "\\n" }
+    },
     "configuration": {
       "description": "A tool's effective configuration. The writer leaves out every key that names a header, a key, a token or a URL.",
       "type": "object"
@@ -99,7 +107,8 @@
         "id": {
           "description": "With the day the run started, the file's name.",
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+          "not": { "pattern": "\\n" }
         },
         "kind": { "enum": ["accuracy", "throughput"] },
         "commands": {
@@ -517,7 +526,7 @@
       "properties": {
         "gpu": { "$ref": "#/$defs/text" },
         "prices_source": { "$ref": "#/$defs/text" },
-        "prices_checked": { "type": "string", "format": "date" },
+        "prices_checked": { "type": "string", "format": "date", "not": { "pattern": "\\n" } },
         "usd_per_second_at_requests": { "$ref": "#/$defs/amount" },
         "usd_per_second_at_limits": { "$ref": "#/$defs/amount" },
         "usd_per_1000_pages_at_requests": { "$ref": "#/$defs/amount" },
