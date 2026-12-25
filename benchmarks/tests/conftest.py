@@ -291,6 +291,8 @@ def throughput_run() -> dict[str, Any]:
             "layout_seconds": 4.0,
             "saturation": {
                 "samples": 248,
+                "expected_samples": 248,
+                "share_at_stated_concurrency": 1.0,
                 "max_num_seqs": 64,
                 "share_saturated": 1.0,
                 "saturated": True,

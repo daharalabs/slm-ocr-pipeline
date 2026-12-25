@@ -463,9 +463,28 @@
       "description": "The engine's running and waiting requests, sampled over the window.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["samples", "max_num_seqs", "share_saturated", "saturated", "running", "waiting"],
+      "required": [
+        "samples",
+        "expected_samples",
+        "share_at_stated_concurrency",
+        "max_num_seqs",
+        "share_saturated",
+        "saturated",
+        "running",
+        "waiting"
+      ],
       "properties": {
         "samples": { "$ref": "#/$defs/positive_count" },
+        "expected_samples": {
+          "description": "What one sample every interval would have given over the window. Fewer in samples means that reads were slow.",
+          "$ref": "#/$defs/count"
+        },
+        "share_at_stated_concurrency": {
+          "description": "The share of the samples in which as many requests were at the engine, running and waiting, as the system keeps in flight at most: the concurrency or max_workers.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
         "max_num_seqs": { "$ref": "#/$defs/positive_count" },
         "share_saturated": {
           "description": "The share of the samples in which a request was waiting or the running count was at max_num_seqs.",
@@ -510,7 +529,7 @@
           "$ref": "#/$defs/percentiles"
         },
         "layout_seconds": {
-          "description": "The time layout detection took on the client for the pages inside the window, summed over them. It is not priced.",
+          "description": "The seconds of the window during which the client's layout detector was running, on one page or more; at most the window's seconds. It is not priced.",
           "$ref": "#/$defs/amount"
         },
         "saturation": { "$ref": "#/$defs/saturation" }

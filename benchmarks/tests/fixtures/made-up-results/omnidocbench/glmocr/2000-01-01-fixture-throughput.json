@@ -72,6 +72,8 @@
     "max_workers": 32,
     "saturation": {
       "samples": 100,
+      "expected_samples": 100,
+      "share_at_stated_concurrency": 1.0,
       "max_num_seqs": 64,
       "share_saturated": 1.0,
       "saturated": true,

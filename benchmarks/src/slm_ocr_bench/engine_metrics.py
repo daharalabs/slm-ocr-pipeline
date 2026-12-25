@@ -21,8 +21,10 @@ from slm_ocr_bench.measures import Sample
 
 _RUNNING = "vllm:num_requests_running"
 _WAITING = "vllm:num_requests_waiting"
-# A sample that cannot be read is tried this often before it counts as missed.
+# A sample that cannot be read is tried this often before it counts as missed,
+# this far apart, so that a blip of the network's misses none.
 _ATTEMPTS = 3
+_RETRY_SECONDS = 0.2
 
 
 class MetricsError(Exception):
@@ -91,13 +93,22 @@ class Sampler:
     """Takes a sample every ``interval`` seconds while it is entered. A time is
     ``time.perf_counter``'s."""
 
-    def __init__(self, metrics: EngineMetrics, *, interval: float) -> None:
+    def __init__(
+        self,
+        metrics: EngineMetrics,
+        *,
+        interval: float,
+        retry_after: float = _RETRY_SECONDS,
+    ) -> None:
         self._metrics = metrics
-        self._interval = interval
+        self.interval = interval
+        self._retry_after = retry_after
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._sample, daemon=True)
         self.samples: list[Sample] = []
         self.failures: list[Missed] = []
+        self.stopped_on: str | None = None
+        """The kind of error that ended the sampling early, if one did."""
 
     def __enter__(self) -> Self:
         self._thread.start()
@@ -113,11 +124,21 @@ class Sampler:
         self._thread.join()
 
     def _sample(self) -> None:
+        try:
+            self._sample_until_stopped()
+        except Exception as error:
+            # It would end this thread and nothing else. Its kind only: a message
+            # could say where the engine is.
+            self.stopped_on = type(error).__name__
+
+    def _sample_until_stopped(self) -> None:
         due = time.perf_counter()
         while not self._stop.is_set():
             at = time.perf_counter()
             why = ""
-            for _ in range(_ATTEMPTS):
+            for attempt in range(_ATTEMPTS):
+                if attempt:
+                    self._stop.wait(self._retry_after)
                 try:
                     running, waiting = self._metrics.read()
                 except MetricsError as error:
@@ -129,5 +150,5 @@ class Sampler:
                 self.failures.append(Missed(at, why))
             # The next on the beat, not one interval after this one was read,
             # and none made up for one that took longer.
-            due = max(due + self._interval, time.perf_counter())
+            due = max(due + self.interval, time.perf_counter())
             self._stop.wait(due - time.perf_counter())

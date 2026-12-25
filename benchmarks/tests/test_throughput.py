@@ -26,8 +26,9 @@ from conftest import SCHEMA_PATH
 from engine_server_support import Answer, Asked, engine_server, reads
 from runner_support import MODAL_ENGINE, SIMULATOR_ENGINE, engine_file, variables
 from simulator_support import Simulator, running_simulator, send
+from slm_ocr.pipeline.config import PipelineConfig
 from slm_ocr.pipeline.documents import PageImage
-from slm_ocr.pipeline.layout import Region
+from slm_ocr.pipeline.layout import LayoutDetector, Region
 from slm_ocr_bench import throughput
 from slm_ocr_bench.results import ResultFile
 from slm_ocr_modal.budget import CostSummary
@@ -209,6 +210,9 @@ def test_the_figures_are_those_of_the_per_page_records_of_the_run(
     saturation = measured["saturation"]
     assert saturation["samples"] == len(window) >= 20
     assert saturation["max_num_seqs"] == 2
+    at_concurrency = sum(running + waiting >= 10 for running, waiting in window)
+    assert saturation["share_at_stated_concurrency"] == at_concurrency / len(window)
+    assert saturation["expected_samples"] == int((closes - opens) / 0.05)
     assert saturation["share_saturated"] == full / len(window)
     assert saturation["saturated"] is True
     for name, index in (("running", 0), ("waiting", 1)):
@@ -254,6 +258,9 @@ def test_an_engine_held_below_its_capacity_is_not_saturated(
     assert saturation["waiting"]["max"] == 0
     assert saturation["running"]["max"] <= 1
     assert "not saturated" in ran.says
+    assert (
+        "the stated concurrency, 1, is below the engine's max_num_seqs, 2" in ran.says
+    )
 
 
 @dataclass
@@ -265,12 +272,17 @@ class StandInEngine:
     """The status of each read of ``/metrics``, then 200."""
     answer: Any = None
     completions: int = 0
+    running: str = "2.0"
+    """What it says of its running requests."""
+    metrics_delay: float = 0
+    """How long it takes over each read of ``/metrics``."""
 
     def get(self, asked: Asked) -> Answer:
         if asked.path != "/metrics":
             return (200, {}, "")
+        time.sleep(self.metrics_delay)
         status = self.metrics_status.pop(0) if self.metrics_status else 200
-        return (status, {}, METRICS.format(running=2.0, waiting=1.0))
+        return (status, {}, METRICS.format(running=self.running, waiting=1.0))
 
     def post(self, number: int, asked: Asked) -> Answer:
         self.completions += 1
@@ -328,6 +340,57 @@ def test_a_run_whose_metrics_are_missed_for_a_stretch_of_the_window_is_refused(
     assert len(kept["completed"]) == 121
     assert len(kept["missed"]) == 2
     assert kept["samples"]
+
+
+def test_a_window_with_fewer_samples_than_the_beat_gives_warns_and_records_it(
+    tmp_path: Path, repository: Path
+) -> None:
+    # Each read takes three beats.
+    engine = StandInEngine(metrics_delay=0.03)
+    with engine_server(engine.post, get=engine.get) as server:
+        ran = run_throughput(
+            tmp_path,
+            repository,
+            server.base_url,
+            pages=121,
+            concurrency=1,
+            sample_seconds=0.01,
+        )
+
+    assert ran.code == 0, ran.says
+    saturation = the_one_result(results(tmp_path))["throughput"]["saturation"]
+    assert saturation["samples"] < saturation["expected_samples"]
+    assert f"warning: {saturation['samples']} samples" in ran.says
+    assert f"would give {saturation['expected_samples']}" in ran.says
+
+
+def test_a_run_whose_sampling_stops_on_an_error_is_refused(
+    tmp_path: Path, repository: Path
+) -> None:
+    engine = StandInEngine()
+
+    def answer(number: int) -> Answer:
+        if number == 60:
+            engine.running = "many"
+            time.sleep(0.1)
+        return reads("Text.")
+
+    engine.answer = answer
+    with engine_server(engine.post, get=engine.get) as server:
+        ran = run_throughput(
+            tmp_path,
+            repository,
+            server.base_url,
+            pages=121,
+            concurrency=1,
+            sample_seconds=0.005,
+        )
+
+    assert ran.code == 1, ran.says
+    assert "stopped on ValueError" in ran.says
+    assert not results(tmp_path).exists()
+    kept = json.loads((tmp_path / "runs/steady/throughput.json").read_text("utf-8"))
+    assert kept["sampling_stopped_on"] == "ValueError"
 
 
 def test_a_window_of_fewer_than_100_pages_is_refused_before_any_page(
@@ -517,6 +580,15 @@ def test_a_billing_summary_that_cannot_be_read_does_not_stop_the_run(
     assert not (tmp_path / "runs/steady/billing.json").exists()
 
 
+def making(detector: LayoutDetector) -> throughput.MakeDetector:
+    """A run's maker of its layout detector, which gives ``detector``."""
+
+    def make(config: PipelineConfig) -> LayoutDetector:
+        return detector
+
+    return make
+
+
 class OneRegion:
     """A layout detector that finds one region, and takes 0.2 s over each of the
     first ten pages and 2 ms over each of the others."""
@@ -543,7 +615,7 @@ def test_layout_detection_is_timed_over_the_window_and_not_priced(
             concurrency=1,
             environ=variables(server.base_url, SLM_OCR_SHAPE="two-stage"),
             sample_seconds=0.005,
-            make_detector=lambda config: OneRegion(),
+            make_detector=making(OneRegion()),
         )
 
     assert ran.code == 0, ran.says
@@ -586,7 +658,7 @@ def test_layout_seconds_are_the_detector_s_busy_time_not_the_pages_waits(
             concurrency=32,
             environ=variables(server.base_url, SLM_OCR_SHAPE="two-stage"),
             sample_seconds=0.005,
-            make_detector=lambda config: detector,
+            make_detector=making(detector),
         )
 
     assert ran.code == 0, ran.says
@@ -599,6 +671,27 @@ def test_layout_seconds_are_the_detector_s_busy_time_not_the_pages_waits(
     assert measured["layout_seconds"] <= 1.5 * detector.worked
     kept = json.loads((tmp_path / "runs/steady/throughput.json").read_text("utf-8"))
     assert len(kept["layout_busy"]) == 152
+
+
+def test_a_two_stage_run_without_its_layout_model_sends_no_page(
+    tmp_path: Path, repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Where the layout model is looked for, which has none: none is loaded here.
+    monkeypatch.setenv("SLM_OCR_MODELS_DIR", str(tmp_path / "no-models"))
+    engine = StandInEngine()
+    with engine_server(engine.post, get=engine.get) as server:
+        ran = run_throughput(
+            tmp_path,
+            repository,
+            server.base_url,
+            pages=121,
+            concurrency=1,
+            environ=variables(server.base_url, SLM_OCR_SHAPE="two-stage"),
+        )
+
+    assert ran.code == 1, ran.says
+    assert "PP-DocLayoutV3" in ran.says
+    assert server.asked == []
 
 
 class FaultsOnce:
@@ -627,7 +720,7 @@ def test_a_page_the_pipeline_faults_on_makes_the_run_no_figure(
             concurrency=1,
             environ=variables(server.base_url, SLM_OCR_SHAPE="two-stage"),
             sample_seconds=0.005,
-            make_detector=lambda config: FaultsOnce(),
+            make_detector=making(FaultsOnce()),
         )
 
     assert ran.code == 1, ran.says

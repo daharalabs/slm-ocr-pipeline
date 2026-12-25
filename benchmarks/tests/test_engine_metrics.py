@@ -86,7 +86,7 @@ def test_the_samples_are_taken_at_an_interval_until_stopped() -> None:
         engine_server(lambda number, request: (500, {}, ""), get=get) as engine,
         engine_metrics.EngineMetrics(engine.base_url, {}) as metrics,
     ):
-        sampler = engine_metrics.Sampler(metrics, interval=0.02)
+        sampler = engine_metrics.Sampler(metrics, interval=0.02, retry_after=0.001)
         with sampler:
             time.sleep(0.2)
 
@@ -97,6 +97,43 @@ def test_the_samples_are_taken_at_an_interval_until_stopped() -> None:
     times = [sample.at for sample in sampler.samples]
     assert times == sorted(times)
     assert {(s.running, s.waiting) for s in sampler.samples} == {(7.0, 3.0)}
+
+
+def test_the_tries_of_a_sample_are_apart_in_time() -> None:
+    asked_at: list[float] = []
+
+    def get(request: Asked) -> Answer:
+        asked_at.append(time.perf_counter())
+        return (500 if len(asked_at) < 3 else 200, {}, METRICS)
+
+    with (
+        engine_server(lambda number, request: (500, {}, ""), get=get) as engine,
+        engine_metrics.EngineMetrics(engine.base_url, {}) as metrics,
+        engine_metrics.Sampler(metrics, interval=60) as sampler,
+    ):
+        deadline = time.monotonic() + 30
+        while not sampler.samples and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+    # Read at the third try, so that a blip does not miss the sample.
+    assert (len(sampler.samples), sampler.failures) == (1, [])
+    first, second, third = asked_at
+    assert min(second - first, third - second) >= 0.15
+
+
+def test_any_error_of_a_read_is_kept_and_ends_the_sampling() -> None:
+    class Broken(engine_metrics.EngineMetrics):
+        def read(self) -> tuple[float, float]:
+            raise RuntimeError("made up")
+
+    with (
+        Broken("http://engine.invalid", {}) as metrics,
+        engine_metrics.Sampler(metrics, interval=0.01) as sampler,
+    ):
+        pass
+
+    assert sampler.stopped_on == "RuntimeError"
+    assert (sampler.samples, sampler.failures) == ([], [])
 
 
 def test_the_simulator_s_gauges_are_read_as_it_gives_them(

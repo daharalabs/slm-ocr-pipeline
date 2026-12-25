@@ -336,6 +336,11 @@ class Distribution(_Part):
 
 class Saturation(_Part):
     samples: _PositiveCount
+    expected_samples: _Count
+    """What one sample every interval would have given over the window."""
+    share_at_stated_concurrency: Annotated[float, Field(ge=0, le=1)]
+    """The share of the samples in which as many requests were at the engine,
+    running and waiting, as the system keeps in flight at most."""
     max_num_seqs: _PositiveCount
     share_saturated: Annotated[float, Field(ge=0, le=1)]
     saturated: bool

@@ -203,7 +203,7 @@ def _pipeline(
             progress.completed[name] = to
 
         async with pipeline as parser:
-            progress = await pages.drive(
+            drove = await pages.drive(
                 parser,
                 context.selected,
                 context.records,
@@ -217,7 +217,7 @@ def _pipeline(
                 log=context.log,
                 completed=ended,
             )
-        return progress.stopped
+        return drove.stopped
 
     def send(progress: _Progress) -> _Sent:
         progress.layout_calls = calls
@@ -329,6 +329,7 @@ def _keep(
             for sample in sampler.samples
         ],
         "missed": [[missed.at - started, missed.why] for missed in sampler.failures],
+        "sampling_stopped_on": sampler.stopped_on,
         "layout_busy": [
             [began - started, ended - started]
             for began, ended in sorted(progress.layout_calls)
@@ -344,6 +345,11 @@ def _measured(
     sampler: engine_metrics.Sampler,
     max_num_seqs: int,
 ) -> Throughput:
+    if sampler.stopped_on:
+        raise runs.RunError(
+            "the sampling of the engine's metrics stopped on "
+            f"{sampler.stopped_on}, so whether it was saturated is not known"
+        )
     names = sorted(progress.completed)
     times = [progress.completed[name] for name in names]
     window: Window = measures.window_of(times, in_flight=system.in_flight)
@@ -381,7 +387,12 @@ def _measured(
         )
         if pipeline
         else None,
-        saturation=measures.saturation(samples, max_num_seqs=max_num_seqs),
+        saturation=measures.saturation(
+            samples,
+            max_num_seqs=max_num_seqs,
+            in_flight=system.in_flight,
+            expected_samples=int(window.seconds / sampler.interval),
+        ),
     )
 
 
@@ -477,7 +488,7 @@ def _result(
     )
 
 
-def _said(result: ResultFile, log: Callable[[str], None]) -> None:
+def _said(result: ResultFile, in_flight: int, log: Callable[[str], None]) -> None:
     measured = cast(Throughput, result.throughput)
     saturation = measured.saturation
     state = "saturated" if saturation.saturated else "not saturated"
@@ -487,6 +498,15 @@ def _said(result: ResultFile, log: Callable[[str], None]) -> None:
         f"engine was {state} ({saturation.share_saturated:.0%} of "
         f"{saturation.samples} samples)"
     )
+    if held := measures.below_capacity(saturation, in_flight=in_flight):
+        log(held)
+    if saturation.samples < saturation.expected_samples:
+        log(
+            f"warning: {saturation.samples} samples of the engine's metrics fell in "
+            f"the window, where the interval would give "
+            f"{saturation.expected_samples}: reads were slow, so saturation rests on "
+            "fewer"
+        )
     if priced := result.engine_cost:
         log(
             f"engine cost ${priced.usd_per_1000_pages_at_requests:.4f} per 1,000 "
@@ -617,7 +637,7 @@ def _made(
     if refused:
         results = run.path / "results"
     log(f"wrote {Writer(hidden).write_result(result, results)}")
-    _said(result, log)
+    _said(result, system.in_flight, log)
     if refused:
         log(refused)
         return 1

@@ -50,9 +50,14 @@ def test_the_engine_is_saturated_if_it_was_full_or_queued_in_90_percent() -> Non
     # 9 of 10: a request waiting, or the running count at max_num_seqs.
     samples = [sample(8, 1)] * 5 + [sample(8, 0)] * 3 + [sample(2, 3), sample(7, 0)]
 
-    found = measures.saturation(samples, max_num_seqs=8)
+    found = measures.saturation(
+        samples, max_num_seqs=8, in_flight=9, expected_samples=12
+    )
 
     assert (found.samples, found.max_num_seqs) == (10, 8)
+    assert found.expected_samples == 12
+    # 9 requests at the engine, running and waiting, in 5 of the 10.
+    assert found.share_at_stated_concurrency == 0.5
     assert (found.share_saturated, found.saturated) == (0.9, True)
     assert found.running.model_dump() == {
         "min": 2.0,
@@ -69,9 +74,32 @@ def test_the_engine_is_saturated_if_it_was_full_or_queued_in_90_percent() -> Non
         "max": 3.0,
     }
 
-    below = measures.saturation([*samples, sample(7, 0)], max_num_seqs=8)
+    below = measures.saturation(
+        [*samples, sample(7, 0)], max_num_seqs=8, in_flight=9, expected_samples=11
+    )
 
     assert (below.share_saturated, below.saturated) == (9 / 11, False)
+
+
+def test_a_run_below_the_engine_s_capacity_says_that_it_could_not_fill_it() -> None:
+    samples = [sample(4, 0)] * 2 + [sample(2, 0)]
+
+    def held(max_num_seqs: int, in_flight: int) -> str | None:
+        found = measures.saturation(
+            samples,
+            max_num_seqs=max_num_seqs,
+            in_flight=in_flight,
+            expected_samples=3,
+        )
+        return measures.below_capacity(found, in_flight=in_flight)
+
+    assert held(8, 4) == (
+        "the stated concurrency, 4, is below the engine's max_num_seqs, 8, so it "
+        "could not be full; that many requests were at the engine in 66% of samples"
+    )
+    # The engine could have been filled, or was.
+    assert held(8, 8) is None
+    assert held(2, 1) is None
 
 
 def test_the_busy_seconds_are_those_of_the_window_in_which_any_call_ran() -> None:
