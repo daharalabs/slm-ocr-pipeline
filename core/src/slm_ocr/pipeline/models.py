@@ -7,6 +7,9 @@ name and renamed once it has been checked, so a partial or altered file is never
 found at its place. Loading the weights downloads nothing.
 
 This covers the layout model; the recognisers' weights are the engine's.
+
+The worker's Dockerfile copies this file alone to fetch the weights as the image
+is built, so it imports nothing else of the package.
 """
 
 import hashlib
