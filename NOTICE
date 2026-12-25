@@ -186,6 +186,37 @@ Version 2.0, as the original does.
 
 ---
 
+The benchmarks' datasets are not included in this repository. `slm-ocr-bench
+fetch` downloads them, and the manifests in
+benchmarks/src/slm_ocr_bench/manifests/ list each file's name, size and SHA-256
+as the Hugging Face Hub lists them.
+
+olmOCR-bench, by the Allen Institute for AI:
+
+    https://huggingface.co/datasets/allenai/olmOCR-bench
+    at revision 54a96a6fb6a2bd3b297e59869491db4d3625b711
+
+Contains information from olmOCR-bench, which is made available under the Open
+Data Commons Attribution License (ODC-BY) 1.0:
+
+    https://opendatacommons.org/licenses/by/1-0/
+
+Its card adds that the dataset "is intended for research and educational use in
+accordance with AI2's Responsible Use Guidelines":
+
+    https://allenai.org/responsible-use
+
+This credit covers the manifest of it and any score this project publishes for
+it.
+
+OmniDocBench, by OpenDataLab, whose card gives it for research purposes only
+and not for commercial use:
+
+    https://huggingface.co/datasets/opendatalab/OmniDocBench
+    at revision aa1ee96d106dbe53d0ae59474d75c6e6d9b53fec
+
+---
+
 The docs site (mkdocs.yml and docs/, built by `just docs-build`) uses MkDocs,
 BSD 2-Clause License, and Material for MkDocs, MIT License, copyright Martin
 Donath. Neither is included in this repository. A built site carries the theme's

@@ -71,6 +71,10 @@ parse-limits $SLM_OCR_MEASURE_PARSE="1":
 fetch-models:
     uv run --locked slm-ocr models fetch
 
+# Download a benchmark's dataset (omnidocbench or olmocrbench) and check it
+bench-fetch benchmark:
+    uv run --locked slm-ocr-bench fetch {{benchmark}}
+
 # Run a pinned local engine for a recogniser profile on a Mac; not a benchmark
 mac-engine profile:
     @uv run --locked python scripts/mac_engine.py {{profile}}
