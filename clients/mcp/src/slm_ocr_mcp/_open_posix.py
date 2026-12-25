@@ -23,17 +23,20 @@ if sys.platform != "win32":  # pragma: no branch
         def __init__(self, root: Path) -> None:
             self._root = os.open(root, _DIRECTORY)
 
-        def open(self, resolved: Path, parts: tuple[str, ...]) -> int:
+        def open(
+            self, resolved: Path, parts: tuple[str, ...]
+        ) -> tuple[int, os.stat_result]:
             """A descriptor of the file that ``parts`` names under the
-            workspace."""
+            workspace, and what the name held just before it was opened."""
             if not parts:
-                return os.dup(self._root)
+                return os.dup(self._root), os.fstat(self._root)
             directory = os.dup(self._root)
             try:
                 for name in parts[:-1]:
                     step = os.open(name, _DIRECTORY, dir_fd=directory)
                     os.close(directory)
                     directory = step
-                return os.open(parts[-1], _FILE, dir_fd=directory)
+                named = os.stat(parts[-1], dir_fd=directory, follow_symlinks=False)
+                return os.open(parts[-1], _FILE, dir_fd=directory), named
             finally:
                 os.close(directory)

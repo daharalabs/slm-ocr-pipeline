@@ -720,3 +720,69 @@ def test_no_credential_reaches_the_log(
 
     assert "job" in caplog.text
     assert_no_canary(caplog.text)
+
+
+# A key with what JSON and ``repr`` write differently.
+AWKWARD = 'canary-"quoted\\slashed-key-0123456789'
+
+
+def _cut_case(
+    where: str,
+) -> tuple[list[Rule], dict[str, str], dict[str, Any]]:
+    """The stand-in's rules, the settings and the call's arguments that put
+    ``AWKWARD`` where the tool cuts or serialises a target's text."""
+    arguments: dict[str, Any] = {"file_path": "one-page.pdf"}
+    across = "d" * 480 + AWKWARD
+    result: dict[str, object] = {"markdown": "", "pages": [], "elements": []}
+    if where == "markdown-cap":
+        result["markdown"] = "x" * 80 + AWKWARD + " tail"
+        rule = Rule("GET", suffix="/result", status=200, body=result)
+        return [rule], {"MAX_CHARS": "110"}, arguments
+    if where == "refusal":
+        body = {"code": across, "detail": across}
+        return [Rule("POST", status=422, body=body)], {}, arguments
+    if where == "failed-job":
+        failed = {"status": "failed", "error": {"code": across, "message": across}}
+        return [Rule("GET", status=200, body=failed)], {}, arguments
+    if where == "failed-read":
+        body = {"code": across}
+        return [Rule("GET", status=500, body=body)], {}, arguments
+    element = {
+        "id": AWKWARD,
+        "page": AWKWARD,
+        "status": "failed",
+        AWKWARD: [{"markdown": AWKWARD}],
+    }
+    result["elements"] = [element]
+    rule = Rule("GET", suffix="/result", status=200, body=result)
+    return [rule], {}, {**arguments, "include_elements": True}
+
+
+@pytest.mark.parametrize(
+    "where", ["markdown-cap", "refusal", "failed-job", "failed-read", "elements"]
+)
+def test_no_part_of_a_credential_is_returned_however_it_is_cut_or_written(
+    workspace: Path, target: Memory, caplog: pytest.LogCaptureFixture, where: str
+) -> None:
+    caplog.set_level(logging.INFO)
+    rules, changed, arguments = _cut_case(where)
+    with perimeter(target.url, {"Authorization": f"Bearer {AWKWARD}"}) as stand_in:
+        stand_in.rules += rules
+        env = settings(workspace, stand_in.url, API_KEY=AWKWARD, **changed)
+        [result] = call(env, arguments).results
+
+    answered = "\n".join(texts(result))
+    # No answer holds even the key's first word.
+    assert "canary" not in answered
+    assert "canary" not in caplog.text
+    assert "[red" in answered
+
+
+def test_a_credential_in_a_path_is_not_returned_when_the_path_is_shown_escaped(
+    workspace: Path, gateway: Perimeter
+) -> None:
+    env = settings(workspace, gateway.url, API_KEY=AWKWARD)
+
+    [result] = call(env, {"file_path": f"{AWKWARD}\n.pdf"}).results
+
+    assert error(result) == r"'[redacted]\n.pdf': no such file in the workspace"

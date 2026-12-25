@@ -83,12 +83,17 @@ if sys.platform == "win32":  # pragma: no branch
         def __init__(self, root: Path) -> None:
             self._prefix = _final_path_of_directory(root).rstrip("\\") + "\\"
 
-        def open(self, resolved: Path, parts: tuple[str, ...]) -> int:
+        def open(
+            self, resolved: Path, parts: tuple[str, ...]
+        ) -> tuple[int, os.stat_result]:
             """A descriptor of the file at ``resolved``, if the file that was
-            opened is inside the workspace."""
+            opened is inside the workspace, and what the name held just before
+            it was opened."""
             # Windows opens no directory as a file, and says "permission denied".
             if resolved.is_dir():
                 raise IsADirectoryError(errno.EISDIR, "it is a directory")
+            # The file's ID and number of links, read through a handle.
+            named = os.lstat(resolved)
             descriptor = os.open(resolved, os.O_RDONLY | os.O_BINARY | os.O_NOINHERIT)
             try:
                 final = _final_path(msvcrt.get_osfhandle(descriptor))
@@ -97,4 +102,4 @@ if sys.platform == "win32":  # pragma: no branch
             except BaseException:
                 os.close(descriptor)
                 raise
-            return descriptor
+            return descriptor, named

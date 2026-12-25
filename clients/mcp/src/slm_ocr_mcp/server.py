@@ -8,6 +8,7 @@ submitting the document again (C141). One server has one target.
 import hashlib
 import logging
 from collections.abc import Awaitable, Callable
+from functools import partial
 from importlib.metadata import version
 from typing import Any
 
@@ -89,6 +90,7 @@ class _Parser:
                 pacing=self._pacing,
                 deadline=deadline,
                 report=progress,
+                secrets=settings.secrets,
             )
             key = hashlib.sha256(document).hexdigest()
             async with self._locks.setdefault(key, anyio.Lock()):
@@ -112,6 +114,7 @@ class _Parser:
                 result,
                 include_elements=include_elements,
                 max_chars=settings.max_chars,
+                secrets=settings.secrets,
             )
             self._forget(key, job_id)
             _log.info("job %s: %s", job_id, status)
@@ -162,7 +165,7 @@ def build_server(
 
         try:
             document = await anyio.to_thread.run_sync(
-                settings.workspace.read, file_path
+                partial(settings.workspace.read, file_path, secrets=settings.secrets)
             )
             return answer(await parser.parse(document, include_elements, report))
         except (RefusedError, TargetError) as error:

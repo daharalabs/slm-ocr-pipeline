@@ -2,8 +2,10 @@
 the Markdown and, when asked for, the elements, within a cap on their length."""
 
 import json
+from collections.abc import Sequence
 from typing import cast
 
+from slm_ocr_mcp.redaction import redact, redacted
 from slm_ocr_mcp.target import TargetError
 
 
@@ -22,10 +24,12 @@ def render(
     *,
     include_elements: bool,
     max_chars: int,
+    secrets: Sequence[str],
 ) -> list[str]:
     """The summary, the Markdown and, with ``include_elements``, the elements as
     JSON. The Markdown, the list of failed elements and the elements together
-    hold at most ``max_chars`` characters, and the summary says what was cut."""
+    hold at most ``max_chars`` characters, and the summary says what was cut.
+    None of ``secrets`` is in any of them, whole or cut."""
     markdown = result.get("markdown")
     if not isinstance(markdown, str):
         raise TargetError("The target's result is not one the tool can read.")
@@ -40,6 +44,7 @@ def render(
         f"Pages: {pages}",
         f"Elements: {len(elements)}",
     ]
+    markdown = redact(markdown, secrets)
     room = max_chars
     shown = markdown[:room]
     room -= len(shown)
@@ -52,7 +57,10 @@ def render(
     if failed:
         summary.append(f"Failed elements: {len(failed)}")
         for index, element in enumerate(failed):
-            line = f"  page {element.get('page')}: {element.get('id')}"
+            page, element_id = (
+                redacted(element.get(name), secrets) for name in ("page", "id")
+            )
+            line = f"  page {page}: {element_id}"
             if len(line) > room:
                 summary.append(f"  and {len(failed) - index} more not listed")
                 break
@@ -62,7 +70,9 @@ def render(
     blocks = [shown]
     if include_elements:
         written = [
-            json.dumps(element, ensure_ascii=False, separators=(",", ":"))
+            json.dumps(
+                redacted(element, secrets), ensure_ascii=False, separators=(",", ":")
+            )
             for element in elements
         ]
         kept: list[str] = []

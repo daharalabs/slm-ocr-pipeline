@@ -3,6 +3,7 @@
 import os
 import stat
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -123,6 +124,82 @@ def test_a_hard_link_to_a_file_outside_is_refused(layout: Layout) -> None:
     assert refusal(layout, "hard.pdf") == (
         "hard.pdf has more than one hard link: copy it into the workspace"
     )
+
+
+def _removed(name: Path) -> Callable[[Path], None]:
+    """Remove ``name`` while the file it named is open, so that a hard link
+    outside has one name again when the open file is checked."""
+
+    def remove(_: Path) -> None:
+        if sys.platform == "win32":
+            # The open shares no delete access, so Windows keeps the name.
+            with pytest.raises(PermissionError):
+                name.unlink()
+        else:
+            name.unlink()
+
+    return remove
+
+
+def test_a_hard_link_whose_name_is_removed_after_the_open_is_refused(
+    layout: Layout,
+) -> None:
+    os.link(layout.outside / "inside.pdf", layout.root / "hard.pdf")
+    workspace = Workspace(
+        str(layout.root), after_open=_removed(layout.root / "hard.pdf")
+    )
+
+    with pytest.raises(RefusedError, match=r"^hard\.pdf has more than one hard link"):
+        workspace.read("hard.pdf")
+
+
+def test_a_hard_link_put_at_the_name_as_it_is_opened_is_refused(
+    layout: Layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The name is an ordinary file when it is looked at, a hard link to a file
+    # outside when it is opened, and gone when the open file is checked.
+    spare = layout.root / "spare"
+    os.link(layout.outside / "inside.pdf", spare)
+    opened = os.open
+
+    def swapping(
+        path: str | Path, flags: int, mode: int = 0o777, *, dir_fd: int | None = None
+    ) -> int:
+        if Path(path).name == "inside.pdf":
+            spare.replace(layout.root / "inside.pdf")
+        return opened(path, flags, mode, dir_fd=dir_fd)
+
+    workspace = Workspace(
+        str(layout.root), after_open=_removed(layout.root / "inside.pdf")
+    )
+    monkeypatch.setattr(os, "open", swapping)
+    # Windows keeps the name, so there the open file still has two.
+    refused = (
+        "has more than one hard link"
+        if sys.platform == "win32"
+        else "changed while it was being opened"
+    )
+
+    with pytest.raises(RefusedError, match=rf"^inside\.pdf {refused}"):
+        workspace.read("inside.pdf")
+    # The swap was made.
+    assert not spare.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps no change time")
+def test_a_file_given_another_name_and_losing_it_as_it_is_read_is_refused(
+    layout: Layout,
+) -> None:
+    def link_and_unlink(path: Path) -> None:
+        os.link(path, layout.outside / "other")
+        (layout.outside / "other").unlink()
+
+    workspace = Workspace(str(layout.root), after_open=link_and_unlink)
+    # Past the step of the system's clock for file times, a few milliseconds.
+    time.sleep(0.05)
+
+    with pytest.raises(RefusedError, match=r"^inside\.pdf changed while it was"):
+        workspace.read("inside.pdf")
 
 
 @pytest.mark.parametrize("folder", ["", "nested"])

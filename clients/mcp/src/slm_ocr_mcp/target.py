@@ -8,13 +8,15 @@ repeated on anything that may pass. Both give up at the call's deadline.
 import email.utils
 import re
 import ssl
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import cast
 
 import anyio
 import httpx
+
+from slm_ocr_mcp.redaction import redact
 
 
 @dataclass(frozen=True)
@@ -98,13 +100,6 @@ def _json_object(response: httpx.Response) -> dict[str, object]:
     return cast("dict[str, object]", body) if isinstance(body, dict) else {}
 
 
-def _said(value: object) -> str:
-    """A string a target wrote, short and on one line, or nothing."""
-    if not isinstance(value, str):
-        return ""
-    return "".join(c if c.isprintable() else " " for c in value[:500])
-
-
 def _retry_after(response: httpx.Response) -> float | None:
     """The seconds a ``Retry-After`` header asks for, if it says."""
     value = response.headers.get("retry-after", "").strip()
@@ -144,7 +139,9 @@ class Call:
         pacing: Pacing,
         deadline: Deadline,
         report: Callable[[str], Awaitable[None]],
+        secrets: Sequence[str],
     ) -> None:
+        self._secrets = secrets
         self._client = client
         self._url = url + "/v1/jobs"
         self._pacing = pacing
@@ -162,6 +159,14 @@ class Call:
             write=limits.write,
             read=limits.read,
         )
+
+    def _said(self, value: object) -> str:
+        """A string a target wrote, short and on one line, or nothing."""
+        if not isinstance(value, str):
+            return ""
+        # Redacted before it is cut: a cut credential would not be found.
+        shown = redact(value, self._secrets)[:500]
+        return "".join(c if c.isprintable() else " " for c in shown)
 
     async def _pause(self, seconds: float, message: str) -> None:
         """Wait, reporting progress at least as often as the longest poll."""
@@ -221,7 +226,7 @@ class Call:
         sent again. Raises for any other answer."""
         status = response.status_code
         body = _json_object(response)
-        code = _said(body.get("code"))
+        code = body.get("code")
         # The perimeter refuses before the target, and a target answers
         # `service_unavailable` before it writes anything.
         if status == 429:
@@ -236,7 +241,8 @@ class Call:
                 "the target's base URL."
             )
         if 400 <= status < 500:
-            reason = ": ".join(filter(None, (code, _said(body.get("detail")))))
+            said = (self._said(code), self._said(body.get("detail")))
+            reason = ": ".join(filter(None, said))
             raise TargetError(
                 f"The target refused the document ({status})"
                 + (f": {reason}" if reason else "")
@@ -264,8 +270,8 @@ class Call:
                     cast("dict[str, object]", error) if isinstance(error, dict) else {}
                 )
                 raise JobOverError(
-                    f"Job {job_id} failed: {_said(why.get('code'))}: "
-                    f"{_said(why.get('message'))}"
+                    f"Job {job_id} failed: {self._said(why.get('code'))}: "
+                    f"{self._said(why.get('message'))}"
                 )
             if status not in ("queued", "running"):
                 raise TargetError(f"Job {job_id} has a status the tool does not know.")
@@ -326,7 +332,7 @@ class Call:
     def _not_read(self, job_id: str, response: httpx.Response) -> str:
         """Why a read that can be repeated failed. Raises for any other answer."""
         status = response.status_code
-        code = _said(_json_object(response).get("code"))
+        code = _json_object(response).get("code")
         if status in _PASSING:
             return f"a read of it was answered {status}"
         if status == 409 and code == "job_not_finished":
@@ -342,5 +348,5 @@ class Call:
             raise TargetError(f"{_perimeter_refusal(status)} Job {job_id} was made.")
         raise TargetError(
             f"A read of job {job_id} was answered {status}"
-            + (f": {code}." if code else ".")
+            + (f": {said}." if (said := self._said(code)) else ".")
         )
