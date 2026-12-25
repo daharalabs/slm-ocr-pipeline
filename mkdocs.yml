@@ -55,6 +55,7 @@ nav:
       - adr/0008-valkey-for-the-job-store.md
       - adr/0009-budget-guard-fails-closed.md
       - adr/0010-how-the-worker-retries-and-gives-up.md
+      - adr/0011-the-modal-target-keeps-jobs-in-a-modal-dict.md
   - About this site: site.md
 
 theme:

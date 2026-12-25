@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="722" viewBox="0 0 1200 722" role="img" aria-labelledby="title desc">
 <title id="title">Status by milestone</title>
-<desc id="desc">5 of 13 milestones shipped. Current: milestone 4, Inference on Modal, milestone 5, Evaluation harness, milestone 9, Kubernetes target and autoscaling, and milestone 12, Gateway and MCP tool. Track A (no GPU): 7 then 8 then 9 then 12; Track B (on Modal): 4 then 5 then 6 then 10 then 11. 1 Foundation: done (v0.1.0); 2 Contracts: done (v0.2.0); 3 Pipeline: done (v0.3.0); 4 Inference on Modal: current; 5 Evaluation harness: current; 6 Modal target: planned; 7 Rust API: done (v0.4.0); 8 Worker: done (v0.5.0); 9 Kubernetes target and autoscaling: current; 10 Benchmark campaign: planned; 11 Efficiency and accuracy experiments: planned; 12 Gateway and MCP tool: current; 13 Showcase: planned.</desc>
+<desc id="desc">5 of 13 milestones shipped. Current: milestone 4, Inference on Modal, milestone 5, Evaluation harness, milestone 6, Modal target, milestone 9, Kubernetes target and autoscaling, and milestone 12, Gateway and MCP tool. Track A (no GPU): 7 then 8 then 9 then 12; Track B (on Modal): 4 then 5 then 6 then 10 then 11. 1 Foundation: done (v0.1.0); 2 Contracts: done (v0.2.0); 3 Pipeline: done (v0.3.0); 4 Inference on Modal: current; 5 Evaluation harness: current; 6 Modal target: current; 7 Rust API: done (v0.4.0); 8 Worker: done (v0.5.0); 9 Kubernetes target and autoscaling: current; 10 Benchmark campaign: planned; 11 Efficiency and accuracy experiments: planned; 12 Gateway and MCP tool: current; 13 Showcase: planned.</desc>
 <style>.serif{font-family:'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif}.sans{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif}.mono{font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}.ink{fill:#1C1B18}.muted{fill:#625D54}.accent{fill:#C2410C}.kicker{font:700 14px -apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif;letter-spacing:2.4px;fill:#C2410C}@keyframes k1{0%{opacity:.9;transform:scale(1)}100%{opacity:0;transform:scale(1.7)}}.ring{transform-box:fill-box;transform-origin:center;animation:k1 2.2s ease-out infinite}@keyframes fade{from{opacity:0}to{opacity:1}}.ofade17{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.17s both}.ofade24{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.24s both}.ofade31{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.31s both}.ofade38{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.38s both}.ofade45{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.45s both}.ofade52{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.52s both}.ofade59{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.59s both}.ofade66{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.66s both}.ofade73{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.73s both}.ofade80{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.8s both}.ofade87{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.87s both}.ofade94{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 0.94s both}.ofade101{animation:fade 0.6s cubic-bezier(.2,.7,.2,1) 1.01s both}@media (prefers-reduced-motion:reduce){*{animation:none!important}.motion{display:none}}</style>
 <rect x="0.5" y="0.5" width="1199" height="721" rx="18" fill="#FBF9F5" stroke="#E3DDD2"/>
 <rect x="40" y="43" width="26" height="3" fill="#C2410C"/>
 <text x="78" y="52" class="kicker">FIG. 5 · STATUS BY MILESTONE · AS OF 2026-12-26</text>
 <text x="38" y="126" class="serif ink" font-size="44" font-weight="600">5 of 13 milestones shipped</text>
-<text x="40" y="160" class="sans muted" font-size="16.5">Current: milestones 4, 5, 9 and 12. Each milestone ends with a tagged release.</text>
+<text x="40" y="160" class="sans muted" font-size="16.5">Current: milestones 4, 5, 6, 9 and 12. Each milestone ends with a tagged release.</text>
 <path d="M64 250H192" stroke="#D9D3C7" stroke-width="3" fill="none"/>
 <path d="M1136 250H1136" stroke="#D9D3C7" stroke-width="3" fill="none"/>
 <path d="M192 250C262 250 262 212 322 212H805C1056 212 1056 250 1136 250" stroke="#D9D3C7" stroke-width="3" fill="none"/>
@@ -38,9 +38,10 @@
 <circle cx="483" cy="288" r="17" fill="#FBE5D6" stroke="#C2410C" stroke-width="2.4"/>
 <text x="483" y="293" class="mono" text-anchor="middle" font-size="14" font-weight="700" fill="#1C1B18">5</text>
 </g>
+<circle cx="644" cy="288" r="17" fill="none" stroke="#C2410C" stroke-width="2" class="ring motion"/>
 <g class="ofade52">
-<circle cx="644" cy="288" r="17" fill="#FFFFFF" stroke="#8A8478" stroke-width="2.4"/>
-<text x="644" y="293" class="mono" text-anchor="middle" font-size="14" font-weight="700" fill="#625D54">6</text>
+<circle cx="644" cy="288" r="17" fill="#FBE5D6" stroke="#C2410C" stroke-width="2.4"/>
+<text x="644" y="293" class="mono" text-anchor="middle" font-size="14" font-weight="700" fill="#1C1B18">6</text>
 </g>
 <g class="ofade59">
 <circle cx="322" cy="212" r="17" fill="#0F766E" stroke="#0F766E" stroke-width="2.4"/>
@@ -104,12 +105,12 @@
 <circle cx="484" cy="547" r="6.6" fill="none" stroke="#C2410C" stroke-width="1.8"/><circle cx="484" cy="547" r="2.7" fill="#C2410C"/>
 <text x="500" y="552" class="sans ink" font-size="15">current</text>
 <text x="40" y="594" class="mono accent" font-size="15" font-weight="700">06</text>
-<text x="80" y="594" class="serif ink" font-size="20">Modal target</text>
+<text x="80" y="594" class="serif ink" font-size="20" font-weight="700">Modal target</text>
 <line x1="210.8" y1="589" x2="408" y2="589" stroke="#D9D3C7" stroke-width="1.5" stroke-dasharray="1.5 5" stroke-linecap="round"/>
 <rect x="418" y="577" width="42" height="22" rx="11" fill="none" stroke="#625D54" stroke-width="1.2"/>
 <text x="439" y="592.5" class="mono muted" text-anchor="middle" font-size="11.5" font-weight="700">GPU</text>
-<circle cx="484" cy="589" r="6.6" fill="none" stroke="#8A8478" stroke-width="1.8"/>
-<text x="500" y="594" class="sans muted" font-size="15">planned</text>
+<circle cx="484" cy="589" r="6.6" fill="none" stroke="#C2410C" stroke-width="1.8"/><circle cx="484" cy="589" r="2.7" fill="#C2410C"/>
+<text x="500" y="594" class="sans ink" font-size="15">current</text>
 <text x="40" y="636" class="mono accent" font-size="15" font-weight="700">07</text>
 <text x="80" y="636" class="serif ink" font-size="20" font-weight="700">Rust API</text>
 <line x1="169.2" y1="631" x2="460" y2="631" stroke="#D9D3C7" stroke-width="1.5" stroke-dasharray="1.5 5" stroke-linecap="round"/>
