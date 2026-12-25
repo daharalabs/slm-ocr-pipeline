@@ -1,0 +1,12 @@
+# Coverage of the MCP tool alone, as CI's `mcp` job measures it on each system
+# (`just test-mcp`): every line and branch of the package, but for the opener of
+# the other system, whose name the recipe gives.
+
+[tool.coverage.run]
+branch = true
+source = ["slm_ocr_mcp"]
+omit = ["*/slm_ocr_mcp/_open_${SLM_OCR_MCP_OTHER_SYSTEM-windows}.py"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 100

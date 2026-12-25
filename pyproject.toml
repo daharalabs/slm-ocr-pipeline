@@ -2,7 +2,14 @@
 # development tools and carries the configuration every member shares.
 
 [tool.uv.workspace]
-members = ["benchmarks", "core", "contract-suite", "services/worker", "targets/modal"]
+members = [
+  "benchmarks",
+  "clients/mcp",
+  "core",
+  "contract-suite",
+  "services/worker",
+  "targets/modal",
+]
 
 [dependency-groups]
 dev = [
@@ -39,6 +46,8 @@ src = [
   "benchmarks/scripts",
   "benchmarks/src",
   "benchmarks/tests",
+  "clients/mcp/src",
+  "clients/mcp/tests",
   "core/src",
   "core/tests",
   "contract-suite/src",
@@ -92,6 +101,7 @@ include = [
   "benchmarks/scripts",
   "benchmarks/src",
   "benchmarks/tests",
+  "clients/mcp",
   "core",
   "contract-suite",
   "services/worker",
@@ -108,6 +118,7 @@ venv = ".venv"
 extraPaths = [
   "benchmarks/scripts",
   "benchmarks/tests",
+  "clients/mcp/tests",
   "core/scripts",
   "core/tests",
   "deploy",
@@ -124,6 +135,7 @@ typeCheckingMode = "strict"
 minversion = "9.2"
 testpaths = [
   "benchmarks/tests",
+  "clients/mcp/tests",
   "core/tests",
   "contract-suite/tests",
   "services/worker/tests",
@@ -137,6 +149,7 @@ testpaths = [
 pythonpath = [
   "benchmarks/scripts",
   "benchmarks/tests",
+  "clients/mcp/tests",
   "core/scripts",
   "core/tests",
   "deploy",
@@ -173,11 +186,17 @@ source = [
   "slm_ocr",
   "slm_ocr_bench",
   "slm_ocr_contract",
+  "slm_ocr_mcp",
   "slm_ocr_modal",
   "slm_ocr_worker",
 ]
 # The contract suite runs only against a target, under `just contract`.
-omit = ["*/slm_ocr_contract/suite/test_*.py", "*/slm_ocr_contract/suite/conftest.py"]
+omit = [
+  "*/slm_ocr_contract/suite/test_*.py",
+  "*/slm_ocr_contract/suite/conftest.py",
+  # The MCP tool's opener for the other system (clients/mcp/coverage.toml).
+  "*/slm_ocr_mcp/_open_windows.py",
+]
 
 [tool.coverage.report]
 show_missing = true

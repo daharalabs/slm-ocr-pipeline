@@ -11,6 +11,7 @@ The [repository](https://github.com/daharalabs/slm-ocr-pipeline) holds the code,
 | Parse a document from the command line | [The pipeline and `slm-ocr parse`](pipeline.md) |
 | Follow the Kubernetes target | [The Kubernetes target](kubernetes.md), [the API](api.md), [the worker](worker.md) and [the job store](job-store.md) |
 | Run engines on Modal | [Running on Modal](modal.md) |
+| Let an agent parse a local file | [The MCP tool](mcp.md) |
 | Develop without a GPU | [The engine simulator](simulator.md) and [the contract suite](contract.md) |
 | Read the benchmarks | [Benchmarks](benchmarks.md) |
 | See why it is built this way | [Deviations from the reference](deviations.md) and the decision records |
