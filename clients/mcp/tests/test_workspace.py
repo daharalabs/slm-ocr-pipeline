@@ -153,6 +153,36 @@ def test_a_hard_link_whose_name_is_removed_after_the_open_is_refused(
         workspace.read("hard.pdf")
 
 
+def _replaced_as_it_is_opened(
+    monkeypatch: pytest.MonkeyPatch, name: Path, spare: Path
+) -> None:
+    """Put ``spare`` at ``name`` between the look at it and its open."""
+    opened = os.open
+
+    def swapping(
+        path: str | Path, flags: int, mode: int = 0o777, *, dir_fd: int | None = None
+    ) -> int:
+        if Path(path).name == name.name:
+            spare.replace(name)
+        return opened(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", swapping)
+
+
+def test_a_file_replaced_by_another_as_it_is_opened_is_refused(
+    layout: Layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spare = layout.root / "spare"
+    spare.write_bytes(PDF)
+    workspace = Workspace(str(layout.root))
+    _replaced_as_it_is_opened(monkeypatch, layout.root / "inside.pdf", spare)
+
+    with pytest.raises(RefusedError, match=r"^inside\.pdf changed while it was"):
+        workspace.read("inside.pdf")
+    # The swap was made.
+    assert not spare.exists()
+
+
 def test_a_hard_link_put_at_the_name_as_it_is_opened_is_refused(
     layout: Layout, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -160,19 +190,10 @@ def test_a_hard_link_put_at_the_name_as_it_is_opened_is_refused(
     # outside when it is opened, and gone when the open file is checked.
     spare = layout.root / "spare"
     os.link(layout.outside / "inside.pdf", spare)
-    opened = os.open
-
-    def swapping(
-        path: str | Path, flags: int, mode: int = 0o777, *, dir_fd: int | None = None
-    ) -> int:
-        if Path(path).name == "inside.pdf":
-            spare.replace(layout.root / "inside.pdf")
-        return opened(path, flags, mode, dir_fd=dir_fd)
-
     workspace = Workspace(
         str(layout.root), after_open=_removed(layout.root / "inside.pdf")
     )
-    monkeypatch.setattr(os, "open", swapping)
+    _replaced_as_it_is_opened(monkeypatch, layout.root / "inside.pdf", spare)
     # Windows keeps the name, so there the open file still has two.
     refused = (
         "has more than one hard link"
