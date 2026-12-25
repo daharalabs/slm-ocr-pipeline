@@ -204,7 +204,7 @@ It takes where the engine is from `SLM_OCR_ENGINE_URL`, `SLM_OCR_MODEL`, `SLM_OC
 | Part | Pin |
 |---|---|
 | SDK | `glmocr[selfhosted]` 0.1.5 (2026-04-08), tag `v0.1.5` at `98ef9846c7045774ff5391a50139e5cbe2850b54` |
-| Environment | [`benchmarks/envs/glmocr`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/envs/glmocr/pyproject.toml): a uv project of its own, Python 3.12, its other versions resolved as of the SDK's release and locked; on Linux, the builds of PyTorch without CUDA |
+| Environment | [`benchmarks/envs/glmocr`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/envs/glmocr/pyproject.toml): a uv project of its own, Python 3.12, its other versions resolved as of the SDK's release and locked (PyTorch's up to 2026-04-28, the day its index dates the builds without CUDA); on Linux, the builds of PyTorch without CUDA |
 | Layout model | [`PaddlePaddle/PP-DocLayoutV3_safetensors`](https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_safetensors/tree/e4f489dc536556fc1be02b973ba06756e0d4a2ac) at `e4f489dc536556fc1be02b973ba06756e0d4a2ac`, each file with its size and SHA-256 in [`glmocr_sdk.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/src/slm_ocr_bench/glmocr_sdk.py) |
 
 `just bench-fetch glmocr-layout` downloads the layout model to `~/.cache/slm-ocr/models/`, beside the pipeline's, and a run checks every file before it starts. The SDK is run with `HF_HUB_OFFLINE=1`, so it downloads nothing itself.

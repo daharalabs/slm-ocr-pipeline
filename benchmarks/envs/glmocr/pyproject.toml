@@ -21,6 +21,9 @@ package = false
 # own ranges leave open: a later release of a dependency could change what the
 # baseline reads or detects.
 exclude-newer = "2026-04-09T00:00:00Z"
+# PyTorch's index dates the builds of 2.11.0 without CUDA to their upload of
+# 2026-04-28; torchvision 0.26.0 pins that version.
+exclude-newer-package = { torch = "2026-04-29T00:00:00Z" }
 
 # A root of its own, though it lies inside the repository's workspace.
 [tool.uv.workspace]
