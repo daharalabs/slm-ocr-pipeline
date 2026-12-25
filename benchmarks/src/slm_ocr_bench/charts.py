@@ -45,6 +45,7 @@ from slm_ocr_bench.results import (
 )
 
 PAGE = "docs/benchmarks.md"
+_ON_GITHUB = "https://github.com/daharalabs/slm-ocr-pipeline/blob/main"
 
 # Folders of results/ that hold files of other formats, not result files.
 _OTHER_FORMATS = frozenset({"cold-start", "schema", "smoke"})
@@ -804,8 +805,8 @@ def _table(header: Sequence[str], rows: Iterable[Sequence[str]]) -> list[str]:
 
 
 def _file(run: Run) -> str:
-    # From docs/, where the page is.
-    return f"[result file](../{quote(run.path)})"
+    # The page is also a page of the docs site, which does not hold results/.
+    return f"[result file]({_ON_GITHUB}/{quote(run.path)})"
 
 
 def _served(result: ResultFile) -> str:

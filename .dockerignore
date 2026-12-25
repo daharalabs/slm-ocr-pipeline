@@ -27,6 +27,7 @@
 **/htmlcov
 **/dist
 **/build
+**/site
 **/*.egg-info
 **/target
 **/.env

@@ -1,6 +1,6 @@
 # Engine simulator
 
-The **simulator** stands in for an **engine**: it answers the OpenAI-compatible API without loading a **recogniser**, so code that talks to an engine can be developed and tested with no GPU ([D15](../plans/01-decisions.md), row V10 of the [deviations register](deviations.md)). It is [`llm-d-inference-sim`](https://github.com/llm-d/llm-d-inference-sim), Apache-2.0, used as published and pinned in [`compose.yaml`](../compose.yaml) by tag and multi-platform digest (`linux/amd64`, `linux/arm64`). Dependabot proposes updates.
+The **simulator** stands in for an **engine**: it answers the OpenAI-compatible API without loading a **recogniser**, so code that talks to an engine can be developed and tested with no GPU ([D15](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/01-decisions.md), row V10 of the [deviations register](deviations.md)). It is [`llm-d-inference-sim`](https://github.com/llm-d/llm-d-inference-sim), Apache-2.0, used as published and pinned in [`compose.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/compose.yaml) by tag and multi-platform digest (`linux/amd64`, `linux/arm64`). Dependabot proposes updates.
 
 It is used by the tests, locally and in CI, and for local work. It takes the engine's place on the Kubernetes **target** too, with the same settings, [slowed on kind](kubernetes.md#the-workloads). It says nothing about recognition quality, speed or cost, so no published figure comes from it.
 
@@ -23,7 +23,7 @@ curl -s http://127.0.0.1:18000/v1/chat/completions \
 
 ## In the tests
 
-A test that takes the `simulator` fixture ([`core/tests/conftest.py`](../core/tests/conftest.py)) gets a `Simulator` with two base URLs, `url` and `strict_url`, and is marked `simulator`:
+A test that takes the `simulator` fixture ([`core/tests/conftest.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/core/tests/conftest.py)) gets a `Simulator` with two base URLs, `url` and `strict_url`, and is marked `simulator`:
 
 ```python
 from simulator_support import MODEL, Simulator
@@ -44,7 +44,7 @@ A test that changes a setting through `POST /admin/config` puts it back, because
 
 ## Settings
 
-Both services read [`simulator/config.yaml`](../simulator/config.yaml); `simulator-strict` adds the `--strict` flag.
+Both services read [`simulator/config.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/simulator/config.yaml); `simulator-strict` adds the `--strict` flag.
 
 | Setting | Value | Why |
 | --- | --- | --- |
@@ -60,7 +60,7 @@ Both services read [`simulator/config.yaml`](../simulator/config.yaml); `simulat
 
 ## Limits
 
-These are where the simulator differs from what one might assume. The figures come from the check of v1.1.0 on an Apple M6 with Docker 29.9, whose commands are in the [milestone 2 breakdown](../plans/milestone-02-contracts.md#the-simulator-check-done-2026-12-22).
+These are where the simulator differs from what one might assume. The figures come from the check of v1.1.0 on an Apple M6 with Docker 29.9, whose commands are in the [milestone 2 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-02-contracts.md#the-simulator-check-done-2026-12-22).
 
 - **Images are not decoded or validated.** Any data URL is accepted, invalid base64 included. A passing test says nothing about whether an engine could read the image.
 - **Echo has its own format.** It returns the content of the last message only. A string comes back as it is. For a list of parts, the parts are joined by a newline, an image as `image: ` followed by its URL: an image and then the text `describe` come back as `image: data:image/png;base64,…` and `describe` on two lines.

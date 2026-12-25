@@ -11,6 +11,9 @@ dist/
 build/
 *.egg-info/
 
+# The built docs site (just docs-build)
+site/
+
 # Rust
 target/
 

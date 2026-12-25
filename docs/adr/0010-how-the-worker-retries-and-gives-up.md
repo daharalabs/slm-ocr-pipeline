@@ -1,6 +1,6 @@
 # How the worker retries and gives up
 
-A job that fails can be tried again, which may succeed, or be given up on, which stops it costing more. The **worker** decides by what the failure says about the document. A fault that depends on the document and the parse process alone is given up on after one attempt. A failure that something else can cause is retried a limited number of times. A failure that comes with an engine that has gone is not counted at all. These are choices C74 to C77 of the [milestone 8 breakdown](../../plans/milestone-08-worker.md), and [the job store layout](../job-store.md#attempts) says how each is written.
+A job that fails can be tried again, which may succeed, or be given up on, which stops it costing more. The **worker** decides by what the failure says about the document. A fault that depends on the document and the parse process alone is given up on after one attempt. A failure that something else can cause is retried a limited number of times. A failure that comes with an engine that has gone is not counted at all. These are choices C74 to C77 of the [milestone 8 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-08-worker.md), and [the job store layout](../job-store.md#attempts) says how each is written.
 
 ## What it decides
 

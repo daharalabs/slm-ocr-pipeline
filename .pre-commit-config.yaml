@@ -20,6 +20,13 @@ repos:
         args: [--fix=lf]
       - id: check-json
       - id: check-yaml
+        exclude: ^mkdocs\.yml$
+      # MkDocs' own tags, such as !!python/object/apply, which only the syntax
+      # check of --unsafe reads; `just docs-build` loads the file in full.
+      - id: check-yaml
+        name: check yaml (mkdocs.yml)
+        args: [--unsafe]
+        files: ^mkdocs\.yml$
       - id: check-toml
       - id: check-merge-conflict
       - id: check-symlinks

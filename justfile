@@ -197,6 +197,15 @@ readme-gifs:
 bench-chart:
     uv run --locked slm-ocr-bench charts
 
+# Build the docs site into site/, strictly: a broken link, a page the navigation
+# leaves out or a load from another host fails it
+docs-build:
+    uv run --locked python scripts/docs_site.py
+
+# Serve the docs site on http://127.0.0.1:8000, rebuilt as its sources change
+docs-serve *options:
+    uv run --locked mkdocs serve {{options}}
+
 # Check the figures, the benchmark page and the README's text, logos, tapes and links
 readme-check:
     uv run --locked python docs/assets/readme_assets.py --check
