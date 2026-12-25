@@ -18,7 +18,8 @@ use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpListener;
 use tokio::task::{AbortHandle, JoinSet};
 
 use super::{Metrics, Seldom};
@@ -37,8 +38,9 @@ const CONNECTION_LIMIT: Duration = Duration::from_secs(3);
 const MAX_HEAD: usize = 16 * 1024;
 
 /// A scraper needs very few connections. At this many, one is closed for a newer
-/// one, so that a scrape gets in however many others there are: the oldest whose
-/// request has not arrived, or, when all have asked, the oldest.
+/// one: the oldest whose request has not arrived, or, when all have asked, the
+/// oldest. So a scraper that sends its request at once gets in ahead of silent
+/// connections; one that is slow to send it can be closed as they are.
 const MAX_OPEN: usize = 32;
 
 /// An open connection.
@@ -100,7 +102,12 @@ pub async fn serve(listener: TcpListener, metrics: Metrics, store: JobStore) {
 }
 
 /// Answer the one request of a connection, noting in `asked` that it arrived.
-async fn converse(stream: TcpStream, metrics: Metrics, store: JobStore, asked: Arc<AtomicBool>) {
+async fn converse(
+    stream: impl AsyncRead + AsyncWrite + Unpin,
+    metrics: Metrics,
+    store: JobStore,
+    asked: Arc<AtomicBool>,
+) {
     let service = service_fn(move |request: Request<Incoming>| {
         asked.store(true, Ordering::Relaxed);
         let (metrics, store) = (metrics.clone(), store.clone());
@@ -158,4 +165,43 @@ fn is_the_client_s(error: &io::Error) -> bool {
         error.kind(),
         ConnectionAborted | ConnectionRefused | ConnectionReset
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::env::VarError;
+
+    use tokio::io::AsyncWriteExt;
+    use tokio::time::Instant;
+
+    use super::*;
+    use crate::config::Config;
+
+    // No socket shows this, as the answer is too small to block one's write.
+    #[tokio::test]
+    async fn a_connection_whose_answer_is_not_read_is_closed_at_its_limit() {
+        let config = Config::from_vars(|name| match name {
+            // Nothing listens there.
+            "API_REDIS_URL" => Ok("redis://127.0.0.1:1".to_owned()),
+            _ => Err(VarError::NotPresent),
+        })
+        .unwrap();
+        let store = JobStore::new(&config).unwrap();
+        // It holds 64 bytes each way, and the client reads none.
+        let (mut client, server) = tokio::io::duplex(64);
+        let started = Instant::now();
+        let conversation = tokio::spawn(converse(server, Metrics::new(), store, Arc::default()));
+
+        client
+            .write_all(b"GET /metrics HTTP/1.1\r\n\r\n")
+            .await
+            .unwrap();
+
+        tokio::time::timeout(Duration::from_secs(10), conversation)
+            .await
+            .expect("still open after 10 s")
+            .unwrap();
+        // The limit closed it, and nothing before that.
+        assert!(started.elapsed() >= CONNECTION_LIMIT);
+    }
 }

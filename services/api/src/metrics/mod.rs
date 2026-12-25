@@ -446,3 +446,86 @@ pub(crate) async fn count_requests(
     metrics.request(operation, response.status().as_u16(), arrived.elapsed());
     response
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use redis::{ErrorKind, RedisError};
+
+    use super::*;
+    use crate::store::JobId;
+
+    #[test]
+    fn a_refusal_by_a_limit_is_no_error_of_the_job_store() {
+        for refusal in [
+            StoreError::TooManyUnfinished {
+                unfinished: 2,
+                limit: 2,
+            },
+            StoreError::MemoryShort { used: 9, max: 10 },
+            StoreError::DocumentTooLarge { size: 10_485_761 },
+        ] {
+            assert_eq!(error_kind(&refusal), None, "{refusal}");
+        }
+    }
+
+    #[test]
+    fn each_error_of_the_job_store_has_its_kind() {
+        let server = |error: RedisError| StoreError::Server(error);
+        let io = |kind| server(io::Error::from(kind).into());
+        for (error, kind) in [
+            (StoreError::PoolTimeout, "pool_timeout"),
+            (StoreError::Pool("closed".to_owned()), "pool"),
+            (io(io::ErrorKind::ConnectionRefused), "connection"),
+            // A time-out is an error of input and output too.
+            (io(io::ErrorKind::TimedOut), "timeout"),
+            (server((ErrorKind::Extension, "NOPERM").into()), "reply"),
+            (
+                StoreError::MemoryUnread("no INFO".to_owned()),
+                "memory_unread",
+            ),
+            (
+                StoreError::CorruptRecord {
+                    job_id: JobId::random(),
+                    reason: "no state".to_owned(),
+                },
+                "corrupt_record",
+            ),
+            (
+                StoreError::CorruptResult {
+                    job_id: JobId::random(),
+                    reason: "not a string".to_owned(),
+                },
+                "corrupt_result",
+            ),
+        ] {
+            assert_eq!(error_kind(&error), Some(kind), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_request_is_counted_under_the_operation_it_is_for() {
+        let job = "/v1/jobs/{job_id}";
+        let result = "/v1/jobs/{job_id}/result";
+        for (method, path, name) in [
+            (Method::POST, Some("/v1/jobs"), "submitDocument"),
+            (Method::GET, Some(job), "getJob"),
+            (Method::HEAD, Some(job), "getJob"),
+            (Method::GET, Some(result), "getJobResult"),
+            (Method::HEAD, Some(result), "getJobResult"),
+            (Method::GET, Some("/healthz"), "healthz"),
+            (Method::HEAD, Some("/healthz"), "healthz"),
+            (Method::GET, Some("/readyz"), "readyz"),
+            (Method::HEAD, Some("/readyz"), "readyz"),
+            // Another method on a path, and a path there is not.
+            (Method::GET, Some("/v1/jobs"), "other"),
+            (Method::HEAD, Some("/v1/jobs"), "other"),
+            (Method::POST, Some(job), "other"),
+            (Method::DELETE, Some("/healthz"), "other"),
+            (Method::GET, None, "other"),
+        ] {
+            assert_eq!(operation(&method, path), name, "{method} {path:?}");
+        }
+    }
+}

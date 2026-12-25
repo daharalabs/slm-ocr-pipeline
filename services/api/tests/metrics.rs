@@ -426,6 +426,20 @@ async fn a_check_in_progress_is_shown_until_it_ends() {
         Some(0.0)
     );
     assert_eq!(checks(&after, "unreadable_document"), Some(1.0));
+    // The check lasted API_CHECK_TIMEOUT, and the request that made it no less.
+    for (name, labels) in [
+        (
+            "slm_ocr_api_check_seconds_sum",
+            &[("verdict", "unreadable_document")][..],
+        ),
+        (
+            "slm_ocr_api_request_seconds_sum",
+            &[("operation", "submitDocument"), ("status", "422")],
+        ),
+    ] {
+        let seconds = after.value(name, labels).unwrap();
+        assert!(seconds >= 3.0, "{name}: {seconds}");
+    }
 }
 
 /// The stand-in checker `name` of `tests/checkers`, linked from a directory of
