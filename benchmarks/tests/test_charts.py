@@ -26,6 +26,9 @@ MADE_UP = Path(__file__).resolve().parent / "fixtures" / "made-up-results"
 SVG = "{http://www.w3.org/2000/svg}"
 
 PAGE = "docs/benchmarks.md"
+# The page is read on GitHub and on the docs site, which does not hold results/,
+# so it links a result file by its URL.
+RESULTS_ON_GITHUB = "https://github.com/daharalabs/slm-ocr-pipeline/blob/main/results"
 CHARTS = ("docs/assets/accuracy-cost-light.svg", "docs/assets/accuracy-cost-dark.svg")
 
 OURS_ACCURACY = "omnidocbench/slm-ocr/2000-01-01-fixture-accuracy.json"
@@ -154,11 +157,13 @@ def section(markdown: str, heading: str) -> str:
 
 
 def row(markdown: str, *holding: str) -> str:
-    """The one table row that holds every one of ``holding``."""
+    """The one table row whose words hold every one of ``holding``; where its
+    links go is not among them."""
     [line] = [
         line
         for line in markdown.splitlines()
-        if line.startswith("|") and all(part in line for part in holding)
+        if line.startswith("|")
+        and all(part in re.sub(r"\]\([^)]*\)", "]", line) for part in holding)
     ]
     return line
 
@@ -181,13 +186,13 @@ def test_each_system_with_both_runs_is_a_point(root: Path) -> None:
     ours = row(points, "slm-ocr")
     assert "| 50.00 |" in ours
     assert "| $2 |" in ours
-    assert f"](../results/{OURS_ACCURACY})" in ours
-    assert f"](../results/{OURS_32})" in ours
+    assert f"]({RESULTS_ON_GITHUB}/{OURS_ACCURACY})" in ours
+    assert f"]({RESULTS_ON_GITHUB}/{OURS_32})" in ours
     theirs = row(points, "glmocr")
     assert "| 40.00 |" in theirs
     assert "| $4 |" in theirs
-    assert f"](../results/{THEIRS_ACCURACY})" in theirs
-    assert f"](../results/{THEIRS_THROUGHPUT})" in theirs
+    assert f"]({RESULTS_ON_GITHUB}/{THEIRS_ACCURACY})" in theirs
+    assert f"]({RESULTS_ON_GITHUB}/{THEIRS_THROUGHPUT})" in theirs
     assert OURS_64 not in points
     for command in (
         "slm-ocr-bench omnidocbench --made-up fixture-accuracy",
@@ -402,9 +407,9 @@ def test_the_concurrency_64_run_is_in_the_throughput_table(root: Path) -> None:
     table = section(page(root), "### Throughput and engine cost")
     # The pipeline's concurrency counts requests, not pages.
     assert "| Recognition requests in flight, at most |" in table
-    assert f"](../results/{OURS_32})" in row(table, "concurrency 32")
+    assert f"]({RESULTS_ON_GITHUB}/{OURS_32})" in row(table, "concurrency 32")
     at_64 = row(table, "concurrency 64")
-    assert f"](../results/{OURS_64})" in at_64
+    assert f"]({RESULTS_ON_GITHUB}/{OURS_64})" in at_64
     # Pages per second, engine cost at the requests and at the limits, latency
     # percentiles, layout seconds, and the hardware.
     for figure in (
@@ -430,7 +435,7 @@ def test_olmocr_bench_is_in_a_table_and_never_on_the_chart(root: Path) -> None:
         assert "olmOCR" not in chart(root, which)
     table = section(page(root), "### olmOCR-bench")
     ours = row(table, "slm-ocr", "30.00")
-    assert f"](../results/{OLMOCR})" in ours
+    assert f"]({RESULTS_ON_GITHUB}/{OLMOCR})" in ours
     assert "95% interval 29.00 to 31.00" in ours
     assert "25" in row(table, "overall_without_headers_footers")
     assert "20" in row(table, "table_tests")
@@ -865,7 +870,7 @@ def test_a_point_is_a_system_on_one_engine_and_recogniser_revision(
     for on, files in zip(named, ((OURS_ACCURACY, OURS_32), later), strict=True):
         line = row(points, "slm-ocr", on)
         for name in files:
-            assert f"](../results/{name})" in line
+            assert f"]({RESULTS_ON_GITHUB}/{name})" in line
         assert f"**slm-ocr 0.0.0-fixture on {on}**" in points
         assert f"slm-ocr 0.0.0-fixture on {on}" in words(chart(root))
         assert f"slm-ocr 0.0.0-fixture on {on}: overall" in chart(root)
@@ -881,7 +886,7 @@ def test_a_newer_run_without_its_partner_leaves_the_older_point(root: Path) -> N
     assert draw(root) == 0
 
     points = section(page(root), "### The chart's points")
-    assert f"](../results/{OURS_ACCURACY})" in row(points, "slm-ocr")
+    assert f"]({RESULTS_ON_GITHUB}/{OURS_ACCURACY})" in row(points, "slm-ocr")
     assert later not in points
     assert later in section(page(root), "### OmniDocBench")
 
@@ -900,7 +905,7 @@ def test_a_run_moved_under_superseded_is_retired(root: Path) -> None:
 
     written = page(root)
     assert "superseded" not in written
-    assert f"](../results/{later})" in row(
+    assert f"]({RESULTS_ON_GITHUB}/{later})" in row(
         section(written, "### The chart's points"), "slm-ocr 0.0.1-fixture"
     )
 

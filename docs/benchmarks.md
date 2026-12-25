@@ -1,8 +1,8 @@
 # Benchmarks
 
-This project measures quality on two public **benchmarks**, OmniDocBench and olmOCR-bench, each with its official scorer. The [milestone 5 breakdown](../plans/milestone-05-evaluation-harness.md) sets out what will be measured and how.
+This project measures quality on two public **benchmarks**, OmniDocBench and olmOCR-bench, each with its official scorer. The [milestone 5 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-05-evaluation-harness.md) sets out what will be measured and how.
 
-Every score, speed and cost of ours on this page comes from a **result file** under [`results/`](../results/README.md), which records one **run**: what ran, on what, the commands and what was measured. The exception is the published reference figures, which are other people's: the generator keeps each with its source, and the page labels it as published. The part below between the two `gen:results` comments is generated from those files by `just bench-chart`; `just readme-check`, which CI runs, fails when it differs from them.
+Every score, speed and cost of ours on this page comes from a **result file** under [`results/`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/results/README.md), which records one **run**: what ran, on what, the commands and what was measured. The exception is the published reference figures, which are other people's: the generator keeps each with its source, and the page labels it as published. The part below between the two `gen:results` comments is generated from those files by `just bench-chart`; `just readme-check`, which CI runs, fails when it differs from them.
 
 ## Reading the chart
 
@@ -43,7 +43,7 @@ So its pages, its ground truth and anything that holds their text, the predictio
 
 > This dataset is licensed under ODC-BY-1.0. It is intended for research and educational use in accordance with AI2's [Responsible Use Guidelines](https://allenai.org/responsible-use).
 
-The licence asks that what is published from the database says where it came from; [`NOTICE`](../NOTICE) credits it.
+The licence asks that what is published from the database says where it came from; [`NOTICE`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/NOTICE) credits it.
 
 ### Fetching
 
@@ -54,13 +54,13 @@ just bench-fetch olmocrbench
 
 Each runs `slm-ocr-bench fetch <benchmark>`, which prints the directory it writes to, `~/.cache/slm-ocr/benchmarks/<benchmark>/<revision>/`, and writes nothing into the repository.
 
-Every file has its size and SHA-256 in a committed manifest, in [`benchmarks/src/slm_ocr_bench/manifests/`](../benchmarks/src/slm_ocr_bench/manifests/). A file is downloaded over verified TLS from a URL that names the revision's commit (a redirect is followed only to the same host, `huggingface.co` or a host under `hf.co`), written under a temporary name, and renamed only once its size and SHA-256 are right. A file that is already there is hashed again, not trusted: if it is right it is kept, and if not it is fetched anew. A fetch that stops partway can be run again, and keeps the files it has.
+Every file has its size and SHA-256 in a committed manifest, in [`benchmarks/src/slm_ocr_bench/manifests/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/benchmarks/src/slm_ocr_bench/manifests/). A file is downloaded over verified TLS from a URL that names the revision's commit (a redirect is followed only to the same host, `huggingface.co` or a host under `hf.co`), written under a temporary name, and renamed only once its size and SHA-256 are right. A file that is already there is hashed again, not trusted: if it is right it is kept, and if not it is fetched anew. A fetch that stops partway can be run again, and keeps the files it has.
 
-[`scripts/dataset_manifest.py`](../scripts/dataset_manifest.py) makes the manifests from the Hub's API. The SHA-256 of a file in Git LFS is in the listing; the few files outside LFS, such as olmOCR-bench's tests and the READMEs, are downloaded to be hashed. No image or PDF is downloaded to make a manifest.
+[`scripts/dataset_manifest.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/scripts/dataset_manifest.py) makes the manifests from the Hub's API. The SHA-256 of a file in Git LFS is in the listing; the few files outside LFS, such as olmOCR-bench's tests and the READMEs, are downloaded to be hashed. No image or PDF is downloaded to make a manifest.
 
 ### OmniDocBench's pages over 10 MiB
 
-Eight of OmniDocBench's page images are larger than the largest document the pipeline accepts by default, 10 MiB (10,485,760 bytes), which the API and `slm-ocr parse` also refuse. Parsed as they are, they would count against this project's pipeline and not against a system without the limit. A benchmark run therefore raises the limit to 32 MiB (33,554,432 bytes), through `DocumentConfig.max_document_bytes`, which only a library caller can set, so that every system reads the same input; the API and `slm-ocr parse` keep 10 MiB. Each result file lists the pages over 10 MiB and the limit used (C117 in the [breakdown](../plans/milestone-05-evaluation-harness.md)). The list comes from the manifest's sizes:
+Eight of OmniDocBench's page images are larger than the largest document the pipeline accepts by default, 10 MiB (10,485,760 bytes), which the API and `slm-ocr parse` also refuse. Parsed as they are, they would count against this project's pipeline and not against a system without the limit. A benchmark run therefore raises the limit to 32 MiB (33,554,432 bytes), through `DocumentConfig.max_document_bytes`, which only a library caller can set, so that every system reads the same input; the API and `slm-ocr parse` keep 10 MiB. Each result file lists the pages over 10 MiB and the limit used (C117 in the [breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-05-evaluation-harness.md)). The list comes from the manifest's sizes:
 
 | Page image | Bytes |
 |---|---|
@@ -124,7 +124,7 @@ A result file of a Modal engine over the pinned dataset is written to `results/o
 |---|---|
 | Benchmark | OmniDocBench v1.6, at the dataset revision above |
 | Scorer | [`opendatalab/OmniDocBench`](https://github.com/opendatalab/OmniDocBench/tree/66489b1cba746369d3312e8238248143e086d130) at `66489b1cba746369d3312e8238248143e086d130`, package version 1.6.0 |
-| Environment | [`benchmarks/envs/omnidocbench`](../benchmarks/envs/omnidocbench/pyproject.toml): a uv project of its own, Python 3.11, the versions the scorer's requirements pin and `uv.lock` for the rest |
+| Environment | [`benchmarks/envs/omnidocbench`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/envs/omnidocbench/pyproject.toml): a uv project of its own, Python 3.11, the versions the scorer's requirements pin and `uv.lock` for the rest |
 | Image for CDM | `ghcr.io/zeng-weijun/omnidocbench-eval:repro-ubuntu2204`, built 2026-04-08, at digest `sha256:6116ad72172e763b5c43e963d5efebf2093f2362b975f58156ce4f6c9142e617` (linux/amd64) |
 | Settings | the scorer's `configs/end2end.yaml` metrics with `quick_match`; match timeouts of 420 s and 300 s (truncated search), a TEDS timeout of 120 s, and the worker counts recorded in each result |
 
@@ -139,7 +139,7 @@ Two behaviours of the scorer worth knowing:
 
 ### Formula renders (CDM)
 
-The image runs with `--network none`, and only four mounts: the scorer's code with the harness's [driver](../benchmarks/envs/omnidocbench/driver.py), the ground truth and the predictions, read-only, and one output directory. It is not redistributed. The scorer gives each `pdflatex` and ImageMagick command 30 s, and a formula that fails or times out to render scores 0, which emulation on a Mac makes likelier. The driver counts those renders, for the ground truth and for the predictions apart, and the result file holds both counts. A run in which a ground-truth render failed or timed out is written to its run directory only, and is not committed as a reproduction or a comparison.
+The image runs with `--network none`, and only four mounts: the scorer's code with the harness's [driver](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/envs/omnidocbench/driver.py), the ground truth and the predictions, read-only, and one output directory. It is not redistributed. The scorer gives each `pdflatex` and ImageMagick command 30 s, and a formula that fails or times out to render scores 0, which emulation on a Mac makes likelier. The driver counts those renders, for the ground truth and for the predictions apart, and the result file holds both counts. A run in which a ground-truth render failed or timed out is written to its run directory only, and is not committed as a reproduction or a comparison.
 
 ### Licences of the measuring tools
 
@@ -157,4 +157,4 @@ The image for CDM carries, beside Python's packages, TeX Live 2025, ImageMagick 
 
 ### The fixtures
 
-[`benchmarks/tests/fixtures/omnidocbench/`](../benchmarks/tests/fixtures/omnidocbench/OmniDocBench.json) holds two pages in OmniDocBench's format, with formulas and tables, made by [`make_omnidocbench_fixture.py`](../benchmarks/scripts/make_omnidocbench_fixture.py) from the project's own pages; nothing is copied from the dataset. CI's `benchmarks` job runs them through the official scorer (`just test-scorers`): predictions written from the ground truth score a text edit distance of 0 and table TEDS of 100, and a run of the pipeline against the simulator writes a result file.
+[`benchmarks/tests/fixtures/omnidocbench/`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/tests/fixtures/omnidocbench/OmniDocBench.json) holds two pages in OmniDocBench's format, with formulas and tables, made by [`make_omnidocbench_fixture.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/scripts/make_omnidocbench_fixture.py) from the project's own pages; nothing is copied from the dataset. CI's `benchmarks` job runs them through the official scorer (`just test-scorers`): predictions written from the ground truth score a text edit distance of 0 and table TEDS of 100, and a run of the pipeline against the simulator writes a result file.

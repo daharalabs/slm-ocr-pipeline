@@ -1,8 +1,8 @@
 # Worker
 
-The **worker** is the Kubernetes **target**'s service that takes **jobs** from the [job store](job-store.md), runs the **pipeline** on each and finishes it. It is a Python package of its own, `slm-ocr-worker` in [`services/worker/`](../services/worker/), which depends on the pipeline (`slm-ocr`), the job store's client and the metrics library. Terms in **bold** are defined in [`GLOSSARY.md`](../GLOSSARY.md).
+The **worker** is the Kubernetes **target**'s service that takes **jobs** from the [job store](job-store.md), runs the **pipeline** on each and finishes it. It is a Python package of its own, `slm-ocr-worker` in [`services/worker/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/services/worker/), which depends on the pipeline (`slm-ocr`), the job store's client and the metrics library. Terms in **bold** are defined in [`GLOSSARY.md`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/GLOSSARY.md).
 
-It was built in [milestone 8](../plans/milestone-08-worker.md). It has its [configuration](#configuration), its [logs](#logs), the job store's scripts and the module that runs them ([`store.py`](../services/worker/src/slm_ocr_worker/store.py)), [the loop](#how-a-job-moves-through-the-worker) ([`loop.py`](../services/worker/src/slm_ocr_worker/loop.py)), the [parse process](#the-parse-process) with the code that runs it ([`parsing.py`](../services/worker/src/slm_ocr_worker/parsing.py)), and its [health endpoints](#health-and-readiness) and [metrics](#metrics) ([`http.py`](../services/worker/src/slm_ocr_worker/http.py), [`metrics.py`](../services/worker/src/slm_ocr_worker/metrics.py)). [Tests with real worker processes](#what-the-exit-evidence-shows) show a killed worker's job finishing on another and a poisoned job dead-lettered.
+It was built in [milestone 8](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-08-worker.md). It has its [configuration](#configuration), its [logs](#logs), the job store's scripts and the module that runs them ([`store.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/services/worker/src/slm_ocr_worker/store.py)), [the loop](#how-a-job-moves-through-the-worker) ([`loop.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/services/worker/src/slm_ocr_worker/loop.py)), the [parse process](#the-parse-process) with the code that runs it ([`parsing.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/services/worker/src/slm_ocr_worker/parsing.py)), and its [health endpoints](#health-and-readiness) and [metrics](#metrics) ([`http.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/services/worker/src/slm_ocr_worker/http.py), [`metrics.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/services/worker/src/slm_ocr_worker/metrics.py)). [Tests with real worker processes](#what-the-exit-evidence-shows) show a killed worker's job finishing on another and a poisoned job dead-lettered.
 
 ## Two programs
 
@@ -136,7 +136,7 @@ Milestone 9 configures the scraping and the dashboards. A kubelet's probes and a
 
 ## What the exit evidence shows
 
-[`test_exit_evidence.py`](../services/worker/tests/test_exit_evidence.py) runs `slm-ocr-worker` processes, two at a time, with their parse processes, against Valkey and the [simulator](simulator.md), with jobs written [as the API writes them](job-store.md#submitting-a-job).
+[`test_exit_evidence.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/services/worker/tests/test_exit_evidence.py) runs `slm-ocr-worker` processes, two at a time, with their parse processes, against Valkey and the [simulator](simulator.md), with jobs written [as the API writes them](job-store.md#submitting-a-job).
 
 | Test | What happens | What it shows |
 |---|---|---|
@@ -144,7 +144,7 @@ Milestone 9 configures the scraping and the dashboards. A kubelet's probes and a
 | A poisoned job | Three marked jobs come first in the stream: one whose parse process crashes, one whose parse process never ends and one whose parse process kills its worker. Three ordinary jobs follow. A worker that ends is replaced, as Kubernetes would. | The crash is dead-lettered as `crashed` after one attempt; the one that never ends as `attempts_exhausted` after three; the one that kills its worker as `attempts_exhausted` at its fourth delivery, after three workers. Every ordinary job ends `succeeded` before either of the last two is given up on. |
 | A stopped worker | A worker with a job under way is sent SIGTERM, and the job outlasts `WORKER_SHUTDOWN_TIMEOUT` | The job is handed back and the other worker takes it at once, within a third of `WORKER_CLAIM_IDLE` of the signal. It ends `succeeded` with a delivery count of 1: no attempt was counted against it. The stopped worker exits 0. |
 
-No real document that harms a parser is used: the faults come from a test program given as `WORKER_PARSER`, [`faulty_parse_job.py`](../services/worker/tests/faulty_parse_job.py), which fails as a marked document says and is `slm-ocr-parse-job` for any other.
+No real document that harms a parser is used: the faults come from a test program given as `WORKER_PARSER`, [`faulty_parse_job.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/services/worker/tests/faulty_parse_job.py), which fails as a marked document says and is `slm-ocr-parse-job` for any other.
 
 To run them, which needs Docker and the layout model's weights (`just fetch-models`):
 
@@ -185,7 +185,7 @@ JSON lines on standard output with `timestamp`, `level`, `message`, `target` and
 
 ## The parse process
 
-Each **attempt** runs in a process of its own, `WORKER_PARSER`, by default `slm-ocr-parse-job` ([`parse_job.py`](../services/worker/src/slm_ocr_worker/parse_job.py)), started for it and never reused. The worker reads the **document** from the job store and writes it to the process's standard input; the process parses it with the pipeline and writes one JSON object to standard output. No file is written, and the process is not given the job store's URL. It imports the pipeline and the standard library only.
+Each **attempt** runs in a process of its own, `WORKER_PARSER`, by default `slm-ocr-parse-job` ([`parse_job.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/services/worker/src/slm_ocr_worker/parse_job.py)), started for it and never reused. The worker reads the **document** from the job store and writes it to the process's standard input; the process parses it with the pipeline and writes one JSON object to standard output. No file is written, and the process is not given the job store's URL. It imports the pipeline and the standard library only.
 
 | It answers | When |
 |---|---|

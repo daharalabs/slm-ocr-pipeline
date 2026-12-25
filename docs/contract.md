@@ -1,6 +1,6 @@
 # Running the contract suite
 
-The **contract suite** holds a running **target** to the [contract](../contracts/README.md) over HTTP alone: it takes a base URL and, if the target's perimeter asks for them, headers. It runs from a checkout of this repository, with [`uv` and `just`](../CONTRIBUTING.md#running-the-checks-locally) installed, because it reads the files in [`contracts/`](../contracts/).
+The **contract suite** holds a running **target** to the [contract](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contracts/README.md) over HTTP alone: it takes a base URL and, if the target's perimeter asks for them, headers. It runs from a checkout of this repository, with [`uv` and `just`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/CONTRIBUTING.md#running-the-checks-locally) installed, because it reads the files in [`contracts/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/contracts/).
 
 ```console
 $ just contract <base-url> [options]
@@ -23,7 +23,7 @@ $ just contract https://example.test "--header 'Authorization: Bearer <token>'" 
 | Option | Default | What it does |
 | --- | --- | --- |
 | `--header NAME:VALUE` | none | A header to send with every request. Repeatable. |
-| `--document PATH` | [`two-page-text.pdf`](../contracts/examples/documents/two-page-text.pdf) | The document whose job is watched. A relative path starts at the root of the checkout, and one with a space needs its own quotes, as a header does. |
+| `--document PATH` | [`two-page-text.pdf`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contracts/examples/documents/two-page-text.pdf) | The document whose job is watched. A relative path starts at the root of the checkout, and one with a space needs its own quotes, as a header does. |
 | `--expect-outcome {succeeded,partial,failed}` | `succeeded` | How the target ends the watched job. It selects the test of that outcome; the tests of the other two are deselected. |
 | `--poll-interval SECONDS` | `1` | How long to wait between two reads of the watched job. |
 | `--poll-timeout SECONDS` | `300` | How long the watched job may take to finish. Past it, the tests of that job fail. |
@@ -36,7 +36,7 @@ The suite submits documents, so a target works on every one that it accepts: twe
 
 The tests of reading a job watch one job. The suite asks for its result and reads its status until it has finished, then a few times more.
 
-The document of that job is [`contracts/examples/documents/two-page-text.pdf`](../contracts/examples/documents/two-page-text.pdf): two pages, each with several separate blocks of text, all of it pictures with no text layer. A target therefore has to recognise it, and has more than one piece of recognition to do, one for each page or one for each block it finds, so that it can fail some of them or all of them. `--document` watches another document instead. For the `partial` and `failed` outcomes it needs the same two properties: a page with a text layer may be read without any recognition, and a single small piece of work cannot partly fail.
+The document of that job is [`contracts/examples/documents/two-page-text.pdf`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contracts/examples/documents/two-page-text.pdf): two pages, each with several separate blocks of text, all of it pictures with no text layer. A target therefore has to recognise it, and has more than one piece of recognition to do, one for each page or one for each block it finds, so that it can fail some of them or all of them. `--document` watches another document instead. For the `partial` and `failed` outcomes it needs the same two properties: a page with a text layer may be read without any recognition, and a single small piece of work cannot partly fail.
 
 ## What each run needs from a target
 
@@ -59,7 +59,7 @@ Two things depend on time:
 
 ## The in-memory implementation
 
-No document is worked on: every job ends with the outcome given at startup, after the delays given there, and a result is one of the [example results](../contracts/examples/valid/). A document is still checked: an image over the pixel limit is refused from its header, before it is decoded, and a PDF with more pages than the page limit is refused.
+No document is worked on: every job ends with the outcome given at startup, after the delays given there, and a result is one of the [example results](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/contracts/examples/valid/). A document is still checked: an image over the pixel limit is refused from its header, before it is decoded, and a PDF with more pages than the page limit is refused.
 
 Its multipart parser, `python-multipart`, refuses a part with more than 8 headers, or with a header line of more than 4,224 bytes, and the request is 400 `missing_document`, as the contract permits.
 
@@ -91,7 +91,7 @@ For the `partial` and `failed` outcomes, stop the worker, start it again with th
 
 | Outcome | The worker is started with | Why the job ends so |
 | --- | --- | --- |
-| `partial` | `SLM_OCR_MAX_TOKENS=2500` | The simulator echoes each crop, so an answer is as long as its crop, and this limit cuts off the longest ones of `two-page-text.pdf` and not the others, which a test [pins](../services/worker/tests/test_contract_api_job.py) |
+| `partial` | `SLM_OCR_MAX_TOKENS=2500` | The simulator echoes each crop, so an answer is as long as its crop, and this limit cuts off the longest ones of `two-page-text.pdf` and not the others, which a test [pins](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/services/worker/tests/test_contract_api_job.py) |
 | `failed` | `SLM_OCR_ENGINE_HEADERS='X-Return-Error: 500'` | Every recognition request is answered 500, which the pipeline does not retry |
 
 The suite returns while the worker is still working through the jobs it submitted, so let the worker's log go quiet before stopping it; a job left waiting is taken by the next worker, with its settings, and the next suite run's watched job queues behind it.
@@ -102,7 +102,7 @@ CI's `contract-api` job runs the suite and Schemathesis this way, with a release
 
 ## The API and the stand-in worker
 
-The **stand-in worker** runs the API's jobs through their life without the layout model's weights or an engine: it does the part of a worker's work in the [job store](job-store.md) that a job's life needs, with the same two Lua scripts, and parses nothing. It takes a job, marks it `running`, ends it with the outcome it was started with, writes one of the [example results](../contracts/examples/valid/), deletes the document, and drops the stream entry. It takes back no job from a worker that died, retries nothing and dead-letters nothing. It is for tests and local work only.
+The **stand-in worker** runs the API's jobs through their life without the layout model's weights or an engine: it does the part of a worker's work in the [job store](job-store.md) that a job's life needs, with the same two Lua scripts, and parses nothing. It takes a job, marks it `running`, ends it with the outcome it was started with, writes one of the [example results](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/contracts/examples/valid/), deletes the document, and drops the stream entry. It takes back no job from a worker that died, retries nothing and dead-letters nothing. It is for tests and local work only.
 
 With Docker, and in a terminal each:
 
@@ -130,7 +130,7 @@ It works one job at a time, so with delays a job also waits behind those submitt
 
 ## Schemathesis
 
-[Schemathesis](https://schemathesis.readthedocs.io/) generates requests from [`openapi.yaml`](../contracts/openapi.yaml), valid and not, and checks that none gets a 5xx or an answer the document does not describe. CI runs it against the in-memory implementation and against the [API with the worker](#the-api-and-the-worker), once for each outcome, with no delays.
+[Schemathesis](https://schemathesis.readthedocs.io/) generates requests from [`openapi.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contracts/openapi.yaml), valid and not, and checks that none gets a 5xx or an answer the document does not describe. CI runs it against the in-memory implementation and against the [API with the worker](#the-api-and-the-worker), once for each outcome, with no delays.
 
 ```console
 $ just schemathesis <base-url>
@@ -148,9 +148,9 @@ The recipe does not print the command it runs, but Schemathesis prints each fail
 
 It learns which job to read after a submission from the links that `openapi.yaml` declares on the 202 response, from `job_id` in the body to the two reads. Without them it would go by `Location`, which it follows only as a path from the root, so no accepted job of a target that answers with a relative reference, as the API does, would be read.
 
-Its settings are in [`contract-suite/schemathesis.toml`](../contract-suite/schemathesis.toml). No check that is on by default is switched off, and no status is excused from the checks of the answers. What is changed:
+Its settings are in [`contract-suite/schemathesis.toml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contract-suite/schemathesis.toml). No check that is on by default is switched off, and no status is excused from the checks of the answers. What is changed:
 
-- **Submissions carry documents.** The schema of the `document` part has no type, so Schemathesis would send a plain field, which is always refused, and it cannot make a PDF, PNG or JPEG: no job would be created, and no job read. [`contract-suite/schemathesis_hooks.py`](../contract-suite/schemathesis_hooks.py) marks the part as a file in the copy of the document that Schemathesis loads, and fills it with fixture documents, some accepted and some refused, or with random bytes. `openapi.yaml` itself is unchanged.
+- **Submissions carry documents.** The schema of the `document` part has no type, so Schemathesis would send a plain field, which is always refused, and it cannot make a PDF, PNG or JPEG: no job would be created, and no job read. [`contract-suite/schemathesis_hooks.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contract-suite/schemathesis_hooks.py) marks the part as a file in the copy of the document that Schemathesis loads, and fills it with fixture documents, some accepted and some refused, or with random bytes. `openapi.yaml` itself is unchanged.
 - **Field names that a header can hold.** Schemathesis makes up extra fields with any name, and a name goes into its part's header, where HTTP allows no control character but the tab. The contract lets a target answer 400 `missing_document` to a part header that HTTP does not allow, as the API does to one holding such a character, and that would fail the check on valid submissions below, so the hook puts `_` for each before a request is sent.
 - **No undocumented methods.** Schemathesis would also send each path the methods it does not document and expect 405. The contract says such a request is outside it, and so is its answer, so none is generated. Every request is for a documented operation.
 - **A valid submission may be refused.** The schema cannot say that `document` has to be a file part, of at most 10 MiB, holding a PDF, PNG or JPEG that opens. For that operation alone, the check that valid requests are accepted (`positive_data_acceptance`) expects a 2xx, 415 or 422. A 400 or a 413 fails the run: the document is always sent as a small file.

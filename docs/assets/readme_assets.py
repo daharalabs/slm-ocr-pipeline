@@ -37,6 +37,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from slm_ocr.pipeline.markdown import to_markdown
 from slm_ocr.result import Result
@@ -48,13 +49,20 @@ LOGOS = ASSETS / "logos"
 TAPES = ASSETS / "tapes"
 EXAMPLE = ROOT / "contracts" / "examples" / "valid" / "two-stage-pdf.json"
 
-# Documents whose relative links and images --check resolves.
+# Documents whose links and images --check resolves, beside every page of the
+# docs site (docs/, without docs/assets/).
 LINKED_DOCUMENTS = (
     "README.md",
     "CONTRIBUTING.md",
     "docs/assets/README.md",
     "results/README.md",
-    "docs/benchmarks.md",
+)
+
+# A file or folder of this repository on GitHub. A page of the docs site links
+# out of docs/ this way, because the built site does not hold the target, so
+# --check resolves such a link in the checkout, as it does a relative one.
+_ON_GITHUB = re.compile(
+    r"https://github\.com/daharalabs/slm-ocr-pipeline/(?:blob|tree)/main/"
 )
 
 SERIF = "'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif"
@@ -2876,7 +2884,12 @@ def anchors(markdown: str) -> set[str]:
 
 def check_links() -> list[str]:
     problems: list[str] = []
-    for name in LINKED_DOCUMENTS:
+    pages = sorted(
+        path.relative_to(ROOT).as_posix()
+        for path in (ROOT / "docs").rglob("*.md")
+        if not path.is_relative_to(ROOT / "docs" / "assets")
+    )
+    for name in (*LINKED_DOCUMENTS, *pages):
         document = ROOT / name
         markdown = document.read_text(encoding="utf-8")
         prose = re.sub(r"^```.*?^```", "", markdown, flags=re.MULTILINE | re.DOTALL)
@@ -2884,12 +2897,14 @@ def check_links() -> list[str]:
         targets_found = re.findall(r"\]\(([^)\s]+)\)", prose)
         targets_found += re.findall(r'(?:src|srcset|href)="([^"]+)"', prose)
         for target in targets_found:
-            if re.match(r"^[a-z][a-z0-9+.-]*:", target):
+            here = document.parent
+            local = _ON_GITHUB.sub("", target)
+            if local != target:
+                here, local = ROOT, unquote(local)
+            elif re.match(r"^[a-z][a-z0-9+.-]*:", target):
                 continue
-            path_part, _, anchor = target.partition("#")
-            resolved = (
-                (document.parent / path_part).resolve() if path_part else document
-            )
+            path_part, _, anchor = local.partition("#")
+            resolved = (here / path_part).resolve() if path_part else document
             if not resolved.exists():
                 problems.append(f"{name}: {target} does not exist")
                 continue

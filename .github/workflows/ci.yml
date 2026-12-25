@@ -1,14 +1,14 @@
 # On every pull request and every push to main, and on demand, runs the two
 # halves of `just check`, one job per language but the worker's tests in a job
-# of their own, `just hooks` in another, the worker's worst cases
-# (`just parse-limits`) in another, the fixtures through the benchmarks'
-# official scorers (`just test-scorers`) in another, and the contract suite and
-# Schemathesis twice over: against the in-memory implementation in one, and
-# against the Rust API with the worker in another. One job builds the API's and
-# the worker's images and checks them (`just images`, `just test-images`), and
-# the last puts the stack on a kind cluster. `ci-ok` stands for every job in this
-# workflow, so it is the one check from this workflow that branch protection
-# needs.
+# of their own, `just hooks` and `just docs-build` in another, the worker's
+# worst cases (`just parse-limits`) in another, the fixtures through the
+# benchmarks' official scorers (`just test-scorers`) in another, and the
+# contract suite and Schemathesis twice over: against the in-memory
+# implementation in one, and against the Rust API with the worker in another.
+# One job builds the API's and the worker's images and checks them
+# (`just images`, `just test-images`), and the last puts the stack on a kind
+# cluster. `ci-ok` stands for every job in this workflow, so it is the one
+# check from this workflow that branch protection needs.
 #
 # Third-party actions are pinned to a commit SHA, with the release tag in a
 # comment. Bump the SHA and the comment together.
@@ -259,6 +259,11 @@ jobs:
 
       - name: just hooks
         run: just hooks
+
+      # The docs site, built strictly: a broken link, a page outside the
+      # navigation or a load from another host fails it.
+      - name: just docs-build
+        run: just docs-build
 
       - name: Save the hook environments
         if: github.ref == 'refs/heads/main' && steps.hook-cache.outputs.cache-hit != 'true'
