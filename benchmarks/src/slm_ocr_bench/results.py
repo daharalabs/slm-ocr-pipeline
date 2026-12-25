@@ -40,7 +40,7 @@ from pydantic import (
 from slm_ocr.pipeline.config import PipelineConfig
 from slm_ocr.pipeline.documents import MAX_DOCUMENT_BYTES
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 
 
 # The models read what the schema accepts, and nothing else.
@@ -97,6 +97,16 @@ _Amount = Annotated[float, Field(ge=0)]
 _Timestamp = Annotated[AwareDatetime, BeforeValidator(_written_time)]
 _Date = Annotated[date, BeforeValidator(_written_date)]
 _Configuration = Annotated[dict[str, JsonValue], AfterValidator(_finite)]
+
+
+def _false(value: bool) -> bool:
+    # Not Literal[False], which reads 0 as false.
+    if value:
+        raise ValueError("it is false")
+    return value
+
+
+_False = Annotated[bool, AfterValidator(_false)]
 
 
 def _is_none(value: object) -> bool:
@@ -273,6 +283,9 @@ class PageRecord(_Part):
     name: _Text
     outcome: Literal["succeeded", "cut_off", "refused", "failed"]
     seconds: _Amount | None = _optional()
+    completed_seconds: _Amount | None = _optional()
+    """In a throughput run, when the page's result was there, after the run
+    started sending pages."""
     metrics: dict[str, float]
 
 
@@ -357,11 +370,13 @@ class EngineCost(_Part):
     usd_per_second_at_limits: _Amount
     usd_per_1000_pages_at_requests: _Amount
     usd_per_1000_pages_at_limits: _Amount
+    layout_priced: _False
+    """Layout detection on the client is not in the price."""
     session_metered_usd: _Amount | None = _optional()
 
 
 class ResultFile(_Part):
-    schema_version: Literal["1.0.0"]
+    schema_version: Literal["1.1.0"]
     run: Run
     benchmark: Benchmark
     system: Annotated[PipelineSystem | BaselineSystem, Field(discriminator="kind")]

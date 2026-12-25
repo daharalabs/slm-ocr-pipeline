@@ -2,7 +2,7 @@
 
 A **result file** records one **run**, a pass of one system over a benchmark's pages: what ran, on what, and what was measured. Every figure, table and chart this project publishes about quality, speed or cost is to come from these files. The [milestone 5 breakdown](../plans/milestone-05-evaluation-harness.md) sets out the harness that writes them.
 
-No result file is committed yet. The harness's runners write them, such as [`slm-ocr-bench omnidocbench`](../docs/benchmarks.md#running-omnidocbench) and [`slm-ocr-bench olmocrbench`](../docs/benchmarks.md#running-olmocr-bench), and write one of a stand-in engine only into its run directory.
+No result file is committed yet. The harness's runners write them, such as [`slm-ocr-bench omnidocbench`](../docs/benchmarks.md#running-omnidocbench), [`slm-ocr-bench olmocrbench`](../docs/benchmarks.md#running-olmocr-bench) and [`slm-ocr-bench throughput`](../docs/benchmarks.md#measuring-throughput-and-engine-cost), and write one of a stand-in engine only into its run directory.
 
 `just bench-chart` draws the [benchmark page](../docs/benchmarks.md) and its chart from these files and nothing else, and `just readme-check`, which CI runs, fails when they differ.
 
@@ -25,7 +25,7 @@ A run on another engine or recogniser revision retires nothing: once it has both
 
 ## The format
 
-[`schema/result.v1.schema.json`](schema/result.v1.schema.json) describes the file, and describes each field. The models of [`slm_ocr_bench.results`](../benchmarks/src/slm_ocr_bench/results.py) say the same, and the harness writes through them. A change to the format changes `schema_version`, the schema and the models together.
+[`schema/result.v1.schema.json`](schema/result.v1.schema.json) describes the file, and describes each field. The models of [`slm_ocr_bench.results`](../benchmarks/src/slm_ocr_bench/results.py) say the same, and the harness writes through them. A change to the format changes `schema_version`, the schema and the models together. Version 1.1.0 added a page's `completed_seconds` and the engine cost's `layout_priced`.
 
 | Field | What it holds |
 |---|---|
@@ -36,11 +36,11 @@ A run on another engine or recogniser revision retires nothing: once it has both
 | `client` | The processor's architecture and model, and the operating system, of the machine that sent the pages |
 | `scores` | The scorer's figures: overall, sub-metrics, categories and page attributes, with a confidence interval where the scorer gives one |
 | `elapsed` | An accuracy run's own wall time and pages per second |
-| `pages` | A record for each page: its name, outcome, metrics and seconds. No recognised text |
+| `pages` | A record for each page: its name, outcome, metrics and seconds, and in a throughput run when it completed. No recognised text |
 | `failures` | Counts by kind of the final and the retried failures, a baseline's failed requests, the formulas that could not be rendered and the scorer's fallbacks |
 | `pages_over_10_mib` | The pages larger than the pipeline's document limit |
-| `throughput` | Pages per second over a stated window, latency percentiles and whether the engine was saturated |
-| `engine_cost` | The engine container's price per 1,000 pages, with the price table's source and date |
+| `throughput` | Pages per second over a stated window, the concurrency or `max_workers`, latency percentiles, the client's layout seconds and whether the engine was saturated |
+| `engine_cost` | The engine container's price per 1,000 pages at its requests and limits, with the price table's source and date, that layout detection is not priced, and the session's metered cost as a check |
 | `predictions_sha256` | The checksum of the predictions that were scored |
 
 A figure that is not known is absent. It is never estimated, and never `null`; a `null` inside a recorded configuration is the tool's own setting.

@@ -104,7 +104,7 @@ class Arguments:
 
 
 @dataclass(frozen=True)
-class _Engine:
+class EngineAddress:
     """Where the engine is, which the SDK is configured with and the harness asks
     whether it is ready."""
 
@@ -123,7 +123,7 @@ class _Engine:
         asyncio.run(waited())
 
 
-def _engine_settings(environ: Mapping[str, str]) -> _Engine:
+def engine_settings(environ: Mapping[str, str]) -> EngineAddress:
     try:
         options = settings.read_options(
             environ,
@@ -134,7 +134,7 @@ def _engine_settings(environ: Mapping[str, str]) -> _Engine:
     except settings.SettingsError as error:
         raise runs.RunError(str(error)) from error
     engine = options.config.engine
-    return _Engine(
+    return EngineAddress(
         engine.base_url,
         engine.model,
         {name: value.get_secret_value() for name, value in engine.headers.items()},
@@ -184,7 +184,7 @@ def _unrecognised(raw: Path, skip_labels: frozenset[str]) -> bool:
 
 
 @dataclass(frozen=True)
-class _Judged:
+class Judged:
     kind: _Kind | None
     """Why the page is not done, if it is not."""
 
@@ -202,7 +202,7 @@ class _Judged:
 
 def _judge(
     index: int, output: Path, read: _Read, skip_labels: frozenset[str]
-) -> _Judged:
+) -> Judged:
     """Whether page ``index`` of a chunk is done, from what the SDK wrote of it."""
     stem = f"{index:04d}"
     markdown = output / stem / f"{stem}.md"
@@ -215,20 +215,82 @@ def _judge(
         or index in read.failed_layout
         or (raw.is_file() and _unrecognised(raw, skip_labels))
     ):
-        return _Judged("failed_request", failed, written, kept)
+        return Judged("failed_request", failed, written, kept)
     if index in read.not_loaded or index in read.not_saved:
-        return _Judged("no_output", 0, written, kept)
+        return Judged("no_output", 0, written, kept)
     if kept is None:
         unwritten = not (output / stem).exists()
-        return _Judged("no_output", 0, written, kept, unwritten)
-    return _Judged(None, 0, written, kept)
+        return Judged("no_output", 0, written, kept, unwritten)
+    return Judged(None, 0, written, kept)
 
 
-def _record(
+@dataclass(frozen=True)
+class Chunk:
+    """One run of the SDK's batch command over staged pages."""
+
+    number: int
+    done: glmocr_sdk.Completed
+    judged: list[Judged]
+    """In the order of the pages."""
+    failed_requests: int
+    output: Path
+    """Under which the SDK wrote page ``n`` of the chunk to ``output_of(n)``."""
+    log_path: Path
+    started: float
+    """When the command started, by ``time.perf_counter``."""
+    seconds: float
+    """How long the command ran."""
+
+
+def output_of(output: Path, index: int) -> Path:
+    """Where the SDK wrote page ``index`` of a chunk."""
+    return output / f"{index:04d}"
+
+
+def parse_chunk(
+    sdk: glmocr_sdk.Sdk,
+    chunk: Sequence[pages.Page],
+    writer: Writer,
+    skip_labels: frozenset[str],
+) -> Chunk:
+    """Stage the pages of ``chunk``, run the SDK's command over them, keep its
+    log and judge each page."""
+    staging = sdk.directory / "staging"
+    output = sdk.directory / "output"
+    for directory in (staging, output):
+        shutil.rmtree(directory, ignore_errors=True)
+        directory.mkdir(parents=True)
+    for index, page in enumerate(chunk):
+        # A name of the harness's own: it keeps the pages in the order of the
+        # chunk, in which the log numbers them.
+        shutil.copyfile(page.path, staging / f"{index:04d}{page.path.suffix}")
+    number = len(list((sdk.directory / "logs").glob("*.log"))) + 1
+    log_path = sdk.directory / "logs" / f"chunk-{number:04d}.log"
+    started = time.perf_counter()
+    done = sdk.parse(staging, output)
+    seconds = time.perf_counter() - started
+    said = done.stdout + done.stderr
+    writer.write_log(said, log_path)
+
+    read = _read_log(said, len(chunk))
+    judged = [_judge(index, output, read, skip_labels) for index in range(len(chunk))]
+    return Chunk(
+        number,
+        done,
+        judged,
+        read.failed_requests.total(),
+        output,
+        log_path,
+        started,
+        seconds,
+    )
+
+
+def page_record(
     page: pages.Page,
     input_hash: str,
     configuration_sha256: str,
-    judged: _Judged,
+    judged: Judged,
     before: pages.Record | None,
 ) -> pages.Record:
     tried = () if judged.kind is None else (judged.kind,)
@@ -262,7 +324,7 @@ class _Driving:
 
     sdk: glmocr_sdk.Sdk
     skip_labels: frozenset[str]
-    engine: _Engine
+    engine: EngineAddress
     run: pages.RunDirectory
     configuration_sha256: str
     chunk_size: int
@@ -313,32 +375,15 @@ class _Driving:
         return None
 
     def _chunk(self, chunk: Sequence[tuple[pages.Page, str]]) -> str | None:
-        staging = self.sdk.directory / "staging"
-        output = self.sdk.directory / "output"
-        for directory in (staging, output):
-            shutil.rmtree(directory, ignore_errors=True)
-            directory.mkdir(parents=True)
-        for index, (page, _) in enumerate(chunk):
-            # A name of the harness's own: it keeps the pages in the order of the
-            # chunk, in which the log numbers them.
-            shutil.copyfile(page.path, staging / f"{index:04d}{page.path.suffix}")
-        number = len(list((self.sdk.directory / "logs").glob("*.log"))) + 1
-        log_path = self.sdk.directory / "logs" / f"chunk-{number:04d}.log"
-        started = time.perf_counter()
-        done = self.sdk.parse(staging, output)
-        self.seconds += time.perf_counter() - started
-        said = done.stdout + done.stderr
-        self.writer.write_log(said, log_path)
-
-        read = _read_log(said, len(chunk))
-        self.run.count_failed_requests(
-            self.configuration_sha256, read.failed_requests.total()
+        ran = parse_chunk(
+            self.sdk, [page for page, _ in chunk], self.writer, self.skip_labels
         )
-        judged = [
-            _judge(index, output, read, self.skip_labels) for index in range(len(chunk))
-        ]
+        self.seconds += ran.seconds
+        done, judged = ran.done, ran.judged
+        output, log_path, number = ran.output, ran.log_path, ran.number
+        self.run.count_failed_requests(self.configuration_sha256, ran.failed_requests)
         finished = 0
-        unfinished: list[tuple[pages.Page, str, _Judged]] = []
+        unfinished: list[tuple[pages.Page, str, Judged]] = []
         for (page, input_hash), found in zip(chunk, judged, strict=True):
             if found.kind is None:
                 self._write(page, input_hash, found)
@@ -347,7 +392,7 @@ class _Driving:
                 unfinished.append((page, input_hash, found))
         self.log(
             f"chunk {number}: {finished} of {len(chunk)} pages done, "
-            f"{read.failed_requests.total()} failed requests"
+            f"{ran.failed_requests} failed requests"
         )
         if not unfinished:
             return None
@@ -355,7 +400,7 @@ class _Driving:
 
     def _put_back(
         self,
-        unfinished: Sequence[tuple[pages.Page, str, _Judged]],
+        unfinished: Sequence[tuple[pages.Page, str, Judged]],
         finished: int,
         done: glmocr_sdk.Completed,
         output: Path,
@@ -405,13 +450,13 @@ class _Driving:
                 self.pending.append((page, input_hash))
         return None
 
-    def _write(
-        self, page: pages.Page, input_hash: str, judged: _Judged
-    ) -> pages.Record:
+    def _write(self, page: pages.Page, input_hash: str, judged: Judged) -> pages.Record:
         before = pages.counting_record(
             self.run, page, input_hash, self.configuration_sha256
         )
-        record = _record(page, input_hash, self.configuration_sha256, judged, before)
+        record = page_record(
+            page, input_hash, self.configuration_sha256, judged, before
+        )
         prediction = None
         if record.terminal:
             # A page given up on predicts what the SDK wrote of it on its last
@@ -435,7 +480,7 @@ class _Driving:
             shutil.copyfile(raw, kept)
 
 
-def _configuration_sha256(
+def baseline_configuration_hash(
     configuration: glmocr_sdk.Configuration, engine: Engine, commit: str
 ) -> str:
     """The hash under which a page's record counts, as the pipeline's: the code,
@@ -456,7 +501,7 @@ def _configuration_sha256(
 
 def _made(
     arguments: Arguments,
-    where: _Engine,
+    where: EngineAddress,
     *,
     environ: Mapping[str, str],
     repository: Path,
@@ -494,7 +539,7 @@ def _made(
             weights=weights_directory,
         )
     )
-    configuration_sha256 = _configuration_sha256(configuration, engine, commit)
+    configuration_sha256 = baseline_configuration_hash(configuration, engine, commit)
     runs.check_other_configurations(
         run, selected.pages, configuration_sha256, commit, arguments.reparse, log
     )
@@ -590,7 +635,7 @@ def run(
         return glmocr_sdk.check_layout(Path(configured) if configured else None)
 
     try:
-        where = _engine_settings(environ)
+        where = engine_settings(environ)
     except runs.RunError as error:
         say(f"error: {error}")
         return 1

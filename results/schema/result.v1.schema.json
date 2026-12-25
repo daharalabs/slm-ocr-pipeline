@@ -18,7 +18,7 @@
   "properties": {
     "schema_version": {
       "description": "The version of this schema that the writer followed.",
-      "enum": ["1.0.0"]
+      "enum": ["1.1.0"]
     },
     "run": { "$ref": "#/$defs/run" },
     "benchmark": { "$ref": "#/$defs/benchmark" },
@@ -362,7 +362,14 @@
           "description": "succeeded; cut_off, where the token limit ended a region's answer; refused, where the document was refused; failed, where it could not be read.",
           "enum": ["succeeded", "cut_off", "refused", "failed"]
         },
-        "seconds": { "$ref": "#/$defs/amount" },
+        "seconds": {
+          "description": "The time the page took: from its submission to its result. Absent where the system does not show it.",
+          "$ref": "#/$defs/amount"
+        },
+        "completed_seconds": {
+          "description": "In a throughput run, when the page's result was there, in seconds after the run started sending pages. The window is counted in this order.",
+          "$ref": "#/$defs/amount"
+        },
         "metrics": {
           "description": "The page's metrics, under the scorer's names. No recognised text.",
           "type": "object",
@@ -503,7 +510,7 @@
           "$ref": "#/$defs/percentiles"
         },
         "layout_seconds": {
-          "description": "The time layout detection took on the client. It is not priced.",
+          "description": "The time layout detection took on the client for the pages inside the window, summed over them. It is not priced.",
           "$ref": "#/$defs/amount"
         },
         "saturation": { "$ref": "#/$defs/saturation" }
@@ -521,7 +528,8 @@
         "usd_per_second_at_requests",
         "usd_per_second_at_limits",
         "usd_per_1000_pages_at_requests",
-        "usd_per_1000_pages_at_limits"
+        "usd_per_1000_pages_at_limits",
+        "layout_priced"
       ],
       "properties": {
         "gpu": { "$ref": "#/$defs/text" },
@@ -531,6 +539,10 @@
         "usd_per_second_at_limits": { "$ref": "#/$defs/amount" },
         "usd_per_1000_pages_at_requests": { "$ref": "#/$defs/amount" },
         "usd_per_1000_pages_at_limits": { "$ref": "#/$defs/amount" },
+        "layout_priced": {
+          "description": "Whether layout detection on the client is in the price. It is not.",
+          "const": false
+        },
         "session_metered_usd": {
           "description": "What Modal's billing summary says the session cost, as a check beside the computed figure.",
           "$ref": "#/$defs/amount"

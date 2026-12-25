@@ -1,11 +1,12 @@
 """Tests of the ``slm-ocr-bench`` command."""
 
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from slm_ocr_bench import baseline_glmocr, cli, omnidocbench
+from slm_ocr_bench import baseline_glmocr, cli, cost, omnidocbench, throughput
 
 
 def test_help_lists_every_subcommand(capsys: pytest.CaptureFixture[str]) -> None:
@@ -26,21 +27,82 @@ def test_help_lists_every_subcommand(capsys: pytest.CaptureFixture[str]) -> None
         assert name in listed
 
 
-@pytest.mark.parametrize(
-    ("command", "task"),
-    [
-        ("throughput", "5.6"),
-        ("cost", "5.6"),
-    ],
-)
-def test_a_subcommand_that_is_not_built_says_so_and_fails(
-    command: str, task: str, capsys: pytest.CaptureFixture[str]
+def test_the_throughput_command_hands_its_options_to_the_runner(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert cli.main([command]) == 1
+    given: list[throughput.Arguments] = []
 
-    said = capsys.readouterr()
-    assert said.out == ""
-    assert f"{command}: not built yet (task {task})" in said.err
+    def run(arguments: throughput.Arguments, **more: Any) -> int:
+        given.append(arguments)
+        more["say"]("running")
+        return 3
+
+    monkeypatch.setattr(throughput, "run", run)
+    argv = [
+        "throughput",
+        "--engine",
+        "engine.json",
+        "--max-num-seqs",
+        "128",
+        "--concurrency",
+        "64",
+        "--run-id",
+        "one",
+    ]
+
+    assert cli.main(argv) == 3
+
+    (arguments,) = given
+    assert (arguments.engine, arguments.run_id) == (Path("engine.json"), "one")
+    assert (arguments.system, arguments.max_num_seqs, arguments.concurrency) == (
+        "slm-ocr",
+        128,
+        64,
+    )
+    assert arguments.command == (
+        "slm-ocr-bench throughput --engine engine.json --max-num-seqs 128 "
+        "--concurrency 64 --run-id one"
+    )
+
+
+def test_throughput_asks_for_the_engine_s_most_requests_at_once(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["throughput", "--engine", "engine.json"])
+
+    assert "--max-num-seqs" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("more", "before"),
+    [([], None), (["--metered-before", "12.34"], Decimal("12.34"))],
+)
+def test_the_cost_command_hands_its_options_to_the_record(
+    monkeypatch: pytest.MonkeyPatch, more: list[str], before: Decimal | None
+) -> None:
+    given: list[tuple[Path, Path | None, Decimal | None]] = []
+
+    def record_session(file: Path, **more: Any) -> int:
+        given.append((file, more["runs_directory"], more["metered_before"]))
+        more["say"]("recorded")
+        return 3
+
+    monkeypatch.setattr(cost, "record_session", record_session)
+
+    assert cli.main(["cost", "result.json", "--runs", "runs", *more]) == 3
+
+    assert given == [(Path("result.json"), Path("runs"), before)]
+
+
+@pytest.mark.parametrize("amount", ["-1", "much", "NaN"])
+def test_cost_refuses_a_metered_cost_that_is_no_amount(
+    amount: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["cost", "result.json", f"--metered-before={amount}"])
+
+    assert "--metered-before" in capsys.readouterr().err
 
 
 def test_the_baseline_command_hands_its_options_to_the_runner(

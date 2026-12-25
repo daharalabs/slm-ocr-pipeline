@@ -1,0 +1,177 @@
+"""Tests of the engine cost of a throughput run (C122)."""
+
+import json
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from slm_ocr_bench import cost, runs
+from slm_ocr_bench.results import ResultFile
+from slm_ocr_modal.budget import CostSummary
+
+
+def test_the_cost_of_a_known_window_is_the_price_table_s_to_the_cent() -> None:
+    # 200 pages in 600 s on an L4: at the requests $0.000206 + 4 cores x
+    # $0.0000131 + 16 GiB x $0.00000222 = $0.00029392 a second, so
+    # $0.00029392 x 600 / 200 x 1000 = $0.88176 for 1,000 pages; at the limits,
+    # with 24 GiB, $0.00031168 and $0.93504.
+    found = cost.engine_cost(
+        gpu="L4", max_containers=1, window_seconds=600.0, window_pages=200
+    )
+
+    assert found.usd_per_second_at_requests == 0.00029392
+    assert found.usd_per_second_at_limits == 0.00031168
+    cent = Decimal("0.01")
+    assert [
+        Decimal(str(value)).quantize(cent, rounding=ROUND_HALF_UP)
+        for value in (
+            found.usd_per_1000_pages_at_requests,
+            found.usd_per_1000_pages_at_limits,
+        )
+    ] == [Decimal("0.88"), Decimal("0.94")]
+    assert found.usd_per_1000_pages_at_requests == 0.88176
+    assert found.usd_per_1000_pages_at_limits == 0.93504
+    # Copied from the table, with where it is from and when it was checked.
+    assert (found.gpu, found.prices_source, found.prices_checked) == (
+        "L4",
+        "https://modal.com/pricing",
+        date(2026, 12, 23),
+    )
+    assert found.layout_priced is False
+    assert found.session_metered_usd is None
+
+
+@pytest.mark.parametrize(
+    ("gpu", "containers", "why"),
+    [
+        ("A100-80GB", 1, "has no price in the table"),
+        ("L4", 2, "one engine container"),
+    ],
+)
+def test_a_cost_that_cannot_be_computed_is_refused(
+    gpu: str, containers: int, why: str
+) -> None:
+    with pytest.raises(runs.RunError, match=why):
+        cost.engine_cost(
+            gpu=gpu, max_containers=containers, window_seconds=600.0, window_pages=200
+        )
+
+
+@dataclass(frozen=True)
+class Summary:
+    metered_cost: Decimal
+    billed_cost: Decimal = Decimal(0)
+
+
+@dataclass
+class Billing:
+    """A stand-in for Modal's billing summary."""
+
+    metered: str = "13.01"
+    cycles: list[datetime] = field(default_factory=list[datetime])
+
+    def __call__(self, cycle: datetime) -> CostSummary:
+        self.cycles.append(cycle)
+        if not self.metered:
+            raise ConnectionError("no network")
+        return Summary(Decimal(self.metered))
+
+
+def a_result_file(tmp_path: Path, run: dict[str, Any]) -> Path:
+    path = tmp_path / "results/omnidocbench/glmocr/2027-01-05-0a1b2c3d.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(run))
+    return path
+
+
+def read_before(tmp_path: Path, month: str = "2027-01") -> None:
+    path = tmp_path / "runs/0a1b2c3d/billing.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"month": month, "metered_usd": "12.34"}))
+
+
+def record(
+    path: Path, billing: Billing, before: Decimal | None = None
+) -> tuple[int, str]:
+    said: list[str] = []
+    code = cost.record_session(
+        path,
+        runs_directory=path.parents[3] / "runs",
+        metered_before=before,
+        say=said.append,
+        summary=billing,
+    )
+    return code, "\n".join(said)
+
+
+@pytest.mark.parametrize(
+    ("before", "session"), [(None, 0.67), (Decimal("12.00"), 1.01)]
+)
+def test_the_session_s_metered_cost_is_set_beside_the_computed_figure(
+    tmp_path: Path,
+    throughput_run: dict[str, Any],
+    before: Decimal | None,
+    session: float,
+) -> None:
+    del throughput_run["engine_cost"]["session_metered_usd"]
+    path = a_result_file(tmp_path, throughput_run)
+    read_before(tmp_path)
+    billing = Billing()
+
+    code, said = record(path, billing, before)
+
+    assert code == 0, said
+    # The billing summary of the month the run was made in.
+    assert billing.cycles == [datetime(2027, 1, 1, tzinfo=UTC)]
+    written = ResultFile.model_validate_json(path.read_bytes())
+    assert written.engine_cost is not None
+    assert written.engine_cost.session_metered_usd == session
+    # And nothing else is changed: the computed figure least of all.
+    throughput_run["engine_cost"]["session_metered_usd"] = session
+    assert written == ResultFile.model_validate_json(json.dumps(throughput_run))
+    assert f"${session}" in said
+    assert "engine cost" in said
+
+
+@pytest.mark.parametrize(
+    ("spoil", "why"),
+    [
+        ("no reading", "--metered-before"),
+        ("another month", "another month"),
+        ("less than before", "less than"),
+        ("unreadable", "billing summary could not be read"),
+        ("two months", "two months"),
+        ("an accuracy run", "no throughput run with an engine cost"),
+        ("another name", "is not named"),
+        ("not a result file", "not a result file"),
+    ],
+)
+def test_a_session_cost_that_cannot_be_known_leaves_the_file_as_it_is(
+    tmp_path: Path,
+    throughput_run: dict[str, Any],
+    accuracy_run: dict[str, Any],
+    spoil: str,
+    why: str,
+) -> None:
+    run = accuracy_run if spoil == "an accuracy run" else throughput_run
+    if spoil == "two months":
+        run["run"]["ended_at"] = "2027-02-01T00:10:00Z"
+    path = a_result_file(tmp_path, run)
+    if spoil == "another name":
+        path = path.rename(path.with_name("kept.json"))
+    if spoil == "not a result file":
+        path.write_text("{}")
+    if spoil != "no reading":
+        read_before(tmp_path, "2026-12" if spoil == "another month" else "2027-01")
+    billing = Billing({"less than before": "12.00", "unreadable": ""}.get(spoil, "13"))
+    before = path.read_bytes()
+
+    code, said = record(path, billing)
+
+    assert code == 1
+    assert why in said
+    assert path.read_bytes() == before

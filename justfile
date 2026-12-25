@@ -81,6 +81,11 @@ bench-fetch benchmark:
 bench-run benchmark system *options:
     uv run --locked slm-ocr-bench {{benchmark}} --system {{system}} {{options}}
 
+# Measure a system's throughput and engine cost (slm-ocr or glmocr), for example
+# `just bench-throughput slm-ocr --engine engine.json --max-num-seqs 128`
+bench-throughput system *options:
+    uv run --locked slm-ocr-bench throughput --system {{system}} {{options}}
+
 # Install the scorers' isolated environments, under benchmarks/envs/
 bench-envs:
     uv sync --project benchmarks/envs/omnidocbench --locked

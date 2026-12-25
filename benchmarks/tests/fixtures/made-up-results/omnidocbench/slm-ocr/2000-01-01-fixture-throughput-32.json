@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "1.1.0",
   "run": {
     "id": "fixture-throughput-32",
     "kind": "throughput",
@@ -108,6 +108,7 @@
     "usd_per_second_at_requests": 1.0,
     "usd_per_second_at_limits": 2.0,
     "usd_per_1000_pages_at_requests": 2.0,
-    "usd_per_1000_pages_at_limits": 4.0
+    "usd_per_1000_pages_at_limits": 4.0,
+    "layout_priced": false
   }
 }
