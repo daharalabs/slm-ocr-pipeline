@@ -68,8 +68,9 @@ USERS = {"api": 10001, "worker": 10001, "engine": 65532, "valkey": 999}
 
 @pytest.fixture(scope="module", autouse=True)
 def one_of_each(scaled_by_hand: None) -> None:
-    """One API, one worker and one engine, ready."""
-    for app in ("api", "worker", "engine"):
+    """One API, one engine and one worker, ready. The engine first: a worker is
+    not ready without one, and KEDA leaves it at none on an idle cluster."""
+    for app in ("api", "engine", "worker"):
         scale(f"deployment/{app}", 1)
 
 

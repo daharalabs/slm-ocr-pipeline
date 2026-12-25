@@ -159,7 +159,7 @@ def test_a_job_starts_a_worker_and_an_engine_from_none_and_both_go_back() -> Non
         print(f"both were asked for {time.monotonic() - began:.1f} s after the job")
         job = finished_job(client, job_id)
         ended = time.monotonic()
-        print(f"the job ended {ended - began:.1f} s after it was submitted to none")
+        print(f"the job ended {ended - began:.1f} s after it was submitted, from none")
 
     assert job["status"] == "succeeded", job
     wait_until("no worker and no engine again", _idle, 2 * bound, every=0.5)
