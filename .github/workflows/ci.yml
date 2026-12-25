@@ -658,8 +658,13 @@ jobs:
         run: uv sync --locked
 
       # A builder that can keep its layer cache in GitHub's Actions cache, and
-      # the address and token of that cache, which only actions are given.
+      # the address and token of that cache, which only actions are given. Its
+      # BuildKit, which runs privileged and makes the images, is pinned by
+      # digest; Dependabot does not bump a driver-opts value, so a new version
+      # is taken by hand.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
 
