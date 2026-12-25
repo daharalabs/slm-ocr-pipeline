@@ -112,8 +112,8 @@ def _processor() -> str:
 def test_the_thread_count_is_given_to_onnx_runtime(
     layout_weights: Path, monkeypatch: pytest.MonkeyPatch, page: PageImage
 ) -> None:
-    # Imported here, after the adapter, which turns its telemetry off first.
-    import onnxruntime
+    # Through the adapter, which turns its telemetry off first.
+    from slm_ocr.pipeline.layout_onnx import onnxruntime
 
     threads: list[int] = []
 
