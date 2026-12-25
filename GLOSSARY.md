@@ -103,7 +103,7 @@ The stream of the job store that keeps one entry for each job a worker gave up o
 _Avoid_: dead-letter queue, DLQ
 
 **Checker**:
-The program that judges one document and exits, run by the Kubernetes target's API in a process of its own.
+The program that judges one document and exits, run in a process of its own by the Kubernetes target's API and by the Modal target's application.
 _Avoid_: validator, parser, scanner
 
 **Stand-in worker**:

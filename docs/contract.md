@@ -128,9 +128,39 @@ For the `partial` and `failed` outcomes, start the stand-in worker with `--outco
 
 It works one job at a time, so with delays a job also waits behind those submitted before it. A job that it is working when it is stopped stays as it is until it expires, as nothing takes it back yet, and its stream entry, which stays after that, keeps counting towards the API's limit.
 
+## The Modal target's application, locally
+
+The Modal **target** serves the contract from a Starlette application in [`targets/modal/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/targets/modal/src/slm_ocr_modal/target/), built in [milestone 6](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-06-modal-target.md). It runs here without Modal: `just serve-modal-local` keeps its jobs in this process's memory, and delivers each to a stand-in delivery, which parses nothing. A document is still checked, by the [checker](api.md#document-checks) that the API runs, in a process of its own and with the same caps, at most two at once. Each job is `queued` for one delay, then `running` for another, then ends with the outcome given at startup, with one of the [example results](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/contracts/examples/valid/).
+
+With a terminal each:
+
+```console
+$ just serve-modal-local --delay-before-running 1 --delay-before-end 1
+$ just contract http://127.0.0.1:18040 --require-unfinished --page-limit 500 --poll-interval 0.2
+```
+
+For the `partial` and `failed` outcomes, start it with `--outcome` and give the suite the same value as `--expect-outcome`.
+
+| Option of `just serve-modal-local` | Default |
+| --- | --- |
+| `--outcome {succeeded,partial,failed}` | `succeeded` |
+| `--delay-before-running SECONDS`, how long a job is `queued` | `0` |
+| `--delay-before-end SECONDS`, how long it is then `running` | `0` |
+| `--host`, `--port` | `127.0.0.1`, `18040` |
+
+The target's own settings are read from the environment, here as on Modal, and one that is empty counts as not set:
+
+| Variable | Default | What it sets |
+| --- | --- | --- |
+| `SLM_OCR_TARGET_PAGE_LIMIT` | 500 | The most pages a PDF may have |
+| `SLM_OCR_TARGET_MAX_UNFINISHED` | 100 | The jobs waiting or running at which a new document is refused with 503 |
+| `SLM_OCR_TARGET_STOP_AT` | none | An RFC 3339 time with its zone, after which every submission is refused with 503 |
+
+CI's `contract-modal-local` job runs the suite for each outcome against it, with the delays above, and then [Schemathesis](#schemathesis) for each with none.
+
 ## Schemathesis
 
-[Schemathesis](https://schemathesis.readthedocs.io/) generates requests from [`openapi.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contracts/openapi.yaml), valid and not, and checks that none gets a 5xx or an answer the document does not describe. CI runs it against the in-memory implementation and against the [API with the worker](#the-api-and-the-worker), once for each outcome, with no delays.
+[Schemathesis](https://schemathesis.readthedocs.io/) generates requests from [`openapi.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contracts/openapi.yaml), valid and not, and checks that none gets a 5xx or an answer the document does not describe. CI runs it against the in-memory implementation, against the [API with the worker](#the-api-and-the-worker) and against the [Modal target's application](#the-modal-targets-application-locally), once for each outcome, with no delays.
 
 ```console
 $ just schemathesis <base-url>
