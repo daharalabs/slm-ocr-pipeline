@@ -100,14 +100,15 @@ pulled from their publishers, are pinned by multi-platform index digest:
     python:3.12-slim-trixie at index digest
     sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
-The base of both images, and so what they carry: Debian 13 with 87 packages and
-CPython 3.12.16, which is under the Python Software Foundation License. Among
-the packages are GNU Bash, coreutils, grep, gzip, sed, tar and findutils, GNU
-dbm and GNU Readline, dpkg and apt, util-linux and Perl's base, under the GNU
-General Public License (versions 2 or 3; Perl also offers the Artistic
-License), and the GNU C Library, under the LGPL-2.1. It is allowed by the
-amendment of 2026-12-25 to docs/adr/0005 on infrastructure images and images the
-project does not publish.
+The base of both images, and so what they carry: Debian 13 and CPython 3.12,
+which is under the Python Software Foundation License. Among Debian's packages
+are GNU Bash, coreutils, grep, gzip, sed, tar and findutils, GNU dbm and GNU
+Readline, dpkg and apt, util-linux and Perl's base, under the GNU General Public
+License (versions 2 or 3; Perl also offers the Artistic License), the GNU C
+Library, under the LGPL-2.1, and Berkeley DB, under the Sleepycat License,
+which Python's `_dbm` module links. It is allowed by the amendment of
+2026-12-25 to docs/adr/0005 on infrastructure images and images the project does
+not publish.
 
     rust:1.100.1-slim-trixie at index digest
     sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e
