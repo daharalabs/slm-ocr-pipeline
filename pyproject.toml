@@ -115,6 +115,7 @@ extraPaths = [
   "docs/assets",
   "scripts",
   "services/worker/tests",
+  "targets/modal/tests",
 ]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
@@ -143,6 +144,7 @@ pythonpath = [
   "docs/assets",
   "scripts",
   "services/worker/tests",
+  "targets/modal/tests",
 ]
 markers = [
   "scorer: runs a tool in its environment under benchmarks/envs/ (just bench-envs), such as an official scorer or the SDK baseline; added to every test that uses one",
