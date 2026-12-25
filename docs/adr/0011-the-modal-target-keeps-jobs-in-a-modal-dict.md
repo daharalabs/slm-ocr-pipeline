@@ -10,7 +10,7 @@ As Modal's documentation and its client, `modal` 1.7.1, say, read on 2026-12-26.
 
 | Store | What it offers | What it lacks here |
 |---|---|---|
-| **Dict** | A key-value store. 100 MiB an object, recommended for objects under 5 MiB. Persisted. `put(…, skip_if_exists=True)` writes only a key that is not there, and answers whether it wrote. An object expires after 7 days with no read or write ([Dicts guide](https://modal.com/docs/guide/dicts)). No charge listed ([pricing](https://modal.com/pricing)). | No expiry per key, and no other conditional write. |
+| **Dict** | A key-value store. 100 MiB an object, recommended for objects under 5 MiB. Persisted. An object expires after 7 days with no read or write ([Dicts guide](https://modal.com/docs/guide/dicts)). `put(…, skip_if_exists=True)` writes only a key that is not there, and answers whether it wrote (`modal/dict.py`). No charge listed ([pricing](https://modal.com/pricing)). | No expiry per key, and no other conditional write. |
 | **Volume** | Files. $0.09 a GiB a month past 1 TiB ([pricing](https://modal.com/pricing)). | No expiry. A writer has to `commit()` and every reader to `reload()` before a change is seen (`modal/volume.py`). |
 | **Queue** | Items of up to 1 MiB, cleared 24 hours after the last write, held in memory: persistence "is likely, but not guaranteed" ([Queues guide](https://modal.com/docs/guide/queues)). | Not durable, and not read by key. |
 | **Ephemeral Dict** | A Dict with no name. | It lives only as long as the process that opened it (`modal/dict.py`), so containers that opened their own would each get a different one. |
@@ -32,7 +32,7 @@ The Dict is chosen.
 - **Only `str` and `bytes` are stored.** The client pickles every key and value, these included, so this bounds what is stored, not whether pickle is used.
 - **A value over 4 MiB is stored in parts** of at most 4 MiB, `<key>:<n>`, all written before the key that holds their count, so a reader never sees part of a value. This keeps every object under Modal's 5 MiB recommendation.
 - **A status read reads the record**, and for an unfinished job the call's ID and the ending, never the document or the result (D8).
-- **Expiry is the target's.** A job expires 24 hours after it was submitted, as the API's `API_JOB_TTL`, and that starts again when it finishes. A read after `expires_at` answers that there is no such job and deletes its keys; a sweep deletes those nothing reads; the Dict's 7-day expiry is the last backstop. An unfinished job past its expiry is deleted only once its call is seen to have ended, or by `parse` when it starts on it, so that no deletion races a write. The document is deleted when the job finishes.
+- **Expiry is the target's.** A job expires 24 hours after it was submitted, as the API's `API_JOB_TTL`, and that starts again when it finishes. A read after `expires_at` answers that there is no such job and deletes its keys; a sweep deletes those nothing reads; the Dict's 7-day expiry is the last backstop. An unfinished job past its expiry is deleted only once its call is seen to have ended, or by `parse` when it starts on it, so that no deletion races a write; the backstop, finding such a job, deletes it and ends nothing. The document is deleted when the job finishes. That delete is best effort: when it fails, the ending stands and the document can stay until the job expires.
 - **A Dict for each session**, `slm-ocr-target-jobs-<session>`, created before the app runs and deleted after it stops, so that no document or result outlives its session.
 
 ## What a document could reach
@@ -41,8 +41,9 @@ A document is untrusted, and the process that reads it, the **parse process**, i
 
 - The parse process holds the engine's proxy headers, which it needs to call the **engine**, and gets nothing else of its container's environment (C179).
 - It runs as the container's user. A document that took over the process could therefore still read what that user can: its parent's environment and Modal's task credentials among it, and through them the session's Dict, with every other job in it.
+- Write access to the Dict is more than access to the jobs: it is code execution in every container that reads it. The client's `get` and `pop` unpickle what they read, and `keys()` each key, with whatever code a pickle names (`modal/dict.py`, `_deserialize_dict_value`), before the store can check a type. A process that was taken over could therefore run code in `api`, `sweep` and later `parse` containers for as long as the session's Dict lives.
 - What stands in the way is the pipeline's bounds on a document and the caps on the parse process (C178).
-- Running the parse process as an unprivileged user would close that route. It is left open, since it changes the worker's `Parser`, which both targets use.
+- **Open:** running the parse process as an unprivileged user would narrow this, by closing its route to the container's credentials. C174 leaves it open, since it changes the worker's `Parser`, which both targets use.
 
 ## Consequences
 
