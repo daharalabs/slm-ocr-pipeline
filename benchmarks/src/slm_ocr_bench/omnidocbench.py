@@ -5,6 +5,10 @@
 score them (``omnidocbench_scorer``) and writes the result file. The pipeline is
 configured by the ``SLM_OCR_*`` variables, as ``slm-ocr parse`` is, except that
 a document may be larger than the contract's limit (C117).
+
+``score`` scores the predictions of a run directory again and writes its result
+file, parsing nothing: what parsed them is read from the run directory, so that
+a change of the scoring code costs no engine time.
 """
 
 import asyncio
@@ -33,6 +37,7 @@ from slm_ocr_bench import datasets, omnidocbench_scorer, pages
 from slm_ocr_bench.omnidocbench_scorer import Scored, Scorer, ScoringError
 from slm_ocr_bench.results import (
     Benchmark,
+    Client,
     Dataset,
     Elapsed,
     Engine,
@@ -48,6 +53,8 @@ from slm_ocr_bench.results import (
     Secrets,
     Writer,
     configuration_hash,
+    without_secret_keys,
+    write_atomically,
 )
 from slm_ocr_bench.results import Run as RunInfo
 from slm_ocr_bench.results import Scorer as ScorerInfo
@@ -89,6 +96,22 @@ class Arguments:
     workers: int | None = None
     results: Path | None = None
     runs: Path | None = None
+    reparse: bool = False
+    """Parse again the pages whose records were made under another
+    configuration."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class ScoreArguments:
+    """What the command line says of scoring a run again."""
+
+    run_id: str
+    command: str
+    dataset: Path | None = None
+    cdm: bool = True
+    workers: int | None = None
+    results: Path | None = None
+    runs: Path | None = None
 
 
 class _Described(BaseModel):
@@ -101,6 +124,21 @@ class _Described(BaseModel):
     version: str
     repository: str
     revision: str
+
+
+class _Parsed(BaseModel):
+    """What parsed a run's pages under one configuration: what a result file
+    says of that, so that the predictions can be scored again without parsing.
+    The run directory keeps one for each configuration."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    dataset: _Described
+    system: PipelineSystem
+    engine: Engine
+    client: Client
+    pages: tuple[str, ...]
+    """Every page an invocation was asked to parse."""
 
 
 @dataclass(frozen=True)
@@ -162,15 +200,18 @@ def _check_pinned(manifest: datasets.Manifest, path: str, data: bytes) -> None:
         )
 
 
-def _selected(dataset: _Dataset, arguments: Arguments) -> list[pages.Page]:
+def _selected(
+    dataset: _Dataset, page_names: Sequence[str], limit: int | None
+) -> list[pages.Page]:
     names = [_page_name(entry) for entry in dataset.ground_truth]
     if len(set(names)) != len(names):
         raise RunError("the ground truth lists a page twice")
-    if unknown := sorted(set(arguments.page_names) - set(names)):
+    if unknown := sorted(set(page_names) - set(names)):
         raise RunError(f"the ground truth has no page {', '.join(unknown)}")
-    if arguments.page_names:
-        names = [name for name in names if name in arguments.page_names]
-    names = names[: arguments.limit]
+    if page_names:
+        wanted = set(page_names)
+        names = [name for name in names if name in wanted]
+    names = names[:limit]
     if not names:
         raise RunError("no page is selected")
     selected: list[pages.Page] = []
@@ -214,7 +255,7 @@ def _engine(path: Path, config: PipelineConfig) -> Engine:
 
 
 def _results_directory(
-    arguments: Arguments,
+    results: Path | None,
     engine: Engine,
     dataset: _Dataset,
     repository: Path,
@@ -223,9 +264,7 @@ def _results_directory(
     """Under the repository only for a run against a real engine over the pinned
     dataset (D15, C112)."""
     real = engine.kind == "modal" and dataset.pinned is not None
-    directory = arguments.results or (
-        repository / "results" if real else run.path / "results"
-    )
+    directory = results or (repository / "results" if real else run.path / "results")
     if not real and directory.resolve().is_relative_to(repository.resolve()):
         raise RunError(
             f"a result of a {engine.kind} engine over {dataset.described.repository} "
@@ -234,14 +273,16 @@ def _results_directory(
     return directory
 
 
-def _run_directory(arguments: Arguments, repository: Path) -> pages.RunDirectory:
-    run_id = arguments.run_id or (f"{datetime.now(UTC):%Y%m%d}-{secrets.token_hex(4)}")
+def _run_directory(
+    run_id: str | None, runs: Path | None, repository: Path
+) -> pages.RunDirectory:
+    run_id = run_id or f"{datetime.now(UTC):%Y%m%d}-{secrets.token_hex(4)}"
     if not _RUN_ID.fullmatch(run_id):
         raise RunError(
             f"{run_id!r} is not a run identifier: use at most 64 lower-case letters, "
             "digits and hyphens, not starting with a hyphen"
         )
-    path = (arguments.runs or pages.runs_directory()) / run_id
+    path = (runs or pages.runs_directory()) / run_id
     if path.resolve().is_relative_to(repository.resolve()):
         raise RunError(
             f"{path} is in the repository: predictions are kept outside it (C127)"
@@ -253,26 +294,98 @@ def _check_other_configurations(
     run: pages.RunDirectory,
     selected: Sequence[pages.Page],
     configuration_sha256: str,
+    commit: str,
+    reparse: bool,
     log: Callable[[str], None],
 ) -> None:
-    """Say, before anything is spent, what another configuration's records cost:
-    those of selected pages are parsed again, and any other would have the run
-    refused when its result is written."""
+    """Refuse, before anything is spent, to parse again what was parsed under
+    another configuration, unless asked to."""
     others = {
-        record.name
+        record.name: record.configuration_sha256
         for record in run.records()
         if record.configuration_sha256 != configuration_sha256
     }
-    if outside := others - {page.name for page in selected}:
+    if not others:
+        return
+    hashes = set(others.values())
+    commits = sorted(
+        {i.commit for i in pages.invocations(run) if i.configuration_sha256 in hashes}
+    )
+    made = (
+        "at this same commit, so a setting, the engine's image or the recogniser "
+        "differs"
+        if commits == [commit]
+        else f"at commit {', '.join(commits)}"
+    )
+    if outside := others.keys() - {page.name for page in selected}:
         raise RunError(
-            f"{run.path} holds records under another configuration of pages that "
-            f"are not run now, such as {min(outside)}: start a new run"
+            f"{run.path} holds records under another configuration, made {made}, of "
+            f"pages that are not run now, such as {min(outside)}: run them too, or "
+            "start a new run"
         )
-    if others:
-        log(
-            f"{len(others)} pages were parsed under another configuration and are "
-            "parsed again; a new --run-id would keep those records"
+    if not reparse:
+        raise RunError(
+            f"{len(others)} pages of {run.path} were parsed under another "
+            f"configuration, {made}. Nothing is parsed: go back to that commit and "
+            "those settings to keep them (docs/benchmarks.md, Paid runs), score them "
+            f"as they are with `slm-ocr-bench score --run-id {run.path.name}`, or "
+            "pass --reparse to parse them again on the engine"
         )
+    log(
+        f"{len(others)} pages were parsed under another configuration and are "
+        "parsed again (--reparse)"
+    )
+
+
+def _parsed_path(run: pages.RunDirectory, configuration_sha256: str) -> Path:
+    return run.path / "parsed" / f"{configuration_sha256}.json"
+
+
+def _read_parsed(run: pages.RunDirectory, configuration_sha256: str) -> _Parsed:
+    path = _parsed_path(run, configuration_sha256)
+    try:
+        return _Parsed.model_validate_json(path.read_bytes())
+    except (OSError, ValidationError) as error:
+        raise RunError(f"{path} does not say what parsed the run: {error}") from error
+
+
+def _keep_parsed(run: pages.RunDirectory, parsed: _Parsed, hidden: Secrets) -> None:
+    """Write ``parsed``, with the pages of earlier invocations under the same
+    configuration."""
+    path = _parsed_path(run, parsed.system.configuration_sha256)
+    if path.is_file():
+        before = _read_parsed(run, parsed.system.configuration_sha256).pages
+        every = tuple(dict.fromkeys((*before, *parsed.pages)))
+        parsed = parsed.model_copy(update={"pages": every})
+    text = parsed.model_dump_json(indent=2) + "\n"
+    # A result file would be refused for it, after the engine had been paid for.
+    if hidden.appear_in(text):
+        raise SecretFoundError(
+            "a secret of the run is in what would be recorded of it, such as the "
+            "engine file; nothing was parsed"
+        )
+    write_atomically(path, text)
+
+
+def _system(
+    config: PipelineConfig, commit: str, configuration_sha256: str
+) -> PipelineSystem:
+    # Without the engine's URL and headers, which the run directory must not hold.
+    configuration = cast("dict[str, Any]", without_secret_keys(described(config)))
+    configuration.pop("models_dir", None)
+    layout = models.LAYOUT_REVISION if config.shape is Shape.TWO_STAGE else None
+    return PipelineSystem(
+        kind="pipeline",
+        name=SYSTEM,
+        version=version("slm-ocr"),
+        commit=commit,
+        shape=config.shape.value,
+        profile=config.recognition.profile,
+        layout_model_revision=layout,
+        max_document_bytes=config.documents.max_document_bytes,
+        configuration=configuration,
+        configuration_sha256=configuration_sha256,
+    )
 
 
 def _score(
@@ -323,26 +436,29 @@ def _result(
     selected: Sequence[pages.Page],
     records: Mapping[str, pages.Record],
     scored: Scored,
-    config: PipelineConfig,
-    configuration_sha256: str,
-    commit: str,
-    engine: Engine,
-    writer_secrets: Secrets,
+    parsed: _Parsed,
+    harness_commit: str,
+    commands: Sequence[str],
 ) -> ResultFile:
-    sessions = pages.sessions(run)
-    # Unknown if a session was killed before it could say how long it parsed.
-    times = [s.parse_seconds for s in sessions if s.parse_seconds is not None]
-    seconds = sum(times) if len(times) == len(sessions) else 0.0
+    invocations = pages.invocations(run)
+    # Only the parsing whose records survive: that of this configuration. Unknown
+    # if such an invocation was killed before it could say how long it parsed.
+    times = [
+        i.parse_seconds
+        for i in invocations
+        if i.configuration_sha256 == parsed.system.configuration_sha256
+    ]
+    known = [seconds for seconds in times if seconds is not None]
+    seconds = sum(known) if len(known) == len(times) else 0.0
     inputs = {name: record.input_sha256 for name, record in records.items()}
-    layout = models.LAYOUT_REVISION if config.shape is Shape.TWO_STAGE else None
     return ResultFile(
         schema_version="1.0.0",
         run=RunInfo(
             id=run.path.name,
             kind="accuracy",
-            commands=tuple(writer_secrets.redact(s.command) for s in sessions),
-            harness_commit=commit,
-            started_at=sessions[0].started_at,
+            commands=tuple(commands),
+            harness_commit=harness_commit,
+            started_at=invocations[0].started_at,
             ended_at=datetime.now(UTC),
         ),
         benchmark=Benchmark(
@@ -366,20 +482,9 @@ def _result(
                 configuration=scored.answer.configuration,
             ),
         ),
-        system=PipelineSystem(
-            kind="pipeline",
-            name=SYSTEM,
-            version=version("slm-ocr"),
-            commit=commit,
-            shape=config.shape.value,
-            profile=config.recognition.profile,
-            layout_model_revision=layout,
-            max_document_bytes=config.documents.max_document_bytes,
-            configuration=described(config),
-            configuration_sha256=configuration_sha256,
-        ),
-        engine=engine,
-        client=pages.client(),
+        system=parsed.system,
+        engine=parsed.engine,
+        client=parsed.client,
         scores=_scores(scored),
         elapsed=Elapsed(seconds=seconds, pages_per_second=len(selected) / seconds)
         if seconds > 0
@@ -422,63 +527,23 @@ async def _parse(
         )
 
 
-def _made(
-    arguments: Arguments,
+def _score_and_write(
     *,
-    environ: Mapping[str, str],
-    repository: Path,
-    scorer: Callable[[pages.RunDirectory], Scorer],
-    say: Callable[[str], None],
+    run: pages.RunDirectory,
+    dataset: _Dataset,
+    selected: Sequence[pages.Page],
+    parsed: _Parsed,
+    harness_commit: str,
+    commands: Sequence[str],
+    scoring: Scorer,
+    workers: int | None,
+    results: Path,
+    hidden: Secrets,
+    log: Callable[[str], None],
 ) -> int:
-    config, waits = _configured(environ)
-    headers = {n: v.get_secret_value() for n, v in config.engine.headers.items()}
-    hidden = Secrets(config.engine.base_url, headers)
-
-    def log(line: str) -> None:
-        say(hidden.redact(line))
-
-    engine = _engine(arguments.engine, config)
-    dataset = _open_dataset(arguments.dataset)
-    selected = _selected(dataset, arguments)
-    commit = pages.clean_commit(repository)
-    configuration_sha256 = configuration_hash(
-        config=config,
-        commit=commit,
-        engine_image_digest=engine.image_digest,
-        recogniser=engine.recogniser,
-        layout_model_revision=models.LAYOUT_REVISION
-        if config.shape is Shape.TWO_STAGE
-        else None,
-        max_document_bytes=config.documents.max_document_bytes,
-    )
-    run = _run_directory(arguments, repository)
-    results = _results_directory(arguments, engine, dataset, repository, run)
-    _check_other_configurations(run, selected, configuration_sha256, log)
-    scoring = scorer(run)
-    scoring.check()
-    log(f"run {run.path.name}, in {run.path}; --run-id {run.path.name} resumes it")
-
-    pages.begin_session(run, hidden.redact(arguments.command))
-    limits = pages.Limits(
-        documents_at_once=arguments.documents_at_once,
-        ready_timeout=arguments.wait_ready or waits or _READY_TIMEOUT,
-        gone_timeout=arguments.gone_timeout,
-    )
-    progress = asyncio.run(
-        _parse(config, selected, run, configuration_sha256, limits, log)
-    )
-    pages.end_session(run, progress.seconds if progress.parsed else 0.0)
-    if progress.stopped or progress.remaining:
-        reason = progress.stopped or "some pages were retried"
-        log(
-            f"stopped: {reason}. {progress.remaining} pages remain; run again with "
-            f"--run-id {run.path.name} to parse them"
-        )
-        return 1
-
-    records = pages.records_of(run, selected, configuration_sha256)
+    records = pages.records_of(run, selected, parsed.system.configuration_sha256)
     log(f"scoring {len(selected)} pages")
-    workers = arguments.workers or max(1, min(13, (os.cpu_count() or 1) // 3))
+    workers = workers or max(1, min(13, (os.cpu_count() or 1) // 3))
     scored = _score(run, dataset, selected, scoring, workers)
     result = _result(
         run=run,
@@ -486,11 +551,9 @@ def _made(
         selected=selected,
         records=records,
         scored=scored,
-        config=config,
-        configuration_sha256=configuration_sha256,
-        commit=commit,
-        engine=engine,
-        writer_secrets=hidden,
+        parsed=parsed,
+        harness_commit=harness_commit,
+        commands=commands,
     )
     renders = scored.answer.formula_renders
     broken = renders is not None and (
@@ -512,32 +575,163 @@ def _made(
     return 0
 
 
-def run(
+def _made(
     arguments: Arguments,
     *,
     environ: Mapping[str, str],
     repository: Path,
+    scorer: Callable[[pages.RunDirectory], Scorer],
     say: Callable[[str], None],
-    scorer: Callable[[pages.RunDirectory], Scorer] | None = None,
 ) -> int:
-    """Make or resume the run ``arguments`` describe, and return its exit code:
-    0 once its result file is written, 1 otherwise."""
+    config, waits = _configured(environ)
+    headers = {n: v.get_secret_value() for n, v in config.engine.headers.items()}
+    hidden = Secrets(config.engine.base_url, headers)
 
-    def default(directory: pages.RunDirectory) -> Scorer:
-        if arguments.cdm:
+    def log(line: str) -> None:
+        say(hidden.redact(line))
+
+    engine = _engine(arguments.engine, config)
+    dataset = _open_dataset(arguments.dataset)
+    selected = _selected(dataset, arguments.page_names, arguments.limit)
+    commit = pages.clean_commit(repository)
+    configuration_sha256 = configuration_hash(
+        config=config,
+        commit=commit,
+        engine_image_digest=engine.image_digest,
+        recogniser=engine.recogniser,
+        layout_model_revision=models.LAYOUT_REVISION
+        if config.shape is Shape.TWO_STAGE
+        else None,
+        max_document_bytes=config.documents.max_document_bytes,
+    )
+    run = _run_directory(arguments.run_id, arguments.runs, repository)
+    results = _results_directory(arguments.results, engine, dataset, repository, run)
+    _check_other_configurations(
+        run, selected, configuration_sha256, commit, arguments.reparse, log
+    )
+    scoring = scorer(run)
+    scoring.check()
+    log(f"run {run.path.name}, in {run.path}; --run-id {run.path.name} resumes it")
+
+    parsed = _Parsed(
+        dataset=dataset.described,
+        system=_system(config, commit, configuration_sha256),
+        engine=engine,
+        client=pages.client(),
+        pages=tuple(page.name for page in selected),
+    )
+    _keep_parsed(run, parsed, hidden)
+    pages.begin_invocation(
+        run,
+        hidden.redact(arguments.command),
+        commit=commit,
+        configuration_sha256=configuration_sha256,
+    )
+    limits = pages.Limits(
+        documents_at_once=arguments.documents_at_once,
+        ready_timeout=arguments.wait_ready or waits or _READY_TIMEOUT,
+        gone_timeout=arguments.gone_timeout,
+    )
+    progress = asyncio.run(
+        _parse(config, selected, run, configuration_sha256, limits, log)
+    )
+    pages.end_invocation(run, progress.seconds)
+    if progress.stopped or progress.remaining:
+        reason = progress.stopped or "some pages were retried"
+        log(
+            f"stopped: {reason}. {progress.remaining} pages remain; run again with "
+            f"--run-id {run.path.name} to parse them"
+        )
+        return 1
+
+    return _score_and_write(
+        run=run,
+        dataset=dataset,
+        selected=selected,
+        parsed=parsed,
+        harness_commit=commit,
+        commands=[i.command for i in pages.invocations(run)],
+        scoring=scoring,
+        workers=arguments.workers,
+        results=results,
+        hidden=hidden,
+        log=log,
+    )
+
+
+def _scored_again(
+    arguments: ScoreArguments,
+    *,
+    repository: Path,
+    scorer: Callable[[pages.RunDirectory], Scorer],
+    say: Callable[[str], None],
+) -> int:
+    run = _run_directory(arguments.run_id, arguments.runs, repository)
+    hashes = sorted({record.configuration_sha256 for record in run.records()})
+    if not hashes:
+        raise RunError(f"{run.path} holds no run to score: it has no page's record")
+    if len(hashes) > 1:
+        raise RunError(
+            f"{run.path} holds records under the configurations {', '.join(hashes)}: "
+            "one result file holds one"
+        )
+    parsed = _read_parsed(run, hashes[0])
+    dataset = _open_dataset(arguments.dataset)
+    if dataset.described != parsed.dataset:
+        raise RunError(
+            f"{run.path} was parsed from {parsed.dataset.repository} at "
+            f"{parsed.dataset.revision}, which {dataset.directory} is not"
+        )
+    selected = _selected(dataset, parsed.pages, None)
+    records = pages.records_of(run, selected, hashes[0])
+    if unfinished := [name for name, r in records.items() if not r.terminal]:
+        raise RunError(
+            f"{len(unfinished)} pages have no final record, such as {unfinished[0]}: "
+            "parse them first, with `slm-ocr-bench omnidocbench`"
+        )
+    for page in selected:
+        if pages.input_sha256(page) != records[page.name].input_sha256:
+            raise RunError(f"{page.path} is not the page that was parsed")
+    commit = pages.clean_commit(repository)
+    results = _results_directory(
+        arguments.results, parsed.engine, dataset, repository, run
+    )
+    scoring = scorer(run)
+    scoring.check()
+    return _score_and_write(
+        run=run,
+        dataset=dataset,
+        selected=selected,
+        parsed=parsed,
+        harness_commit=commit,
+        commands=[*(i.command for i in pages.invocations(run)), arguments.command],
+        scoring=scoring,
+        workers=arguments.workers,
+        results=results,
+        # No engine is asked, so there is no URL or header to hide: none is in
+        # what the run directory holds.
+        hidden=Secrets(),
+        log=say,
+    )
+
+
+def _default_scorer(
+    cdm: bool, repository: Path, environ: Mapping[str, str]
+) -> Callable[[pages.RunDirectory], Scorer]:
+    def made(directory: pages.RunDirectory) -> Scorer:
+        if cdm:
             return omnidocbench_scorer.ImageScorer(
                 repository, environ, log=directory.path / "docker.log"
             )
         return omnidocbench_scorer.EnvironmentScorer(repository, environ)
 
+    return made
+
+
+def _reported(work: Callable[[], int], say: Callable[[str], None]) -> int:
+    """The exit code of ``work``, or 1 with its refusal said."""
     try:
-        return _made(
-            arguments,
-            environ=environ,
-            repository=repository,
-            scorer=scorer or default,
-            say=say,
-        )
+        return work()
     except (
         RunError,
         ScoringError,
@@ -550,3 +744,46 @@ def run(
     ) as error:
         say(f"error: {error}")
         return 1
+
+
+def run(
+    arguments: Arguments,
+    *,
+    environ: Mapping[str, str],
+    repository: Path,
+    say: Callable[[str], None],
+    scorer: Callable[[pages.RunDirectory], Scorer] | None = None,
+) -> int:
+    """Make or resume the run ``arguments`` describe, and return its exit code:
+    0 once its result file is written, 1 otherwise."""
+    return _reported(
+        lambda: _made(
+            arguments,
+            environ=environ,
+            repository=repository,
+            scorer=scorer or _default_scorer(arguments.cdm, repository, environ),
+            say=say,
+        ),
+        say,
+    )
+
+
+def score(
+    arguments: ScoreArguments,
+    *,
+    environ: Mapping[str, str],
+    repository: Path,
+    say: Callable[[str], None],
+    scorer: Callable[[pages.RunDirectory], Scorer] | None = None,
+) -> int:
+    """Score the predictions of a run again and write its result file, parsing
+    nothing, and return the exit code: 0 once the file is written."""
+    return _reported(
+        lambda: _scored_again(
+            arguments,
+            repository=repository,
+            scorer=scorer or _default_scorer(arguments.cdm, repository, environ),
+            say=say,
+        ),
+        say,
+    )

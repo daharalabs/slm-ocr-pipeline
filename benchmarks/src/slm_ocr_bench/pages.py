@@ -19,7 +19,8 @@ leaves no failure behind; it holds those pages' names, so that they do not count
 towards the five again.
 
 Here too is what every accuracy runner records of its run beside the scores: the
-page set, the predictions' checksum, the client's machine and the sessions.
+page set, the predictions' checksum, the client's machine and the harness's
+invocations.
 """
 
 import asyncio
@@ -154,8 +155,8 @@ class _Held(BaseModel):
 
 
 class RunDirectory:
-    """The files of one run, which outlive a session (C127: they hold the
-    predictions, so the directory is outside the repository)."""
+    """The files of one run, which outlive the engine it was made against (C127:
+    they hold the predictions, so the directory is outside the repository)."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -210,46 +211,57 @@ class RunDirectory:
         )
 
 
-class Session(BaseModel):
-    """One invocation that worked on a run."""
+class Invocation(BaseModel):
+    """One invocation of the harness that worked at parsing a run."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     command: str
+    commit: str
+    """The repository's, which parsed what this invocation parsed."""
+    configuration_sha256: str
     started_at: datetime
     parse_seconds: float | None = None
-    """``None`` if the session never ended, as when the client was killed."""
+    """``None`` if the invocation never ended, as when the client was killed."""
 
 
-class _Sessions(BaseModel):
+class _Invocations(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    sessions: tuple[Session, ...]
+    invocations: tuple[Invocation, ...]
 
 
-def sessions(run: RunDirectory) -> tuple[Session, ...]:
+def invocations(run: RunDirectory) -> tuple[Invocation, ...]:
     path = run.path / "run.json"
     if not path.is_file():
         return ()
-    return _Sessions.model_validate_json(path.read_bytes()).sessions
+    return _Invocations.model_validate_json(path.read_bytes()).invocations
 
 
-def _write_sessions(run: RunDirectory, held: Sequence[Session]) -> None:
-    written = _Sessions(sessions=tuple(held)).model_dump_json(indent=2) + "\n"
+def _write_invocations(run: RunDirectory, held: Sequence[Invocation]) -> None:
+    written = _Invocations(invocations=tuple(held)).model_dump_json(indent=2) + "\n"
     write_atomically(run.path / "run.json", written)
 
 
-def begin_session(run: RunDirectory, command: str) -> None:
-    """Record a session before it works, so that one that is killed is known."""
-    session = Session(command=command, started_at=datetime.now(UTC))
-    _write_sessions(run, [*sessions(run), session])
+def begin_invocation(
+    run: RunDirectory, command: str, *, commit: str, configuration_sha256: str
+) -> None:
+    """Record an invocation before it works, so that one that is killed is
+    known."""
+    invocation = Invocation(
+        command=command,
+        commit=commit,
+        configuration_sha256=configuration_sha256,
+        started_at=datetime.now(UTC),
+    )
+    _write_invocations(run, [*invocations(run), invocation])
 
 
-def end_session(run: RunDirectory, parse_seconds: float) -> None:
-    """Record how long the last session parsed for."""
-    held = list(sessions(run))
+def end_invocation(run: RunDirectory, parse_seconds: float) -> None:
+    """Record how long the last invocation parsed for."""
+    held = list(invocations(run))
     held[-1] = held[-1].model_copy(update={"parse_seconds": parse_seconds})
-    _write_sessions(run, held)
+    _write_invocations(run, held)
 
 
 class Parser(Protocol):
@@ -283,8 +295,8 @@ class Progress:
     stopped: str | None
     """Why it stopped before it had tried every page, if it did."""
     seconds: float
-    """Parsing: from the first page sent to the last done, without the wait for
-    the engine."""
+    """Parsing: from the first page sent to the last done or cancelled, without
+    the wait for the engine; 0 if no page was sent."""
 
 
 def runs_directory() -> Path:
@@ -627,8 +639,9 @@ async def drive(
             await parser.wait_until_ready(timeout=limits.ready_timeout)
         except EngineError as error:
             stopped = f"the engine was not ready: {error}"
-    started = time.perf_counter()
-    if stopped is None:
+    seconds = 0.0
+    if queue and stopped is None:
+        started = time.perf_counter()
         try:
             # A stop cancels the pages in flight.
             async with asyncio.TaskGroup() as group:
@@ -644,7 +657,7 @@ async def drive(
             run.hold(
                 configuration_sha256, [attempt.page.name for attempt in driving.held]
             )
-    seconds = time.perf_counter() - started
+        seconds = time.perf_counter() - started
     remaining = sum(
         terminal_record(run, page, input_sha256(page), configuration_sha256) is None
         for page in pages

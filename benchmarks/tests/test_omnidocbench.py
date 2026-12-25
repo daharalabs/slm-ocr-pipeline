@@ -8,6 +8,7 @@ The official scorer is run by ``test_omnidocbench_scorer.py``.
 import json
 import shutil
 import subprocess
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from io import BytesIO
@@ -30,10 +31,11 @@ from slm_ocr.pipeline.documents import (
     DocumentTooLargeError,
     open_document,
 )
+from slm_ocr.pipeline.parsing import ParseOutcome, Pipeline
 from slm_ocr_bench import cli, datasets, omnidocbench
 from slm_ocr_bench.omnidocbench_scorer import Answer as ScorerAnswer
 from slm_ocr_bench.omnidocbench_scorer import Scored, ScoringError
-from slm_ocr_bench.pages import RunDirectory, begin_session
+from slm_ocr_bench.pages import Page, RunDirectory
 from slm_ocr_bench.results import FormulaRenders, RenderCounts, ResultFile
 
 MODEL = "test/recogniser"
@@ -86,6 +88,15 @@ def repository(tmp_path: Path) -> Path:
 def commit_more(repository: Path) -> None:
     (repository / "code.py").write_text("2\n")
     _git(repository, "commit", "-am", "two")
+
+
+def head(repository: Path) -> str:
+    return subprocess.run(  # noqa: S603 - fixed arguments, no shell
+        ["git", "-C", str(repository), "rev-parse", "HEAD"],  # noqa: S607
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
 
 
 @dataclass
@@ -188,7 +199,26 @@ class Harness:
             say=said.append,
             scorer=lambda run: self.scorer,
         )
-        run = RunDirectory(runs / str(arguments["run_id"] or "none"))
+        return self._made(code, said, str(arguments["run_id"] or "none"))
+
+    def score(self, **arguments: Any) -> Made:
+        arguments = {"run_id": "one", "dataset": FIXTURE} | arguments
+        said: list[str] = []
+        code = omnidocbench.score(
+            omnidocbench.ScoreArguments(
+                command=f"slm-ocr-bench score --run-id {arguments['run_id']}",
+                runs=self.tmp_path / "runs",
+                **arguments,
+            ),
+            environ={},
+            repository=self.repository,
+            say=said.append,
+            scorer=lambda run: self.scorer,
+        )
+        return self._made(code, said, str(arguments["run_id"]))
+
+    def _made(self, code: int, said: list[str], run_id: str) -> Made:
+        run = RunDirectory(self.tmp_path / "runs" / run_id)
         results = sorted(self.tmp_path.rglob("results/omnidocbench/*/*.json"))
         return Made(code, "\n".join(said), results, run)
 
@@ -292,27 +322,47 @@ def test_a_run_directory_of_two_configurations_is_refused(
     harness: Harness,
 ) -> None:
     harness.make()
+    parsed_at = head(harness.repository)
     commit_more(harness.repository)
     asked = len(harness.engine.asked)  # type: ignore[attr-defined]
 
     made = harness.make(limit=1)
 
     assert made.code == 1
-    assert "under another configuration of pages that are not run now" in made.said
+    assert "of pages that are not run now" in made.said
+    assert parsed_at in made.said
     assert len(harness.scorer.scored) == 1
     assert len(harness.engine.asked) == asked  # type: ignore[attr-defined]
 
 
-def test_another_commit_parses_every_page_again_and_says_so(
+def test_pages_parsed_at_another_commit_are_not_parsed_again_unasked(
     harness: Harness,
 ) -> None:
     harness.make()
+    parsed_at = head(harness.repository)
     commit_more(harness.repository)
+    asked = len(harness.engine.asked)  # type: ignore[attr-defined]
 
     made = harness.make()
 
+    assert made.code == 1
+    assert "2 pages" in made.said
+    assert parsed_at in made.said
+    assert "--reparse" in made.said
+    assert len(harness.engine.asked) == asked  # type: ignore[attr-defined]
+    assert len(harness.scorer.scored) == 1
+
+
+def test_reparse_parses_the_pages_of_another_commit_again(harness: Harness) -> None:
+    harness.make()
+    commit_more(harness.repository)
+    harness.engine.asked.clear()  # type: ignore[attr-defined]
+
+    made = harness.make(reparse=True)
+
     assert made.code == 0, made.said
-    assert "2 pages were parsed under another configuration" in made.said
+    assert len(harness.engine.completions) == 2  # type: ignore[attr-defined]
+    assert made.result().system.commit == head(harness.repository)  # type: ignore[union-attr]
 
 
 @pytest.mark.parametrize(
@@ -323,16 +373,274 @@ def test_another_commit_parses_every_page_again_and_says_so(
     ],
     ids=["engine image", "recogniser revision"],
 )
-def test_another_engine_image_or_recogniser_parses_every_page_again(
+def test_another_engine_image_or_recogniser_parses_every_page_again_if_asked(
     harness: Harness, change: dict[str, Any]
 ) -> None:
     harness.make(engine=MODAL_ENGINE)
     harness.engine.asked.clear()  # type: ignore[attr-defined]
 
-    made = harness.make(engine=MODAL_ENGINE | change)
+    refused = harness.make(engine=MODAL_ENGINE | change)
+    asked_unasked = len(harness.engine.completions)  # type: ignore[attr-defined]
+    made = harness.make(engine=MODAL_ENGINE | change, reparse=True)
 
+    assert refused.code == 1
+    assert "at this same commit" in refused.said
+    assert asked_unasked == 0
     assert made.code == 0, made.said
     assert len(harness.engine.completions) == 2  # type: ignore[attr-defined]
+
+
+def test_predictions_are_scored_again_without_parsing(harness: Harness) -> None:
+    first = harness.make().result()
+    parsed_at = head(harness.repository)
+    commit_more(harness.repository)
+    asked = len(harness.engine.asked)  # type: ignore[attr-defined]
+    harness.scorer.overall = 50.0
+    harness.scorer.renders = FormulaRenders(
+        ground_truth=RenderCounts(failed=0, timed_out=0),
+        predictions=RenderCounts(failed=0, timed_out=0),
+    )
+
+    made = harness.score()
+
+    assert made.code == 0, made.said
+    assert len(harness.engine.asked) == asked  # type: ignore[attr-defined]
+    result = made.result()
+    assert result.scores is not None
+    assert result.scores.overall is not None
+    # Parsed at the one commit, scored and written at the other.
+    assert result.system.commit == parsed_at  # type: ignore[union-attr]
+    assert result.run.harness_commit == head(harness.repository)
+    assert result.system == first.system
+    assert (result.engine, result.client) == (first.engine, first.client)
+    assert result.predictions_sha256 == first.predictions_sha256
+    assert result.elapsed == first.elapsed
+    assert result.run.commands == (
+        *first.run.commands,
+        "slm-ocr-bench score --run-id one",
+    )
+
+
+def test_scoring_again_leaves_the_runs_record_of_its_parsing_alone(
+    harness: Harness,
+) -> None:
+    harness.make()
+    before = (harness.tmp_path / "runs" / "one" / "run.json").read_bytes()
+
+    harness.score()
+
+    assert (harness.tmp_path / "runs" / "one" / "run.json").read_bytes() == before
+
+
+def test_scoring_a_run_that_was_never_made_is_refused(harness: Harness) -> None:
+    made = harness.score(run_id="absent")
+
+    assert made.code == 1
+    assert "no run to score" in made.said
+    assert harness.scorer.scored == []
+
+
+def test_scoring_a_run_with_a_page_still_to_retry_is_refused(tmp_path: Path) -> None:
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    _git(repository, "init", "--initial-branch=main")
+    (repository / "code.py").write_text("1\n")
+    _git(repository, "add", "code.py")
+    _git(repository, "commit", "-m", "one")
+
+    def second_fails(number: int, asked: Asked) -> Answer:
+        return (400, {}, "no") if number == 1 else reads("Read.")
+
+    with engine_server(second_fails) as engine:
+        harness = Harness(tmp_path, repository, engine.base_url, StandInScorer())
+        harness.make(documents_at_once=1)
+        made = harness.score()
+
+    assert made.code == 1
+    assert "1 pages have no final record" in made.said
+    assert harness.scorer.scored == []
+
+
+def test_scoring_a_run_of_two_configurations_is_refused(
+    tmp_path: Path, repository: Path
+) -> None:
+    with engine_server(every_page_reads) as engine:
+        harness = Harness(tmp_path, repository, engine.base_url, StandInScorer())
+        run = harness.make().run
+    # As a --reparse that stopped partway leaves it.
+    record = run.records()[0].model_copy(update={"configuration_sha256": "6" * 64})
+    run.write(Page(record.name, tmp_path, "unused.md"), record, b"")
+
+    made = harness.score()
+
+    assert made.code == 1
+    assert "holds records under the configurations" in made.said
+    assert len(harness.scorer.scored) == 1
+
+
+def test_scoring_a_run_that_does_not_say_what_parsed_it_is_refused(
+    harness: Harness,
+) -> None:
+    run = harness.make().run
+    (path,) = (run.path / "parsed").glob("*.json")
+    path.unlink()
+
+    made = harness.score()
+
+    assert made.code == 1
+    assert "does not say what parsed the run" in made.said
+    assert len(harness.scorer.scored) == 1
+
+
+def test_a_changed_prediction_is_reported_before_scoring(harness: Harness) -> None:
+    first = harness.make()
+    path = first.run.predictions / f"{page_names()[1][:-4]}.md"
+    path.write_text("Not what was parsed.\n")
+
+    made = harness.score()
+
+    assert made.code == 1
+    assert "1 pages are missing their prediction" in made.said
+    assert page_names()[1] in made.said
+    assert len(harness.scorer.scored) == 1
+
+
+def _of_another_revision(dataset: Path) -> None:
+    path = dataset / "dataset.json"
+    described = json.loads(path.read_text("utf-8")) | {"revision": "5" * 40}
+    path.write_text(json.dumps(described))
+
+
+def _with_other_bytes(dataset: Path) -> None:
+    image = dataset / "images" / page_names()[0]
+    image.write_bytes(image.read_bytes() + b"\x00")
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        (_of_another_revision, "was parsed from"),
+        (_with_other_bytes, "not the page that was parsed"),
+    ],
+    ids=["another revision", "another image"],
+)
+def test_predictions_are_not_scored_against_another_dataset(
+    harness: Harness, change: Callable[[Path], None], said: str
+) -> None:
+    dataset = copy_of_fixture(harness.tmp_path)
+    harness.make(dataset=dataset)
+    change(dataset)
+
+    made = harness.score(dataset=dataset)
+
+    assert made.code == 1
+    assert said in made.said
+    assert len(harness.scorer.scored) == 1
+
+
+def test_scoring_again_takes_every_page_the_run_was_asked_to_parse(
+    harness: Harness,
+) -> None:
+    harness.make()
+    harness.make(limit=1)
+
+    made = harness.score()
+
+    assert made.code == 0, made.said
+    assert harness.scorer.scored[-1] == list(page_names())
+
+
+def test_the_elapsed_time_is_of_the_parsing_whose_records_survive(
+    harness: Harness,
+) -> None:
+    run = harness.make().run
+    written = json.loads((run.path / "run.json").read_text("utf-8"))
+    written["invocations"][0]["parse_seconds"] = 1000.0
+    (run.path / "run.json").write_text(json.dumps(written))
+    commit_more(harness.repository)
+
+    made = harness.make(reparse=True)
+
+    assert made.code == 0, made.said
+    result = made.result()
+    assert result.elapsed is not None
+    assert result.elapsed.seconds < 1000
+    assert len(result.run.commands) == 2
+
+
+def test_an_invocation_stopped_with_nothing_recorded_counts_its_time(
+    tmp_path: Path, repository: Path
+) -> None:
+    gone = threading.Event()
+
+    def dies(number: int, asked: Asked) -> Answer:
+        gone.set()
+        return (500, {}, "")
+
+    def health(asked: Asked) -> Answer:
+        return (503 if gone.is_set() else 200, {}, "")
+
+    with engine_server(dies, get=health) as engine:
+        harness = Harness(tmp_path, repository, engine.base_url, StandInScorer())
+        made = harness.make(gone_timeout=0.2)
+
+    assert made.code == 1
+    assert made.run.records() == []
+    (invocation,) = json.loads((made.run.path / "run.json").read_text("utf-8"))[
+        "invocations"
+    ]
+    assert invocation["parse_seconds"] > 0
+    assert invocation["commit"] == head(repository)
+
+
+def test_a_faults_printed_traceback_shows_no_secret(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fault(pipeline: Pipeline, data: bytes) -> ParseOutcome:
+        raise RuntimeError(f"cannot send {PROXY_VALUE} to {harness.url}")
+
+    monkeypatch.setattr(Pipeline, "parse", fault)
+
+    made = harness.make(
+        environ=variables(
+            harness.url, SLM_OCR_ENGINE_HEADERS=f"X-Proxy-Token: {PROXY_VALUE}"
+        )
+    )
+
+    assert "RuntimeError: cannot send <redacted>" in made.said
+    assert PROXY_VALUE not in made.said
+    assert "127.0.0.1" not in made.said
+
+
+def test_a_secret_in_the_engine_file_is_refused_before_anything_is_parsed(
+    harness: Harness,
+) -> None:
+    made = harness.make(
+        engine=MODAL_ENGINE | {"app": PROXY_VALUE},
+        environ=variables(
+            harness.url, SLM_OCR_ENGINE_HEADERS=f"X-Proxy-Token: {PROXY_VALUE}"
+        ),
+    )
+
+    assert made.code == 1
+    assert "a secret of the run" in made.said
+    assert harness.engine.asked == []  # type: ignore[attr-defined]
+
+
+def test_the_run_directory_holds_neither_the_engines_url_nor_its_headers(
+    harness: Harness,
+) -> None:
+    made = harness.make(
+        environ=variables(
+            harness.url, SLM_OCR_ENGINE_HEADERS=f"X-Proxy-Token: {PROXY_VALUE}"
+        )
+    )
+
+    assert made.code == 0, made.said
+    written = [p for p in made.run.path.glob("**/*.json") if "scoring" not in p.parts]
+    text = "".join(path.read_text("utf-8") for path in written)
+    for secret in (harness.url, "127.0.0.1", PROXY_VALUE, "X-Proxy-Token"):
+        assert secret not in text
 
 
 def test_a_change_of_the_engines_url_or_headers_parses_nothing_again(
@@ -479,14 +787,14 @@ def test_a_run_without_an_id_is_given_one(harness: Harness) -> None:
     )
 
 
-def test_a_session_that_never_ended_leaves_the_elapsed_time_unknown(
+def test_an_invocation_that_never_ended_leaves_the_elapsed_time_unknown(
     harness: Harness,
 ) -> None:
-    # As a client that was killed leaves its session.
-    begin_session(
-        RunDirectory(harness.tmp_path / "runs" / "one"),
-        "slm-ocr-bench omnidocbench --run-id one",
-    )
+    run = harness.make().run
+    written = json.loads((run.path / "run.json").read_text("utf-8"))
+    # As a client that was killed leaves its invocation.
+    del written["invocations"][0]["parse_seconds"]
+    (run.path / "run.json").write_text(json.dumps(written))
 
     made = harness.make()
 
@@ -752,6 +1060,7 @@ def test_the_command_passes_its_arguments_to_the_run(
             "--wait-ready",
             "30",
             "--no-cdm",
+            "--reparse",
         ]
     )
 
@@ -759,12 +1068,41 @@ def test_the_command_passes_its_arguments_to_the_run(
     (arguments,) = given
     assert arguments.command == (
         "slm-ocr-bench omnidocbench --engine engine.json --page 'a b.png' "
-        "--limit 2 --documents-at-once 4 --wait-ready 30 --no-cdm"
+        "--limit 2 --documents-at-once 4 --wait-ready 30 --no-cdm --reparse"
     )
     assert (arguments.page_names, arguments.limit) == (("a b.png",), 2)
     assert (arguments.documents_at_once, arguments.wait_ready) == (4, 30.0)
     assert not arguments.cdm
+    assert arguments.reparse
     assert "slm-ocr-bench omnidocbench: said" in capsys.readouterr().err
+
+
+def test_the_score_command_passes_its_arguments_on(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    given: list[omnidocbench.ScoreArguments] = []
+
+    def score(arguments: omnidocbench.ScoreArguments, **kwargs: Any) -> int:
+        given.append(arguments)
+        kwargs["say"]("said")
+        return 3
+
+    monkeypatch.setattr(omnidocbench, "score", score)
+
+    code = cli.main(
+        ["score", "--run-id", "one", "--dataset", "data", "--no-cdm", "--workers", "2"]
+    )
+
+    assert code == 3
+    (arguments,) = given
+    assert arguments == omnidocbench.ScoreArguments(
+        run_id="one",
+        command="slm-ocr-bench score --run-id one --dataset data --no-cdm --workers 2",
+        dataset=Path("data"),
+        cdm=False,
+        workers=2,
+    )
+    assert "slm-ocr-bench score: said" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

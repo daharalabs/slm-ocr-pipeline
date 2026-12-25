@@ -560,15 +560,15 @@ def _names_a_secret(key: str) -> bool:
     )
 
 
-def _without_secret_keys(value: JsonValue) -> JsonValue:
+def without_secret_keys(value: JsonValue) -> JsonValue:
     if isinstance(value, dict):
         return {
-            key: _without_secret_keys(child)
+            key: without_secret_keys(child)
             for key, child in value.items()
             if not _names_a_secret(key)
         }
     if isinstance(value, list):
-        return [_without_secret_keys(child) for child in value]
+        return [without_secret_keys(child) for child in value]
     return value
 
 
@@ -711,7 +711,7 @@ class Writer:
             cast(dict[str, JsonValue], data["benchmark"]).get("scorer"),
         ):
             if isinstance(owner, dict):
-                owner["configuration"] = _without_secret_keys(owner["configuration"])
+                owner["configuration"] = without_secret_keys(owner["configuration"])
         system = cast(dict[str, JsonValue], data["system"])
         if system["kind"] == "pipeline":
             # Where a session keeps the weights changes nothing that is computed.

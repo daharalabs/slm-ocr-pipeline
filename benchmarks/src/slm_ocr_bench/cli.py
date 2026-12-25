@@ -59,13 +59,14 @@ def _add_omnidocbench(parser: argparse.ArgumentParser) -> None:
         metavar="FILE",
         help="a JSON file describing the engine, as a result file's `engine` does",
     )
-    parser.add_argument(
-        "--dataset",
-        type=Path,
-        metavar="DIR",
-        help="a dataset other than the pinned one, such as the fixtures",
-    )
     parser.add_argument("--run-id", help="resume this run, or name a new one")
+    parser.add_argument(
+        "--reparse",
+        action="store_true",
+        help="parse again the pages of the run that were parsed under another "
+        "configuration, such as another commit; without it such a run is refused "
+        "before anything is parsed",
+    )
     parser.add_argument(
         "--page",
         action="append",
@@ -88,6 +89,17 @@ def _add_omnidocbench(parser: argparse.ArgumentParser) -> None:
         metavar="SECONDS",
         help="how long to wait for the engine before the first page (default: "
         "SLM_OCR_WAIT_READY, or 900)",
+    )
+    _add_scoring(parser)
+
+
+def _add_scoring(parser: argparse.ArgumentParser) -> None:
+    """What scoring takes, whether the pages were parsed now or before."""
+    parser.add_argument(
+        "--dataset",
+        type=Path,
+        metavar="DIR",
+        help="a dataset other than the pinned one, such as the fixtures",
     )
     parser.add_argument(
         "--no-cdm",
@@ -126,6 +138,27 @@ def _omnidocbench(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
             workers=cast("int | None", arguments.workers),
             results=cast("Path | None", arguments.results),
             runs=cast("Path | None", arguments.runs),
+            reparse=cast(bool, arguments.reparse),
+        ),
+        environ=os.environ,
+        repository=_REPOSITORY,
+        say=say,
+    )
+
+
+def _score(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
+    def say(line: str) -> None:
+        print(f"{_PROGRAM} score: {line}", file=sys.stderr, flush=True)
+
+    return omnidocbench.score(
+        omnidocbench.ScoreArguments(
+            run_id=cast(str, arguments.run_id),
+            command=shlex.join([_PROGRAM, *argv]),
+            dataset=cast("Path | None", arguments.dataset),
+            cdm=cast(bool, arguments.cdm),
+            workers=cast("int | None", arguments.workers),
+            results=cast("Path | None", arguments.results),
+            runs=cast("Path | None", arguments.runs),
         ),
         environ=os.environ,
         repository=_REPOSITORY,
@@ -156,6 +189,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     _add_omnidocbench(
         commands.add_parser("omnidocbench", help=purpose, description=purpose)
     )
+    purpose = "score an OmniDocBench run's predictions again, parsing nothing"
+    score = commands.add_parser("score", help=purpose, description=purpose)
+    score.add_argument("--run-id", required=True, help="the run to score")
+    _add_scoring(score)
     parsers = {
         name: commands.add_parser(name, help=purpose, description=purpose)
         for name, purpose, _ in _SUBCOMMANDS
@@ -171,6 +208,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     command = cast(str, arguments.command)
     if command == "omnidocbench":
         return _omnidocbench(arguments, argv)
+    if command == "score":
+        return _score(arguments, argv)
     if command == "fetch":
         return _fetch(cast(str, arguments.benchmark))
     if command == "charts":
