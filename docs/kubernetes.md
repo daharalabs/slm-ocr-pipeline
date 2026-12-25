@@ -32,6 +32,8 @@ just test-images   # check what was built
 
 Both are built from the repository's root and need Docker with Buildx. [`docker-bake.hcl`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/docker-bake.hcl) is the one definition of the builds: `just images` runs it with `docker buildx bake`, and CI with `docker/bake-action`. Each is tagged with the commit, as `slm-ocr-api:<12 digits of the commit>`, with `-dirty` added when the tree differs from the commit. Both build for `linux/amd64` and `linux/arm64`; CI builds and checks `linux/amd64`, and `just images` builds for the machine it runs on. The build downloads the base images, the crates and packages of the lock files, and the layout model's weights, which are kept only if their SHA-256 is the one the code holds.
 
+`just images` builds on Docker's current builder, which unless you have chosen another is the BuildKit built into Docker's engine. CI builds with a `docker-container` builder, whose BuildKit image, `moby/buildkit`, is pinned by digest: the `driver-opts` value in [`ci.yml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/.github/workflows/ci.yml). A `docker-container` builder made without it pulls a tag of that image that no digest fixes, which [ADR 0005](adr/0005-licence-and-terms-constraints.md) does not cover; to build with such a builder, create it with the same value, as `docker buildx create`'s `--driver-opt`.
+
 [`.dockerignore`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/.dockerignore) lets in the manifests, the lock files and the sources, and nothing that Git ignores.
 
 ### What they are built on
