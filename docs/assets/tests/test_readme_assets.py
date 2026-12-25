@@ -233,6 +233,20 @@ def test_check_fails_on_a_broken_link(
     assert "README.md: GLOSSARIES.md does not exist" in check_errors(capsys)
 
 
+def test_check_fails_on_a_broken_link_in_the_results_readme(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    edit(
+        repository / "results" / "README.md",
+        r"\]\(schema/result\.v1\.schema\.json\)",
+        "](schema/result.v2.schema.json)",
+    )
+    assert (
+        "results/README.md: schema/result.v2.schema.json does not exist"
+        in check_errors(capsys)
+    )
+
+
 @pytest.mark.parametrize(
     ("pattern", "replacement"),
     [
@@ -285,3 +299,89 @@ def test_a_repeated_heading_gets_a_numbered_anchor() -> None:
 def test_contrast_is_wcags_ratio() -> None:
     assert readme_assets.contrast("#000000", "#FFFFFF") == pytest.approx(21)
     assert readme_assets.contrast("#777777", "#777777") == pytest.approx(1)
+
+
+def with_current(
+    sources: readme_assets.Sources, current: tuple[int, ...]
+) -> readme_assets.Sources:
+    """The sources with just these milestones current, and those not done planned."""
+    return dataclasses.replace(
+        sources,
+        milestones=tuple(
+            dataclasses.replace(m, status="current")
+            if m.number in current
+            else dataclasses.replace(
+                m, status="done" if m.status == "done" else "planned"
+            )
+            for m in sources.milestones
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("current", "expected"),
+    [
+        ((4,), "; milestone 4, Inference on Modal, is current."),
+        (
+            (4, 5),
+            "; milestone 4, Inference on Modal (track B), and milestone 5, "
+            "Evaluation harness (track B), are current.",
+        ),
+        (
+            (4, 5, 9),
+            "; milestone 4, Inference on Modal (track B), milestone 5, Evaluation "
+            "harness (track B), and milestone 9, Kubernetes target and autoscaling "
+            "(track A), are current.",
+        ),
+    ],
+)
+def test_the_status_line_names_each_current_milestones_track(
+    sources: readme_assets.Sources, current: tuple[int, ...], expected: str
+) -> None:
+    block = readme_assets.status_block(with_current(sources, current))
+    assert block.endswith(expected), block
+
+
+def status_texts(content: str) -> list[tuple[float, float, str]]:
+    """Where each line of a figure that says what is current starts, its font
+    size and its words."""
+    return [
+        (float(element.get("x", "0")), float(element.get("font-size", "0")), words)
+        for element in ET.fromstring(content).iter(f"{SVG}text")  # noqa: S314
+        if "urrent:" in (words := "".join(element.itertext())) or "current." in words
+    ]
+
+
+@pytest.mark.parametrize("current", [(4,), (4, 5), (4, 5, 9)])
+@pytest.mark.parametrize(
+    ("name", "right_edge"),
+    # The hero's line ends before the drawing of a page, at 712.
+    [("hero", 712), ("milestones", readme_assets.WIDTH - 40)],
+)
+def test_a_figures_line_of_current_milestones_fits(
+    sources: readme_assets.Sources,
+    current: tuple[int, ...],
+    name: str,
+    right_edge: int,
+) -> None:
+    draw = readme_assets.THEMED[name]
+    figure = draw(with_current(sources, current), readme_assets.PALETTES[0])
+
+    [(x, size, words)] = status_texts(figure.render())
+
+    assert x + readme_assets.width_of(words, size) <= right_edge, words
+    for number in current:
+        assert str(number) in words
+
+
+def test_milestones_on_both_tracks_can_be_current_and_two_on_one(
+    repository: Path,
+) -> None:
+    showcase = repository / "docs" / "assets" / "showcase.toml"
+    for number in (4, 5, 9):
+        edit(showcase, rf'(number = {number}\nstatus = )"\w+"', r'\g<1>"current"')
+
+    assert readme_assets.main([]) == 0
+    assert readme_assets.main(["--check"]) == 0
+    readme = (repository / "README.md").read_text(encoding="utf-8")
+    assert "milestone 9, Kubernetes target and autoscaling (track A)" in readme

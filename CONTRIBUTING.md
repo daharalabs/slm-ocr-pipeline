@@ -20,7 +20,7 @@ A ruleset on `main` enforces the path: a pull request is required, the checks `c
 
 Work is tracked as GitHub issues grouped into milestones. One issue is one task: a single pull request, sized for one working session, with its acceptance criteria listed under "Accept when". New issues start from one of three forms: a task, a bug, or an experiment, which records its question, method and expected GPU cost before it runs. Labels give each issue a type (`type: feat`, `type: docs`, …) and, where one fits, an area (`area: pipeline`, `area: rust`, …).
 
-The [milestone plan](plans/02-milestones.md) gives the order of the milestones, which run as two tracks after milestone 3, so two milestones can be current at once, one on each track. Each current milestone's tasks are in its breakdown in [`plans/`](plans/). You are ready to start a task when you can restate its acceptance criteria.
+The [milestone plan](plans/02-milestones.md) gives the order of the milestones, which run as two tracks after milestone 3, so more than one milestone can be current at once. Each current milestone's tasks are in its breakdown in [`plans/`](plans/). You are ready to start a task when you can restate its acceptance criteria.
 
 ### 2. Branch
 
@@ -70,7 +70,7 @@ Install three tools: [uv](https://docs.astral.sh/uv/), which manages Python, the
 
 `uv run slm-ocr parse <file>` runs the **pipeline** on a document and writes its result. Its two-stage shape needs the layout model's weights, so run `just fetch-models` first; [the pipeline](docs/pipeline.md) describes its options and exit codes, and how to run it against the simulator.
 
-From the repository root, `uv sync` creates `.venv` with the `core/` package (`slm_ocr`), the `contract-suite/` package (`slm_ocr_contract`), the [worker](docs/worker.md)'s `services/worker/` package (`slm_ocr_worker`) and the `targets/modal/` package (`slm_ocr_modal`), all installed editable, and the development tools pinned in `uv.lock`. Cargo fetches the Rust dependencies pinned in `Cargo.lock` on first use and builds into `target/`. `just check` and `just hooks` are then the local gate: they are what step 3 asks for. `just check` changes no tracked files (gitignored caches such as `.venv/`, `target/`, `.coverage` and the tool caches may appear); `just hooks` can rewrite them, because some hooks fix what they find. The recipes work the same from a POSIX shell and from PowerShell.
+From the repository root, `uv sync` creates `.venv` with the `core/` package (`slm_ocr`), the `contract-suite/` package (`slm_ocr_contract`), the [worker](docs/worker.md)'s `services/worker/` package (`slm_ocr_worker`), the `targets/modal/` package (`slm_ocr_modal`) and the `benchmarks/` package (`slm_ocr_bench`), the evaluation harness that writes [result files](results/README.md), all installed editable, and the development tools pinned in `uv.lock`. Cargo fetches the Rust dependencies pinned in `Cargo.lock` on first use and builds into `target/`. `just check` and `just hooks` are then the local gate: they are what step 3 asks for. `just check` changes no tracked files (gitignored caches such as `.venv/`, `target/`, `.coverage` and the tool caches may appear); `just hooks` can rewrite them, because some hooks fix what they find. The recipes work the same from a POSIX shell and from PowerShell.
 
 The development tools include [pre-commit](https://pre-commit.com/). Run `uv run pre-commit install` once to run its hooks on every `git commit`: they fix whitespace and line endings, check JSON, YAML and TOML, lint workflows with actionlint, run ruff and `cargo fmt`, check that the README's figures match their sources and its links resolve, and scan the staged changes for secrets with gitleaks. Hooks that need Go fetch it themselves on first use.
 
@@ -80,7 +80,7 @@ actionlint also checks the shell in workflow `run:` steps with shellcheck, but o
 | --- | --- |
 | `just fmt` | Sorts imports and formats Python with ruff, and formats Rust with `cargo fmt`. Besides it, `hooks`, `readme-figures`, `readme-gifs` and `readme-assets` rewrite files in the repository. |
 | `just lint` | Runs the ruff linter and checks formatting in both languages, then runs clippy with every warning treated as an error. Fixes nothing. |
-| `just typecheck` | Runs pyright in strict mode over `core/`, `contract-suite/`, `services/worker/`, `scripts/`, `targets/modal/` and `docs/assets/`. Rust is type-checked as part of `lint` and `test`. |
+| `just typecheck` | Runs pyright in strict mode over `benchmarks/`, `core/`, `contract-suite/`, `services/worker/`, `scripts/`, `targets/modal/` and `docs/assets/`. Rust is type-checked as part of `lint` and `test`. |
 | `just test` | Runs pytest with a coverage report of the lines and branches not covered, then `cargo test`, through `uv run` so that the API's tests find the checker. |
 | `just test-worker` | Runs the [worker's](docs/worker.md) tests alone, which `test` runs too. Needs Docker; those that run its parse process need the layout model's weights as well. |
 | `just check` | Runs every check, Python first (`check-python`: lint, type-check, tests), then Rust (`check-rust`: format check, clippy, tests), stopping at the first failure. Does not run the pre-commit hooks. |
@@ -126,7 +126,7 @@ Dependabot ([`.github/dependabot.yml`](.github/dependabot.yml)) opens one groupe
 
 A release is a version tag, `vX.Y.Z`, on a commit on `main`. Versions follow [Semantic Versioning](https://semver.org/); before 1.0, a `feat` or a breaking change raises the minor version, and anything else the patch version. A release that closes a milestone takes the next minor version, in the order the milestones close, so the version number need not match the milestone's number.
 
-The versioned files are `core/pyproject.toml`, `services/worker/pyproject.toml` and every `Cargo.toml` that sets a version of its own: today `services/api/Cargo.toml`, then any Rust member added later, and the root `Cargo.toml` if the version moves to `[workspace.package]`. They all hold the same version. `contract-suite/` is not released and stays at `0.0.0`.
+The versioned files are `core/pyproject.toml`, `services/worker/pyproject.toml` and every `Cargo.toml` that sets a version of its own: today `services/api/Cargo.toml`, then any Rust member added later, and the root `Cargo.toml` if the version moves to `[workspace.package]`. They all hold the same version. `contract-suite/`, `targets/modal/` and `benchmarks/` are not released and stay at `0.0.0`.
 
 1. Open a pull request that sets the new version in every versioned file and updates both lock files, and merge it as usual.
 2. Preview the notes with `just release-notes`.

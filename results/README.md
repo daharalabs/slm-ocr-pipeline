@@ -1,0 +1,61 @@
+# Result files
+
+A **result file** records one **run**, a pass of one system over a benchmark's pages: what ran, on what, and what was measured. Every figure, table and chart this project publishes about quality, speed or cost is to come from these files. The [milestone 5 breakdown](../plans/milestone-05-evaluation-harness.md) sets out the harness that writes them.
+
+No result file is committed yet.
+
+## Layout
+
+```
+results/
+  schema/result.v1.schema.json                       the format
+  <benchmark>/<system>/<YYYY-MM-DD>-<run id>.json    one run each
+```
+
+The day is the one the run started on, in the time zone of its `started_at`. `just check` reads every file that matches `results/<benchmark>/<system>/*.json` against both the schema and the models, and fails on one that either refuses, whose engine is not `modal`, or that does not sit where its own contents say. So no figure from the simulator or from a laptop can be committed as a result.
+
+## The format
+
+[`schema/result.v1.schema.json`](schema/result.v1.schema.json) describes the file, and describes each field. The models of [`slm_ocr_bench.results`](../benchmarks/src/slm_ocr_bench/results.py) say the same, and the harness writes through them. A change to the format changes `schema_version`, the schema and the models together.
+
+| Field | What it holds |
+|---|---|
+| `run` | The run's identifier and kind (`accuracy` or `throughput`), its command lines, this repository's commit it was made from, when it started and ended, and, for a diagnostic, what was changed |
+| `benchmark` | The benchmark, its dataset at a revision, which pages ran and whether they are a subset, and the official scorer with its commit, environment, pins and configuration |
+| `system` | What was measured: this project's pipeline (commit, shape, recogniser profile, layout model, effective configuration and its hash, and the largest document it accepted) or a baseline (tool, version, layout model and effective configuration) |
+| `engine` | What served it: the kind (`modal`, `simulator` or `mac-local`), the engine and its version and image digest, the recogniser at a revision, the served name, and on Modal the app, function, GPU and number of containers |
+| `client` | The processor's architecture and model, and the operating system, of the machine that sent the pages |
+| `scores` | The scorer's figures: overall, sub-metrics, categories and page attributes, with a confidence interval where the scorer gives one |
+| `elapsed` | An accuracy run's own wall time and pages per second |
+| `pages` | A record for each page: its name, outcome, metrics and seconds. No recognised text |
+| `failures` | Counts by kind of the final and the retried failures, a baseline's failed requests, the formulas that could not be rendered and the scorer's fallbacks |
+| `pages_over_10_mib` | The pages larger than the pipeline's document limit |
+| `throughput` | Pages per second over a stated window, latency percentiles and whether the engine was saturated |
+| `engine_cost` | The engine container's price per 1,000 pages, with the price table's source and date |
+| `predictions_sha256` | The checksum of the predictions that were scored |
+
+A figure that is not known is absent. It is never estimated, and never `null`; a `null` inside a recorded configuration is the tool's own setting.
+
+## What is committed, and what is not
+
+Committed: scores, per-page metrics keyed by page name, timings, configuration without secrets, versions and commands.
+
+Not committed, and not published anywhere:
+
+- **OmniDocBench's predictions and the scorer's per-sample files.** They hold the dataset's text, and the dataset is for research use only ([ADR 0005](../docs/adr/0005-licence-and-terms-constraints.md)).
+- **The raw JSON output of the GLM-OCR SDK.** It holds the text recognised from the dataset's pages.
+- **olmOCR-bench's predictions.** ODC-BY would allow them with attribution; they stay out until milestone 10 decides on publishing raw outputs.
+
+Each result file records the SHA-256 of a deterministic archive of the predictions it scored, so that a later rescoring can be matched to them. The datasets are downloaded at run time and never redistributed. A result file, like every figure, chart or page draft that sets scores side by side, is shown to the owner privately and approved before any commit holding it is pushed.
+
+## Secrets
+
+The engine's URL, which names the Modal workspace, and every request header's name and value, which hold the proxy's token, are written neither to a result file nor to a log. The writer is given the run's secrets, and takes their parts as secrets too: the host, a Modal host's first label and the workspace name in it (another host's first label only if it is eight characters or longer), a user and password as written, decoded and as `Basic` authentication sends them, and a query's values. In a recorded configuration it leaves out every key that names a header, a key, a token or a URL; it refuses to write a result file in which a secret still appears anywhere; and in a log it replaces each one with `<redacted>`. The engine is identified by its app, function, image digest and served name.
+
+## Whose machine it was
+
+A result file is public, so nothing in it, or in a log, says whose machine the run was on. The writer writes the home directory as `~`. It refuses a result file that still holds a path into another home directory (`/Users/…`, `/home/…` or `C:\Users\…`) the machine's host name, or any `<name>.local` network name, and in a log it replaces each with `<redacted>`.
+
+## Cold starts and smoke output
+
+Milestone 4 records its cold-start timelines in `results/cold-start/` and the Markdown its engines returned for the project's own fixtures in `results/smoke/`, each in a format of its own, which the schema above does not cover ([milestone 4 breakdown](../plans/milestone-04-inference-on-modal.md)). The files come with its GPU tasks, and there is none yet.
