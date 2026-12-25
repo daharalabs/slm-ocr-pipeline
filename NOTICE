@@ -279,5 +279,10 @@ BSD 2-Clause License, and Material for MkDocs, MIT License, copyright Martin
 Donath. Neither is included in this repository. A built site carries the theme's
 stylesheets, scripts and favicon, and icons of Material Design Icons by the
 Pictogrammers (Pictogrammers Free License: the icons under the Apache License,
-Version 2.0). The build takes the theme's search libraries for languages other
-than English out of the site.
+Version 2.0). The theme's stylesheet also embeds the caret-down icon of Font
+Awesome Free 7.1.0, copyright 2025 Fonticons, Inc. (https://fontawesome.com),
+Creative Commons Attribution 4.0 International License
+(https://creativecommons.org/licenses/by/4.0/), and five Octicons
+(check-circle-fill, repo, repo-forked, star and tag), copyright 2025 GitHub
+Inc., MIT License. The build takes the theme's search libraries for languages
+other than English out of the site.
