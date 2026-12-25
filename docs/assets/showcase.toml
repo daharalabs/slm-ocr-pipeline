@@ -414,7 +414,7 @@ milestones = [9]
 group = "Serving and targets"
 name = "KEDA"
 monogram = "K"
-role = "scales on lag"
+role = "scales on the queue"
 status = "planned"
 milestones = [9]
 

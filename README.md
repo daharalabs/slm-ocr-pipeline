@@ -23,7 +23,7 @@ A self-hosted service that turns PDFs and images into Markdown and structured **
 > <!-- gen:status -->
 > **Where it stands, 2026-12-25.** Milestones 1 to 3, 7 and 8 are released (`v0.1.0`, `v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.5.0`); milestone 4, Inference on Modal, is current.
 > <!-- /gen:status -->
-> `slm-ocr parse` turns a **document** into Markdown and elements against the engine **simulator**, and the [end-to-end tests](core/tests/test_parse_simulator.py) run it so in CI. No real recogniser has been run yet, so no accuracy, speed or cost figure is published; those come from milestones 4, 5 and 10.
+> `slm-ocr parse` turns a **document** into Markdown and elements against the engine **simulator**, and the [end-to-end tests](core/tests/test_parse_simulator.py) run it so in CI. No recogniser has been measured yet, so no accuracy, speed or cost figure is published; those come from milestones 4, 5 and 10. On an Apple-silicon Mac, `parse` can also be [tried against a real recogniser](docs/pipeline.md#try-it-on-a-mac), as a smoke test and not a benchmark.
 
 Terms in **bold** are defined in the [glossary](GLOSSARY.md).
 
@@ -58,11 +58,11 @@ A failed **region** is a failed element, never an empty success. Every published
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/numbers-dark.svg">
-  <img alt="By the numbers, each measured or counted: 99% line and branch coverage (Python: the pipeline and the contract suite, in just check); 143 MB layout runtime installed (ONNX Runtime, against 902 MB for PyTorch and transformers); 0.57–1.16 s layout detection per page (on CPU, pre-processing included, 4-vCPU CI runners); 29 deviations from the reference (each with what it does instead, and why)." src="docs/assets/numbers-light.svg" width="100%">
+  <img alt="By the numbers, each measured or counted: 99% line and branch coverage (Python: the pipeline and the contract suite, in just check); 143 MB layout runtime installed (ONNX Runtime, against 902 MB for PyTorch and transformers); 0.57–1.16 s layout detection per page (on CPU, pre-processing included, 4-vCPU CI runners); 30 deviations from the reference (each with what it does instead, and why)." src="docs/assets/numbers-light.svg" width="100%">
 </picture>
 
 <!-- gen:sources -->
-<sub>**Sources.** Coverage: `just check` on `main` at `cf8f0d6` (`v0.3.0`) plus this README's changes, on an Apple M6, macOS 27.2.1, Python 3.12.16, 2026-12-23. Install size and time per page: [ADR 0007](docs/adr/0007-layout-detection-on-onnx-runtime.md), which gives the hardware, versions and runs. Deviations: the 29 rows of [`docs/deviations.md`](docs/deviations.md).</sub>
+<sub>**Sources.** Coverage: `just check` on `main` at `cf8f0d6` (`v0.3.0`) plus this README's changes, on an Apple M6, macOS 27.2.1, Python 3.12.16, 2026-12-23. Install size and time per page: [ADR 0007](docs/adr/0007-layout-detection-on-onnx-runtime.md), which gives the hardware, versions and runs. Deviations: the 30 rows of [`docs/deviations.md`](docs/deviations.md).</sub>
 <!-- /gen:sources -->
 
 ---
@@ -158,7 +158,7 @@ The design choices are recorded one row each in the [deviations register](docs/d
   <img alt="Figure 5, status by milestone as of 2026-12-25: 5 of 13 milestones shipped. After milestone 3 the plan splits into two tracks, Track A (no GPU): 7 then 8 then 9 then 12; Track B (on Modal): 4 then 5 then 6 then 10 then 11, and both lead to milestone 13. 1 Foundation: done (v0.1.0); 2 Contracts: done (v0.2.0); 3 Pipeline: done (v0.3.0); 4 Inference on Modal: current; 5 Evaluation harness: planned; 6 Modal target: planned; 7 Rust API: done (v0.4.0); 8 Worker: done (v0.5.0); 9 Kubernetes target and autoscaling: planned; 10 Benchmark campaign: planned; 11 Efficiency and accuracy experiments: planned; 12 Gateway and MCP tool: planned; 13 Showcase: planned. Milestones 4, 5, 6, 10 and 11 run real GPUs." src="docs/assets/milestones-light.svg" width="100%">
 </picture>
 
-After milestone 3 the work runs as two tracks that do not depend on each other, agreed on 2026-12-23: track A, milestones 7, 8, 9 and 12, with no GPU, and track B, milestones 4, 5, 6, 10 and 11, on Modal. Milestone 13 comes after both. Milestones 7 and 8 are complete: the [API](docs/api.md) takes documents and keeps them and their jobs as the [job store layout](docs/job-store.md) says, and the [worker](docs/worker.md) parses each job and finishes it. [Tests with real worker processes](docs/worker.md#what-the-exit-evidence-shows) show a killed worker's job finishing on another and a poisoned job dead-lettered without holding up the jobs behind it, and CI runs the contract suite against the API with the worker, the simulator as its engine. The next on track A is milestone 9, the Kubernetes target and autoscaling. Each milestone starts with its task breakdown and ends with a tagged release. The [milestone plan](plans/02-milestones.md) gives each one's scope and the evidence that ends it, and [GitHub's milestones](https://github.com/daharalabs/slm-ocr-pipeline/milestones) are the live record.
+After milestone 3 the work runs as two tracks that do not depend on each other, agreed on 2026-12-23: track A, milestones 7, 8, 9 and 12, with no GPU, and track B, milestones 4, 5, 6, 10 and 11, on Modal. Milestone 13 comes after both. Milestones 7 and 8 are complete: the [API](docs/api.md) takes documents and keeps them and their jobs as the [job store layout](docs/job-store.md) says, and the [worker](docs/worker.md) parses each job and finishes it. [Tests with real worker processes](docs/worker.md#what-the-exit-evidence-shows) show a killed worker's job finishing on another and, with a second worker, a poisoned job dead-lettered without holding up the jobs behind it, and CI runs the contract suite against the API with the worker, the simulator as its engine. The next on track A is milestone 9, the Kubernetes target and autoscaling. Each milestone starts with its task breakdown and ends with a tagged release. The [milestone plan](plans/02-milestones.md) gives each one's scope and the evidence that ends it, and [GitHub's milestones](https://github.com/daharalabs/slm-ocr-pipeline/milestones) are the live record.
 
 ---
 
@@ -209,7 +209,7 @@ cd slm-ocr-pipeline
 uv sync --locked
 ```
 
-This creates `.venv` with the pipeline (`slm_ocr`), the worker (`slm_ocr_worker`), the contract suite (`slm_ocr_contract`) and the development tools, at the versions in `uv.lock`.
+This creates `.venv` with the pipeline (`slm_ocr`), the worker (`slm_ocr_worker`), the contract suite (`slm_ocr_contract`), the Modal target's package (`slm_ocr_modal`) and the development tools, at the versions in `uv.lock`.
 
 ### 4 · Fetch the layout model
 
@@ -314,7 +314,7 @@ Every published figure will state its hardware, versions and the command that pr
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/stack-dark.svg">
-  <img alt="Figure 8, the stack. The pipeline: Python 3.12 (pipeline, tooling, in use), ONNX Runtime (layout on CPU, in use), PDFium (via pypdfium2, in use), Pillow (image decoding, in use), NumPy (model input, in use), Pydantic (result types, in use), HTTPX (engine client, in use), Hugging Face (pinned weights, in use); Contracts and tests: OpenAPI 3.1 (HTTP contract, in use), JSON Schema (result.v1, in use), pytest (tests, suite, in use), Schemathesis (generated requests, in use), Docker (runs the simulator, in use); Toolchain: uv (Python, lock file, in use), Ruff (lint, format, in use), Pyright (strict types, in use), Rust (the API, in use), Axum (the HTTP API, in use), Tokio (async runtime, in use), just (task runner, in use), pre-commit (hooks, secrets, in use), GitHub Actions (CI, releases, in use); Serving and targets: vLLM (engine, planned, milestone 4), SGLang (second engine, planned, milestone 4), Modal (GPUs, a target, planned, milestone 4, 6), Valkey (job streams, in use), Kubernetes (a target, planned, milestone 9), KEDA (scales on lag, planned, milestone 9), Prometheus (metrics, planned, milestone 9), Grafana (dashboards, planned, milestone 9), Envoy Gateway (keys, rate limits, planned, milestone 12)." src="docs/assets/stack-light.svg" width="100%">
+  <img alt="Figure 8, the stack. The pipeline: Python 3.12 (pipeline, tooling, in use), ONNX Runtime (layout on CPU, in use), PDFium (via pypdfium2, in use), Pillow (image decoding, in use), NumPy (model input, in use), Pydantic (result types, in use), HTTPX (engine client, in use), Hugging Face (pinned weights, in use); Contracts and tests: OpenAPI 3.1 (HTTP contract, in use), JSON Schema (result.v1, in use), pytest (tests, suite, in use), Schemathesis (generated requests, in use), Docker (runs the simulator, in use); Toolchain: uv (Python, lock file, in use), Ruff (lint, format, in use), Pyright (strict types, in use), Rust (the API, in use), Axum (the HTTP API, in use), Tokio (async runtime, in use), just (task runner, in use), pre-commit (hooks, secrets, in use), GitHub Actions (CI, releases, in use); Serving and targets: vLLM (engine, planned, milestone 4), SGLang (second engine, planned, milestone 4), Modal (GPUs, a target, planned, milestone 4, 6), Valkey (job streams, in use), Kubernetes (a target, planned, milestone 9), KEDA (scales on the queue, planned, milestone 9), Prometheus (metrics, planned, milestone 9), Grafana (dashboards, planned, milestone 9), Envoy Gateway (keys, rate limits, planned, milestone 12)." src="docs/assets/stack-light.svg" width="100%">
 </picture>
 
 Python is for the pipeline, the Kubernetes target's worker (milestone 8) and the tooling, and will run the Modal target (milestone 6). Rust is for the Kubernetes target's API (D11, milestone 7), which takes documents and answers for their jobs today. Each new dependency is checked against the licence rules in [ADR 0005](docs/adr/0005-licence-and-terms-constraints.md), and the layout model's licence and every adapted source are recorded in [`NOTICE`](NOTICE).
