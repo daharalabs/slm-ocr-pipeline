@@ -76,3 +76,11 @@ The rule above stands, with one further allowance, proposed in the [milestone 5 
 - A tool's licence, and each notable dependency's, is recorded on the benchmark page when the tool is added.
 - The allowance is about licences only. It changes nothing about the terms rule for publishing comparisons: a hosted service whose terms forbid publishing results stays out of published comparisons, and a dataset's terms still govern what is published from it, whatever this allows.
 - What the project itself ships keeps the rule.
+
+## Amendment, 2026-12-25: BuildKit
+
+The rule above stands. The named infrastructure images of the amendment on infrastructure images, above, gain one, agreed by the owner: BuildKit's official image, `moby/buildkit`, which the CI job `images` runs to build the project's two images.
+
+- The same terms hold. It is pulled from its publisher at a pinned digest, used unmodified and never redistributed by the project, with its notable contents recorded in `NOTICE`. It is used only to build the project's own images, in CI or locally, and nothing in it is shipped inside them.
+- BuildKit itself is under the Apache License, Version 2.0. The image is built on Alpine Linux, with BusyBox and apk-tools under the GPL-2.0 in its base system.
+- Its copyleft also reaches programs that the image carries beside BuildKit, which this amendment names: QEMU's user-mode emulators (GPL-2.0, statically linked with GLib under the LGPL-2.1), Git (GPL-2.0), iptables (GPL-2.0), FUSE 3 (GPL-2.0, its library LGPL-2.1) and util-linux's tools (GPL and LGPL). The image's `runc` is statically linked with libseccomp (LGPL-2.1).
