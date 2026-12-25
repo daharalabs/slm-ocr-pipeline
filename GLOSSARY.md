@@ -171,3 +171,7 @@ _Avoid_: warm-up, spin-up time
 **Cost per 1,000 pages**:
 The price of the compute consumed to parse 1,000 pages at a stated hardware, concurrency and warm state.
 _Avoid_: price per page, unit cost
+
+**Engine cost**:
+The price of the **engine**'s container alone, warm, to parse 1,000 pages. It leaves out the compute outside it, such as layout detection on the client, so it is not the **cost per 1,000 pages**.
+_Avoid_: cost, GPU cost
