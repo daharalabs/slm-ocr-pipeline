@@ -1,4 +1,4 @@
-"""The GLM-OCR SDK, the **baseline**, on OmniDocBench (C119).
+"""The GLM-OCR SDK, the **baseline**, on OmniDocBench and olmOCR-bench (C119).
 
 ``run`` gives the SDK's own batch command the pages still to do, in chunks,
 through a staging directory, waiting for the engine before each chunk. The
@@ -10,12 +10,14 @@ failure. An interruption counts as no try: the engine gone, the SDK not run, or
 the SDK stopped before the page was written. A page's prediction is the SDK's
 Markdown, flattened to the names the scorer expects, that of its last try for a
 page given up on, and empty only where the SDK wrote none; the raw JSON behind it
-is kept in the run directory. Scoring and the result file are the OmniDocBench
-runner's (``omnidocbench``).
+is kept in the run directory. The dataset, scoring and the result file are those
+of the benchmark's own runner (``omnidocbench``, ``olmocrbench``). The SDK
+renders olmOCR-bench's PDFs itself, at the 200 DPI it ships with (C117).
 
 ``diagnose`` runs the SDK's result formatter over a run's raw JSON again with
 formula-number merging off (owner question 8), in a run directory of its own,
-and scores that as a diagnostic.
+and scores that as a diagnostic. It is OmniDocBench's only: it is there for the
+gap to that benchmark's published figure (C120).
 
 The SDK takes where the engine is from the ``SLM_OCR_ENGINE_URL``,
 ``SLM_OCR_MODEL`` and ``SLM_OCR_ENGINE_HEADERS`` variables, as the pipeline
@@ -39,7 +41,14 @@ from pydantic import JsonValue
 
 from slm_ocr.engine import EngineClient, EngineError
 from slm_ocr.pipeline import models, settings
-from slm_ocr_bench import glmocr_sdk, omnidocbench, pages, runs
+from slm_ocr_bench import (
+    glmocr_sdk,
+    olmocrbench,
+    olmocrbench_scorer,
+    omnidocbench,
+    pages,
+    runs,
+)
 from slm_ocr_bench.omnidocbench_scorer import Scorer
 from slm_ocr_bench.results import (
     BaselineSystem,
@@ -71,12 +80,20 @@ _ENGINE_VARIABLES = frozenset(
     }
 )
 _GONE = "the engine stopped answering ready"
+# The variables of ``slm-ocr parse`` that say how a PDF is rendered. The SDK
+# does not read them, but olmOCR-bench is refused as the pipeline's run is if
+# one asks for anything but its resolution.
+_RENDERING_VARIABLES = frozenset({"SLM_OCR_DPI", "SLM_OCR_MAX_LONG_SIDE"})
 
 # The SDK's own lines. A progress bar can stand before one, on the same line.
 _FAILED = re.compile(r"Recognition failed for page (\d+)")
 _LAYOUT_FAILED = re.compile(r"Layout detection failed for pages \[([\d, ]*)\]")
 _SKIPPED = re.compile(r"Skipping source \(unit (\d+)\)")
-_NOT_SAVED = re.compile(r"Failed: (\d+)\.(?:jpg|png):")
+# A PDF's page it could not load or render is left out with no line of the
+# source: its line names the file. Of a PDF of one page, which olmOCR-bench's
+# are, page 0 is the page.
+_NOT_RENDERED = re.compile(r"Skipping page 0 of '[^\r\n]*?[/\\](\d+)\.pdf'")
+_NOT_SAVED = re.compile(r"Failed: (\d+)\.(?:jpg|png|pdf):")
 # The command's progress bar, which it draws once the SDK has started.
 _STARTED = "Parsing:"
 
@@ -89,9 +106,13 @@ class Arguments:
 
     engine: Path
     command: str
+    benchmark: str = omnidocbench.OmniDocBench.command
+    """The command that runs the benchmark, as ``--benchmark`` names it."""
     dataset: Path | None = None
     run_id: str | None = None
     page_names: tuple[str, ...] = ()
+    categories: tuple[str, ...] = ()
+    """olmOCR-bench's categories to run; empty for all."""
     limit: int | None = None
     chunk_size: int = CHUNK
     wait_ready: float | None = None
@@ -142,6 +163,18 @@ def _engine_settings(environ: Mapping[str, str]) -> _Engine:
     )
 
 
+def _check_rendering_settings(environ: Mapping[str, str]) -> None:
+    read = _ENGINE_VARIABLES | _RENDERING_VARIABLES
+    try:
+        options = settings.read_options(
+            {name: value for name, value in environ.items() if name in read},
+            flags={"--profile": "glm-ocr"},
+        )
+    except settings.SettingsError as error:
+        raise runs.RunError(str(error)) from error
+    olmocrbench.check_200_dpi(options.config)
+
+
 @dataclass(frozen=True)
 class _Read:
     """What one chunk's log says, by the index of the page in the chunk."""
@@ -153,7 +186,9 @@ class _Read:
 
 
 def _read_log(log: str, size: int) -> _Read:
-    not_loaded = frozenset(int(found) for found in _SKIPPED.findall(log))
+    not_loaded = frozenset(
+        int(found) for found in (*_SKIPPED.findall(log), *_NOT_RENDERED.findall(log))
+    )
     # The SDK numbers the pages it loaded, leaving out those it could not.
     loaded = [index for index in range(size) if index not in not_loaded]
 
@@ -454,6 +489,15 @@ def _configuration_sha256(
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def _check_options(arguments: Arguments) -> None:
+    """Refuse an option of the benchmark that is not run."""
+    if arguments.benchmark == olmocrbench.COMMAND:
+        if not arguments.cdm or arguments.workers is not None:
+            raise runs.RunError("--no-cdm and --workers are OmniDocBench's")
+    elif arguments.categories:
+        raise runs.RunError("--category is olmOCR-bench's")
+
+
 def _made(
     arguments: Arguments,
     where: _Engine,
@@ -461,14 +505,19 @@ def _made(
     environ: Mapping[str, str],
     repository: Path,
     execute: glmocr_sdk.Execute,
-    scorer: Callable[[pages.RunDirectory], Scorer],
+    open_benchmark: Callable[[], runs.AccuracyBenchmark],
     weights: Callable[[], Path],
     log: Callable[[str], None],
 ) -> int:
     hidden = Secrets(where.base_url, where.headers)
+    _check_options(arguments)
+    if arguments.benchmark == olmocrbench.COMMAND:
+        _check_rendering_settings(environ)
     engine = runs.engine_of(arguments.engine, where.model)
-    benchmark = omnidocbench.OmniDocBench(arguments.dataset, scorer, arguments.workers)
-    selected = benchmark.select(arguments.page_names, arguments.limit, ())
+    benchmark = open_benchmark()
+    selected = benchmark.select(
+        arguments.page_names, arguments.limit, arguments.categories
+    )
     commit = pages.clean_commit(repository)
     run = runs.run_directory(arguments.run_id, arguments.runs, repository)
     # Its records count under the run's own configuration, so they would be kept
@@ -494,6 +543,14 @@ def _made(
             weights=weights_directory,
         )
     )
+    if (
+        arguments.benchmark == olmocrbench.COMMAND
+        and configuration.pdf_dpi != olmocrbench.DPI
+    ):
+        raise runs.RunError(
+            f"the SDK renders PDFs at {configuration.pdf_dpi} DPI, not at "
+            f"{olmocrbench.DPI} (C117), so it is not run"
+        )
     configuration_sha256 = _configuration_sha256(configuration, engine, commit)
     runs.check_other_configurations(
         run, selected.pages, configuration_sha256, commit, arguments.reparse, log
@@ -513,6 +570,7 @@ def _made(
         engine=engine,
         client=pages.client(),
         pages=tuple(page.name for page in selected.pages),
+        categories=selected.categories,
     )
     runs.keep_parsed(run, parsed, hidden)
     pages.begin_invocation(
@@ -580,10 +638,26 @@ def run(
     say: Callable[[str], None],
     execute: glmocr_sdk.Execute = glmocr_sdk.execute,
     scorer: Callable[[pages.RunDirectory], Scorer] | None = None,
+    olmocr_scorer: Callable[[pages.RunDirectory], olmocrbench_scorer.Scorer]
+    | None = None,
     weights: Callable[[], Path] | None = None,
 ) -> int:
     """Make or resume the baseline run ``arguments`` describe, and return its
-    exit code: 0 once its result file is written, 1 otherwise."""
+    exit code: 0 once its result file is written, 1 otherwise. ``scorer``
+    stands in for OmniDocBench's scorer, ``olmocr_scorer`` for
+    olmOCR-bench's."""
+
+    def open_benchmark() -> runs.AccuracyBenchmark:
+        if arguments.benchmark == olmocrbench.COMMAND:
+            return olmocrbench.OlmOcrBench(
+                arguments.dataset,
+                olmocr_scorer or olmocrbench.default_scorer(repository, environ),
+            )
+        return omnidocbench.OmniDocBench(
+            arguments.dataset,
+            scorer or omnidocbench.default_scorer(arguments.cdm, repository, environ),
+            arguments.workers,
+        )
 
     def checked_weights() -> Path:
         configured = environ.get(models.MODELS_DIR_VARIABLE)
@@ -609,8 +683,7 @@ def run(
             environ=environ,
             repository=repository,
             execute=execute,
-            scorer=scorer
-            or omnidocbench.default_scorer(arguments.cdm, repository, environ),
+            open_benchmark=open_benchmark,
             weights=weights or checked_weights,
             log=log,
         ),
@@ -644,6 +717,14 @@ def _diagnosed(
     scorer: Callable[[pages.RunDirectory], Scorer] | None,
     say: Callable[[str], None],
 ) -> int:
+    if (
+        runs.benchmark_of(arguments.run_id, arguments.runs, repository)
+        == olmocrbench.NAME
+    ):
+        # It is there for the gap to OmniDocBench's published figure (C120).
+        raise runs.RunError(
+            "the diagnostic is of an OmniDocBench run; no olmOCR-bench run has one"
+        )
     scoring = scorer or omnidocbench.default_scorer(arguments.cdm, repository, environ)
     finished = runs.finished_run(
         arguments.run_id,

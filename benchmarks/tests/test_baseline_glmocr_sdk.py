@@ -15,11 +15,12 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -35,9 +36,16 @@ from engine_server_support import (
     engine_server,
     reads,
 )
+from olmocrbench_support import CATEGORIES, PDFS
+from olmocrbench_support import FIXTURE as OLMOCRBENCH
 from omnidocbench_support import FIXTURE, ground_truth, page_names
 from simulator_support import MODEL, Simulator, send
-from slm_ocr_bench import baseline_glmocr, glmocr_sdk, omnidocbench
+from slm_ocr_bench import (
+    baseline_glmocr,
+    glmocr_sdk,
+    olmocrbench_scorer,
+    omnidocbench,
+)
 from slm_ocr_bench.omnidocbench_scorer import EnvironmentScorer
 from slm_ocr_bench.pages import RunDirectory
 from slm_ocr_bench.results import BaselineSystem, ResultFile
@@ -158,9 +166,16 @@ class Baseline:
         self.environments.append(dict(environment))
         return glmocr_sdk.execute(command, environment, directory, stdin)
 
-    def make(self, url: str, **arguments: Any) -> None:
+    def make(
+        self,
+        url: str,
+        olmocr_scorer: Callable[[RunDirectory], olmocrbench_scorer.Scorer]
+        | None = None,
+        **arguments: Any,
+    ) -> None:
         engine = self.tmp_path / "engine.json"
         engine.write_text(json.dumps(ENGINE))
+        arguments = {"cdm": False} | arguments
         self.said = []
         self.code = baseline_glmocr.run(
             baseline_glmocr.Arguments(
@@ -169,7 +184,6 @@ class Baseline:
                 run_id="sdk",
                 dataset=self.dataset,
                 runs=self.tmp_path / "runs",
-                cdm=False,
                 **arguments,
             ),
             environ=self.environ(url),
@@ -178,11 +192,14 @@ class Baseline:
             execute=self.execute,
             # The scorer's environment is this checkout's.
             scorer=lambda run: EnvironmentScorer(REPOSITORY, os.environ),
+            olmocr_scorer=olmocr_scorer,
         )
 
-    def result(self, run_id: str = "sdk") -> ResultFile:
+    def result(
+        self, run_id: str = "sdk", benchmark: str = "omnidocbench"
+    ) -> ResultFile:
         directory = self.tmp_path / "runs" / run_id
-        (path,) = directory.glob("results/omnidocbench/glmocr/*.json")
+        (path,) = directory.glob(f"results/{benchmark}/glmocr/*.json")
         text = path.read_text("utf-8")
         _SCHEMA.validate(json.loads(text))
         return ResultFile.model_validate_json(text)
@@ -553,6 +570,117 @@ def test_pages_with_a_failed_request_are_parsed_again_and_given_up_after_three(
     assert code == 0, said
     unmerged = baseline.tmp_path / "runs" / "sdk-unmerged" / "predictions" / "a.md"
     assert unmerged.read_text("utf-8").strip()
+
+
+def _pdfs(tmp_path: Path) -> Path:
+    """A copy of olmOCR-bench's fixture."""
+    return Path(shutil.copytree(OLMOCRBENCH, tmp_path / "pdf-dataset"))
+
+
+def _olmocrbench(baseline: Baseline, url: str, **arguments: Any) -> None:
+    baseline.make(
+        url,
+        benchmark="olmocrbench",
+        cdm=True,
+        olmocr_scorer=lambda run: olmocrbench_scorer.EnvironmentScorer(
+            REPOSITORY, os.environ
+        ),
+        **arguments,
+    )
+
+
+def test_the_sdk_runs_olmocrbenchs_pdfs_end_to_end_and_its_scorer_scores_them(
+    tmp_path: Path,
+    simulator: Simulator,
+    glmocr_bench_environment: Path,
+    glmocr_layout_weights: Path,
+    olmocrbench_environment: Path,
+) -> None:
+    baseline = Baseline(tmp_path, _pdfs(tmp_path), _repository(tmp_path))
+    with (
+        engine_server(lambda number, asked: reads("elsewhere")) as elsewhere,
+        _proxy(simulator) as proxy,
+    ):
+        url = f"{elsewhere.base_url}/v1/chat/completions"
+        (tmp_path / ".env").write_text(
+            f"GLMOCR_MODE=maas\nGLMOCR_OCR_API_URL={url}\n"
+            f"GLMOCR_API_URL={url}\nZHIPU_API_KEY={VENDOR_KEY}\n"
+        )
+        _olmocrbench(baseline, proxy.base_url)
+        completions = [asked for asked in proxy.asked if asked.method == "POST"]
+
+    assert baseline.code == 0, baseline.said
+    # The planted settings sent nothing elsewhere, and the key reached no one.
+    assert elsewhere.asked == []
+    assert completions
+    for asked in completions:
+        assert "authorization" not in asked.headers
+        assert VENDOR_KEY.encode() not in asked.body
+    for environment in baseline.environments:
+        assert VENDOR_KEY not in environment.values()
+    result = baseline.result(benchmark="olmocr-bench")
+    stems = [pdf.removesuffix(".pdf") for pdf in sorted(PDFS)]
+    for stem in stems:
+        prediction = baseline.run.predictions / f"{stem}_pg1_repeat1.md"
+        assert prediction.stat().st_size > 0
+    assert [page.outcome for page in result.pages] == ["succeeded"] * 3
+    assert result.scores is not None
+    assert set(result.scores.categories) == {"baseline", *CATEGORIES}
+    assert all(page.metrics["tests"] > 0 for page in result.pages)
+    system = result.system
+    assert isinstance(system, BaselineSystem)
+    effective = cast("dict[str, Any]", system.configuration["effective"])
+    assert effective["pipeline"]["page_loader"]["pdf_dpi"] == 200
+    path = next(baseline.run.path.glob("results/olmocr-bench/glmocr/*.json"))
+    for secret in (PROXY_VALUE, proxy.base_url):
+        assert secret not in path.read_text("utf-8")
+
+
+def test_a_pdf_with_a_failed_request_is_given_up_after_three_tries(
+    tmp_path: Path,
+    simulator: Simulator,
+    glmocr_bench_environment: Path,
+    glmocr_layout_weights: Path,
+    olmocrbench_environment: Path,
+) -> None:
+    baseline = Baseline(tmp_path, _pdfs(tmp_path), _repository(tmp_path))
+    columns = sorted(PDFS)[1]
+    # One PDF a chunk: the SDK first asks the engine for a greeting, which counts
+    # the chunks. The columns are retried after the other PDF still to do, so
+    # they are parsed in chunks 2, 4 and 5.
+    chunks: list[None] = []
+    refused: list[int] = []
+    one_at_a_time = threading.Lock()
+
+    def refuses(asked: Asked) -> bool:
+        if asked.json()["messages"][0]["content"][0].get("text") == "hello":
+            chunks.append(None)
+            return False
+        # One region of the columns in each chunk that parses them.
+        with one_at_a_time:
+            if len(chunks) not in (2, 4, 5) or len(chunks) in refused:
+                return False
+            refused.append(len(chunks))
+            return True
+
+    with _proxy(simulator, refuses) as proxy:
+        _olmocrbench(baseline, proxy.base_url, chunk_size=1)
+
+    assert baseline.code == 0, baseline.said
+    result = baseline.result(benchmark="olmocr-bench")
+    outcomes = {page.name: page.outcome for page in result.pages}
+    assert len(chunks) == 5
+    assert outcomes == {
+        sorted(PDFS)[0]: "succeeded",
+        columns: "failed",
+        sorted(PDFS)[2]: "succeeded",
+    }
+    assert result.failures.retried == {"failed_request": 3}
+    assert result.failures.terminal == {"retries_exhausted": 1}
+    assert result.failures.failed_requests == len(refused) == 3
+    predictions = baseline.run.predictions
+    # What the SDK wrote of it on its last try: the regions that were read.
+    assert (predictions / f"{columns[:-4]}_pg1_repeat1.md").read_text("utf-8").strip()
 
 
 # The runner tells a command that stopped part way from one that never started

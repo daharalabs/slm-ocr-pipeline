@@ -89,7 +89,7 @@ def _tests(name: str, data: bytes) -> list[_Test]:
     return found
 
 
-class _OlmOcrBench:
+class OlmOcrBench:
     """The benchmark's dataset, open, and its official scorer."""
 
     name = NAME
@@ -306,7 +306,8 @@ def _figures(answer: Answer, selected: runs.Selected) -> runs.Figures:
     )
 
 
-def _at_200_dpi(config: PipelineConfig) -> None:
+def check_200_dpi(config: PipelineConfig) -> None:
+    """Refuse a configuration that renders the PDFs at anything but 200 DPI."""
     if config.documents.dpi != DPI:
         raise runs.RunError(
             f"olmOCR-bench's PDFs are parsed at {DPI} DPI (C117), not at "
@@ -320,7 +321,7 @@ def _at_200_dpi(config: PipelineConfig) -> None:
         )
 
 
-def _default_scorer(
+def default_scorer(
     repository: Path, environ: Mapping[str, str]
 ) -> Callable[[pages.RunDirectory], Scorer]:
     return lambda run: olmocrbench_scorer.EnvironmentScorer(repository, environ)
@@ -336,13 +337,13 @@ def run(
 ) -> int:
     """Make or resume the run ``arguments`` describe, and return its exit code:
     0 once its result file is written, 1 otherwise."""
-    made = scorer or _default_scorer(repository, environ)
+    made = scorer or default_scorer(repository, environ)
     return runs.reported(
         lambda: runs.make(
             arguments,
-            open_benchmark=lambda: _OlmOcrBench(arguments.dataset, made),
+            open_benchmark=lambda: OlmOcrBench(arguments.dataset, made),
             categories=arguments.categories,
-            check_config=_at_200_dpi,
+            check_config=check_200_dpi,
             environ=environ,
             repository=repository,
             say=say,
@@ -361,11 +362,11 @@ def score(
 ) -> int:
     """Score the predictions of a run again and write its result file, parsing
     nothing, and return the exit code: 0 once the file is written."""
-    made = scorer or _default_scorer(repository, environ)
+    made = scorer or default_scorer(repository, environ)
     return runs.reported(
         lambda: runs.score_again(
             arguments,
-            open_benchmark=lambda: _OlmOcrBench(arguments.dataset, made),
+            open_benchmark=lambda: OlmOcrBench(arguments.dataset, made),
             repository=repository,
             say=say,
         ),

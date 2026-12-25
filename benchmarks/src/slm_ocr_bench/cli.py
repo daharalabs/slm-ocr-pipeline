@@ -107,7 +107,25 @@ def _add_run(parser: argparse.ArgumentParser, subset: str) -> None:
     )
 
 
+def _add_category(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--category",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="run only this olmOCR-bench category's PDFs and tests, a subset; "
+        "repeat it for more",
+    )
+
+
 def _add_baseline(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--benchmark",
+        choices=[omnidocbench.OmniDocBench.command, olmocrbench.COMMAND],
+        default=omnidocbench.OmniDocBench.command,
+        help="the benchmark the SDK parses (default: %(default)s)",
+    )
+    _add_category(parser)
     parser.add_argument(
         "--chunk-size",
         type=_count,
@@ -208,9 +226,11 @@ def _baseline(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
         baseline_glmocr.Arguments(
             engine=cast(Path, arguments.engine),
             command=shlex.join([_PROGRAM, *argv]),
+            benchmark=cast(str, arguments.benchmark),
             dataset=cast("Path | None", arguments.dataset),
             run_id=cast("str | None", arguments.run_id),
             page_names=tuple(cast("list[str]", arguments.page)),
+            categories=tuple(cast("list[str]", arguments.category)),
             limit=cast("int | None", arguments.limit),
             chunk_size=cast(int, arguments.chunk_size),
             wait_ready=cast("float | None", arguments.wait_ready),
@@ -302,15 +322,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     olmocr = commands.add_parser(olmocrbench.COMMAND, help=purpose, description=purpose)
     _add_pipeline(olmocr)
     _add_run(olmocr, "PDF (such as tables/a.pdf)")
-    olmocr.add_argument(
-        "--category",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="run only this category's PDFs and tests, a subset; repeat it for more",
-    )
+    _add_category(olmocr)
     _add_scoring(olmocr)
-    purpose = "run the GLM-OCR SDK baseline on OmniDocBench and score it"
+    purpose = "run the GLM-OCR SDK baseline on a benchmark and score it"
     baseline = commands.add_parser("baseline-glmocr", help=purpose, description=purpose)
     _add_baseline(baseline)
     _add_scoring(baseline)

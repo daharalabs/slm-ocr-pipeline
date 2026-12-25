@@ -745,7 +745,9 @@ def finished_run(
     records = pages.records_of(run, selected.pages, parsed.configuration_sha256)
     if unfinished := [name for name, r in records.items() if not r.terminal]:
         command = (
-            "baseline-glmocr" if parsed.system.kind == "baseline" else benchmark.command
+            f"baseline-glmocr --benchmark {benchmark.command}"
+            if parsed.system.kind == "baseline"
+            else benchmark.command
         )
         raise RunError(
             f"{len(unfinished)} pages have no final record, such as {unfinished[0]}: "
