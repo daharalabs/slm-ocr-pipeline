@@ -62,7 +62,11 @@ def _engine() -> dict[str, Any]:
 
 
 def _client() -> dict[str, Any]:
-    return {"machine": "Apple M6", "operating_system": "macOS 27.2"}
+    return {
+        "architecture": "arm64",
+        "processor": "Apple M6",
+        "operating_system": "macOS 27.2",
+    }
 
 
 def _failures() -> dict[str, Any]:

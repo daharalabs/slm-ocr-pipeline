@@ -6,11 +6,16 @@ say the same. A figure that is not known is absent, never estimated.
 Nothing secret is written. The writer is given the run's secrets, leaves every
 key that names a header, a key, a token or a URL out of a recorded
 configuration, and refuses to write a file in which a secret still appears.
+
+Nothing that says whose machine it was is written either: the home directory
+becomes ``~``, and a file that still holds another home directory's path or the
+machine's name is refused.
 """
 
 import hashlib
 import json
 import os
+import platform
 import re
 import tempfile
 from collections.abc import Mapping
@@ -177,7 +182,10 @@ class Engine(_Part):
 
 
 class Client(_Part):
-    machine: _Text
+    """The hardware and operating system, and never the machine's name."""
+
+    architecture: _Text
+    processor: _Text | None = _optional()
     operating_system: _Text
 
 
@@ -334,7 +342,8 @@ class ResultFile(_Part):
 
 
 class SecretFoundError(Exception):
-    """A result file would have shown a secret of the run. It was not written."""
+    """A result file would have shown a secret of the run, or whose machine it
+    ran on. It was not written."""
 
 
 _REDACTED = "<redacted>"
@@ -483,20 +492,70 @@ def _without_secret_keys(value: JsonValue) -> JsonValue:
     return value
 
 
-def _refuse_secrets(value: JsonValue, secrets: Secrets, at: str) -> None:
-    """Look at every name and string of ``value``, as they are before JSON
-    escapes them."""
-    if isinstance(value, str) and secrets.appear_in(value):
-        raise SecretFoundError(
-            f"a secret of the run appears at {secrets.redact(at)}; nothing was written"
+# A path into a user's home directory, on Windows, macOS or Linux, up to the end
+# of the user's name. Only a Windows name can hold a space.
+_HOME_PATH = re.compile(
+    r"""(?i:[a-z]:[\\/]+users[\\/]+)"""
+    r"""(?:[^\\/"'<>:|?*\r\n]+(?=[\\/])|[^\\/"'<>:|?*\s]+)"""
+    r"""|(?:/Users/|/home/)[^\\/"'<>:\s]+"""
+)
+
+# Names a machine can have that name no one, and that are ordinary words.
+_NAMES_OF_NO_ONE = frozenset({"localhost", "mac"})
+
+
+class _Machine:
+    """What says whose machine a run was on: its home directory and its name."""
+
+    def __init__(self, home: Path, host_name: str) -> None:
+        # A home directory that is a root says nothing, and would be everywhere.
+        self._home = (
+            re.compile(re.escape(str(home)) + r"(?![\w-]|\.[\w-])", re.IGNORECASE)
+            if home != home.parent
+            else None
         )
+        # "Name-MacBook.local" is also known as "Name-MacBook".
+        names = [
+            name
+            for name in (host_name, host_name.partition(".")[0])
+            if len(name) >= 3
+            and not name.isdigit()
+            and name.casefold() not in _NAMES_OF_NO_ONE
+        ]
+        self._names = (
+            re.compile(
+                rf"(?<![A-Za-z0-9-])(?:{'|'.join(map(re.escape, names))})"
+                r"(?![A-Za-z0-9-])",
+                re.IGNORECASE,
+            )
+            if names
+            else None
+        )
+
+    def shorten(self, text: str) -> str:
+        """``text`` with the home directory written as ``~``."""
+        return self._home.sub("~", text) if self._home else text
+
+    def redact(self, text: str) -> str:
+        """``text`` without another home directory's path or the machine's name."""
+        text = _HOME_PATH.sub(_REDACTED, text)
+        return self._names.sub(_REDACTED, text) if self._names else text
+
+    def appears_in(self, text: str) -> bool:
+        return self.redact(text) != text
+
+
+def _shortened(value: JsonValue, machine: _Machine) -> JsonValue:
+    if isinstance(value, str):
+        return machine.shorten(value)
     if isinstance(value, dict):
-        for key, child in value.items():
-            _refuse_secrets(key, secrets, f"{at}.{key}")
-            _refuse_secrets(child, secrets, f"{at}.{key}")
+        return {
+            machine.shorten(key): _shortened(child, machine)
+            for key, child in value.items()
+        }
     if isinstance(value, list):
-        for index, child in enumerate(value):
-            _refuse_secrets(child, secrets, f"{at}.{index}")
+        return [_shortened(child, machine) for child in value]
+    return value
 
 
 def _replace(path: Path, content: str) -> None:
@@ -512,18 +571,53 @@ def _replace(path: Path, content: str) -> None:
 
 
 class Writer:
-    """Writes a run's result file and logs, without the run's secrets."""
+    """Writes a run's result file and logs, without the run's secrets and
+    without what says whose machine it was: by default this machine, or the one
+    with the given home directory and host name."""
 
-    def __init__(self, secrets: Secrets) -> None:
+    def __init__(
+        self,
+        secrets: Secrets,
+        *,
+        home: Path | None = None,
+        host_name: str | None = None,
+    ) -> None:
         self._secrets = secrets
+        self._machine = _Machine(
+            Path.home() if home is None else home,
+            platform.node() if host_name is None else host_name,
+        )
+
+    def _refuse(self, value: JsonValue, at: str) -> None:
+        """Look at every name and string of ``value``, as they are before JSON
+        escapes them."""
+        if isinstance(value, str):
+            where = self._machine.redact(self._secrets.redact(at))
+            if self._secrets.appear_in(value):
+                raise SecretFoundError(
+                    f"a secret of the run appears at {where}; nothing was written"
+                )
+            if self._machine.appears_in(value):
+                raise SecretFoundError(
+                    f"a home directory or the machine's name appears at {where}; "
+                    "nothing was written"
+                )
+        if isinstance(value, dict):
+            for key, child in value.items():
+                self._refuse(key, f"{at}.{key}")
+                self._refuse(child, f"{at}.{key}")
+        if isinstance(value, list):
+            for index, child in enumerate(value):
+                self._refuse(child, f"{at}.{index}")
 
     def write_result(self, result: ResultFile, results_dir: Path) -> Path:
         """Write ``result`` under ``results_dir`` as
         ``<benchmark>/<system>/<day>-<run id>.json`` and return that path.
 
-        Keys that name a secret are left out of the recorded configurations.
-        Raise ``SecretFoundError``, and write nothing, if a secret is anywhere
-        else in the file."""
+        Keys that name a secret are left out of the recorded configurations, and
+        the home directory is written as ``~``. Raise ``SecretFoundError``, and
+        write nothing, if a secret, another home directory's path or the
+        machine's name is anywhere else in the file."""
         data: dict[str, JsonValue] = result.model_dump(mode="json")
         for owner in (
             data["system"],
@@ -531,7 +625,8 @@ class Writer:
         ):
             if isinstance(owner, dict):
                 owner["configuration"] = _without_secret_keys(owner["configuration"])
-        _refuse_secrets(data, self._secrets, "file")
+        data = cast(dict[str, JsonValue], _shortened(data, self._machine))
+        self._refuse(data, "file")
         text = json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
         # The text too, for a secret that would be written as a number.
         if self._secrets.appear_in(text):
@@ -548,5 +643,8 @@ class Writer:
         return path
 
     def write_log(self, log: str, path: Path) -> None:
-        """Write ``log`` to ``path`` with every secret replaced."""
-        _replace(path, self._secrets.redact(log))
+        """Write ``log`` to ``path`` with every secret replaced, the home
+        directory written as ``~``, and any other home directory's path and the
+        machine's name replaced."""
+        shortened = self._machine.shorten(self._secrets.redact(log))
+        _replace(path, self._machine.redact(shortened))

@@ -1,6 +1,7 @@
 """The writer leaves no secret of a run in anything it writes."""
 
 import json
+import platform
 from pathlib import Path
 from typing import Any
 
@@ -277,3 +278,125 @@ def test_a_url_without_a_scheme_still_gives_its_host(tmp_path: Path) -> None:
     )
 
     assert (tmp_path / "log").read_text(encoding="utf-8") == "resolving <redacted>"
+
+
+# Made up, as every home directory and machine's name in these tests is.
+HOME = "/Users/jane"
+HOST_NAME = "Janes-MacBook-Pro.local"
+
+
+def writer_on_janes_machine() -> Writer:
+    return Writer(Secrets(), home=Path(HOME), host_name=HOST_NAME)
+
+
+def test_the_home_directory_is_written_as_a_tilde(
+    accuracy_run: Run, tmp_path: Path
+) -> None:
+    accuracy_run["run"]["commands"] = [f"run --run-dir {HOME}/.cache/slm-ocr/runs/1"]
+    accuracy_run["run"]["diagnostic"] = f"merging off, from {HOME}."
+    accuracy_run["benchmark"]["scorer"]["configuration"] = {
+        "ground_truth": f"{HOME}/data/truth.json",
+        f"{HOME}/data": [HOME, f"file://{HOME.upper()}/x"],
+    }
+    writer = writer_on_janes_machine()
+
+    path = writer.write_result(result_of(accuracy_run), tmp_path / "results")
+    writer.write_log(f"reading {HOME}/data/truth.json\n", tmp_path / "log")
+
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert written["run"]["commands"] == ["run --run-dir ~/.cache/slm-ocr/runs/1"]
+    assert written["run"]["diagnostic"] == "merging off, from ~."
+    assert written["benchmark"]["scorer"]["configuration"] == {
+        "ground_truth": "~/data/truth.json",
+        "~/data": ["~", "file://~/x"],
+    }
+    logged = (tmp_path / "log").read_text(encoding="utf-8")
+    assert logged == "reading ~/data/truth.json\n"
+
+
+@pytest.mark.parametrize(
+    ("found", "redacted"),
+    [
+        ("/Users/john/models/a", "<redacted>/models/a"),
+        ("/home/john/models/a", "<redacted>/models/a"),
+        ("file:///home/john", "file://<redacted>"),
+        # Another user's, whose name begins as this user's does.
+        ("/Users/janet/x", "<redacted>/x"),
+        ("C:\\Users\\john\\models", "<redacted>\\models"),
+        ("C:\\\\Users\\\\john\\\\models", "<redacted>\\\\models"),
+        ("d:/users/John Doe/models", "<redacted>/models"),
+        ("cd C:\\Users\\john", "cd <redacted>"),
+        ("Janes-MacBook-Pro.local", "<redacted>"),
+        ("jane@janes-macbook-pro:~$", "jane@<redacted>:~$"),
+    ],
+)
+def test_another_home_directory_or_the_machines_name_is_refused_and_redacted(
+    found: str, redacted: str, accuracy_run: Run, tmp_path: Path
+) -> None:
+    accuracy_run["run"]["commands"] = [found]
+    writer = writer_on_janes_machine()
+
+    with pytest.raises(SecretFoundError) as refused:
+        writer.write_result(result_of(accuracy_run), tmp_path / "results")
+    writer.write_log(found, tmp_path / "log")
+
+    assert written_files(tmp_path) == [tmp_path / "log"]
+    assert (tmp_path / "log").read_text(encoding="utf-8") == redacted
+    assert "john" not in str(refused.value).casefold()
+    assert "macbook" not in str(refused.value).casefold()
+
+
+def test_a_home_directory_in_a_name_is_refused_without_being_quoted(
+    accuracy_run: Run, tmp_path: Path
+) -> None:
+    accuracy_run["pages"][0]["metrics"] = {"/home/john/x": 1.0}
+
+    with pytest.raises(SecretFoundError) as refused:
+        writer_on_janes_machine().write_result(result_of(accuracy_run), tmp_path)
+
+    assert written_files(tmp_path) == []
+    assert "john" not in str(refused.value)
+
+
+@pytest.mark.parametrize("field", ["architecture", "processor", "operating_system"])
+def test_the_machines_name_is_refused_as_what_describes_it(
+    field: str, accuracy_run: Run, tmp_path: Path
+) -> None:
+    accuracy_run["client"][field] = HOST_NAME
+
+    with pytest.raises(SecretFoundError):
+        writer_on_janes_machine().write_result(result_of(accuracy_run), tmp_path)
+
+    assert written_files(tmp_path) == []
+
+
+def test_the_writer_reads_the_home_directory_and_name_of_its_own_machine(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: Path(HOME))
+    monkeypatch.setattr(platform, "node", lambda: HOST_NAME)
+
+    Writer(Secrets()).write_log(f"{HOME}/x on {HOST_NAME}", tmp_path / "log")
+
+    assert (tmp_path / "log").read_text(encoding="utf-8") == "~/x on <redacted>"
+
+
+@pytest.mark.parametrize("host_name", ["", "localhost", "Mac", "vm", "10"])
+def test_a_machines_name_that_names_no_one_refuses_nothing(
+    host_name: str, tmp_path: Path
+) -> None:
+    text = "localhost, a Mac, vm 10, macOS"
+
+    Writer(Secrets(), home=Path(HOME), host_name=host_name).write_log(
+        text, tmp_path / "log"
+    )
+
+    assert (tmp_path / "log").read_text(encoding="utf-8") == text
+
+
+def test_a_home_directory_that_is_the_root_replaces_nothing(tmp_path: Path) -> None:
+    Writer(Secrets(), home=Path("/"), host_name="").write_log(
+        "/etc/hosts", tmp_path / "log"
+    )
+
+    assert (tmp_path / "log").read_text(encoding="utf-8") == "/etc/hosts"

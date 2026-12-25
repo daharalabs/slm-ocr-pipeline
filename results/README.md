@@ -24,7 +24,7 @@ The day is the one the run started on, in the time zone of its `started_at`. `ju
 | `benchmark` | The benchmark, its dataset at a revision, which pages ran and whether they are a subset, and the official scorer with its commit, environment, pins and configuration |
 | `system` | What was measured: this project's pipeline (commit, shape, recogniser profile, layout model, effective configuration and its hash, and the largest document it accepted) or a baseline (tool, version and effective configuration) |
 | `engine` | What served it: the kind (`modal`, `simulator` or `mac-local`), the engine and its version and image digest, the recogniser at a revision, the served name, and on Modal the app, function, GPU and number of containers |
-| `client` | The machine and operating system that sent the pages |
+| `client` | The processor's architecture and model, and the operating system, of the machine that sent the pages |
 | `scores` | The scorer's figures: overall, sub-metrics, categories and page attributes, with a confidence interval where the scorer gives one |
 | `elapsed` | An accuracy run's own wall time and pages per second |
 | `pages` | A record for each page: its name, outcome, metrics and seconds. No recognised text |
@@ -51,6 +51,10 @@ Each result file records the SHA-256 of a deterministic archive of the predictio
 ## Secrets
 
 The engine's URL, which names the Modal workspace, and every request header's name and value, which hold the proxy's token, are written neither to a result file nor to a log. The writer is given the run's secrets. In a recorded configuration it leaves out every key that names a header, a key, a token or a URL; it refuses to write a result file in which a secret still appears anywhere; and in a log it replaces each one with `<redacted>`. The engine is identified by its app, function, image digest and served name.
+
+## Whose machine it was
+
+A result file is public, so nothing in it, or in a log, says whose machine the run was on. The writer writes the home directory as `~`. It refuses a result file that still holds a path into another home directory (`/Users/…`, `/home/…` or `C:\Users\…`) or the machine's host name, and in a log it replaces each with `<redacted>`.
 
 ## Cold starts and smoke output
 

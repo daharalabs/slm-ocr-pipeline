@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Result file",
-  "description": "One run of a system over a benchmark's pages: what ran, on what, and what was measured. It holds no recognised text, no secret and no engine address. A field whose value is not known is absent, never estimated or null. Version 1; results/README.md gives the layout.",
+  "description": "One run of a system over a benchmark's pages: what ran, on what, and what was measured. It holds no recognised text, no secret, no engine address, and no home directory or name of the machine. A field whose value is not known is absent, never estimated or null. Version 1; results/README.md gives the layout.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -260,9 +260,16 @@
       "description": "The machine that sent the pages and, for a two-stage pipeline, ran layout detection.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["machine", "operating_system"],
+      "required": ["architecture", "operating_system"],
       "properties": {
-        "machine": { "$ref": "#/$defs/text" },
+        "architecture": {
+          "description": "The processor's architecture, such as arm64. No field holds the machine's name.",
+          "$ref": "#/$defs/text"
+        },
+        "processor": {
+          "description": "The processor's model.",
+          "$ref": "#/$defs/text"
+        },
         "operating_system": { "$ref": "#/$defs/text" }
       }
     },

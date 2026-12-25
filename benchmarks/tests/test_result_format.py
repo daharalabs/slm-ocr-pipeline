@@ -99,6 +99,7 @@ def test_an_unknown_field_is_refused_in_every_object(
 OPTIONAL = {
     "benchmark.version",
     "benchmark.scorer.image_digest",
+    "client.processor",
     "system.layout_model_revision",
     "scores.overall",
     "scores.overall.interval",
