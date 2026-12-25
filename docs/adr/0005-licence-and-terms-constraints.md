@@ -66,3 +66,13 @@ Their copyleft may be in the base system (the C library, the shell and core tool
 - An image not on the list is not covered; adding one needs a further amendment.
 
 **The project's own images.** An image the project builds from its own Dockerfiles may use an official Debian-based base pinned by digest, as long as the project does not publish the image. Publishing is a separate decision with its own licence review. What the project adds to an image keeps the rule.
+
+## Amendment, 2026-12-25: tools run only to measure
+
+The rule above stands, with one further allowance, proposed in the [milestone 5 breakdown](../../plans/milestone-05-evaluation-harness.md) (C113, owner question 2). A tool run only to measure, such as a benchmark's official scorer, a baseline or a compared toolkit, is allowed whatever its licence, provided that licence permits the use, when it runs in an isolated environment of its own, is never imported by the workspace's packages or by anything the project ships, and is never redistributed by the project. A driver script of the project's that runs only inside the tool's environment may import it.
+
+- The first such cases: OmniDocBench's scorer, which needs `Levenshtein` (GPL-2.0-or-later) and `func-timeout` (LGPL-2.1), and the image its formula metric runs in, which carries TeX Live, ImageMagick and Ghostscript (AGPL-3.0); the GLM-OCR SDK, which imports PyMuPDF (AGPL-3.0); and olmOCR-bench's scorer, whose `wordfreq` carries data under CC BY-SA 4.0, with the Chromium build that Playwright downloads for its math tests.
+- An isolated environment is one of: a locked uv project under `benchmarks/envs/`, outside the uv workspace; a third-party image pulled at a pinned digest and run unmodified, in the sense the engine images' amendment gives; or a tool fetched by a pinned installer, such as Playwright's Chromium, fixed by the Playwright version the lock pins. The pin is recorded in every result file the tool helped produce, and the project's packages read only the files the tool writes.
+- A tool's licence, and each notable dependency's, is recorded on the benchmark page when the tool is added.
+- The allowance is about licences only. It changes nothing about the terms rule for publishing comparisons: a hosted service whose terms forbid publishing results stays out of published comparisons, and a dataset's terms still govern what is published from it, whatever this allows.
+- What the project itself ships keeps the rule.
