@@ -67,7 +67,7 @@ status = "planned"
 
 [[milestone]]
 number = 12
-status = "planned"
+status = "current"
 
 [[milestone]]
 number = 13

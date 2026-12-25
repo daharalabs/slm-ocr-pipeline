@@ -40,6 +40,11 @@ test: test-python test-rust
 test-python:
     uv run --locked pytest
 
+# Run the MCP tool's tests alone, with full coverage of its package required, as
+# CI's mcp job does on each system
+test-mcp $SLM_OCR_MCP_OTHER_SYSTEM=(if os_family() == "windows" { "posix" } else { "windows" }):
+    uv run --locked pytest clients/mcp/tests --cov-config=clients/mcp/coverage.toml
+
 # Run the worker's tests alone, as CI's worker job does (needs Docker)
 test-worker:
     uv run --locked pytest services/worker/tests
