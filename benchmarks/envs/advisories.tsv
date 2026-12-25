@@ -1,0 +1,551 @@
+# Dependabot's alerts as of 2026-12-25 (UTC), written by benchmarks/scripts/snapshot_advisories.py.
+# environment	package	advisory	severity	vulnerable range
+glmocr	Pillow	GHSA-22hg-r758-rrw9	high	>= 7.2.0, < 13.0.0
+glmocr	Pillow	GHSA-254f-3936-288h	medium	>= 5.1.0, < 13.0.0
+glmocr	Pillow	GHSA-27h8-gf7j-v5hc	high	<= 12.3.0
+glmocr	Pillow	GHSA-332p-7hrc-92wf	critical	>= 2.0.0, < 13.0.0
+glmocr	Pillow	GHSA-3j72-p6qg-6xp7	high	< 13.0.0
+glmocr	Pillow	GHSA-4558-3h8r-v8xp	medium	<= 12.3.0
+glmocr	Pillow	GHSA-4x4j-2g7c-83w6	medium	< 12.3.0
+glmocr	Pillow	GHSA-58r4-6rv3-gfh8	high	<= 12.3.0
+glmocr	Pillow	GHSA-5xm2-6676-qcp9	high	>= 8.1.0, < 13.0.0
+glmocr	Pillow	GHSA-654x-cwwv-5j9c	medium	>= 11.2.1, < 13.0.0
+glmocr	Pillow	GHSA-65qm-jvmh-6pqg	high	>= 9.2.0, < 13.0.0
+glmocr	Pillow	GHSA-6r8x-57c9-28j4	high	< 12.3.0
+glmocr	Pillow	GHSA-74r2-7ff9-mjj2	medium	>= 5.4.0, < 13.0.0
+glmocr	Pillow	GHSA-7mwm-ghpf-9vrm	high	<= 12.3.0
+glmocr	Pillow	GHSA-8g5g-8vmr-9782	critical	<= 12.3.0
+glmocr	Pillow	GHSA-9v9v-9qvf-h2hj	high	< 13.0.0
+glmocr	Pillow	GHSA-c6hw-5grf-ff96	high	>= 8.1.0, < 13.0.0
+glmocr	Pillow	GHSA-f2g6-542v-9j58	high	>= 5.1.0, < 13.0.0
+glmocr	Pillow	GHSA-fj7v-r99m-22gq	medium	>= 5.2.0, < 12.3.0
+glmocr	Pillow	GHSA-g4qv-2jxx-769h	high	>= 11.0.0, < 13.0.0
+glmocr	Pillow	GHSA-g7cr-3p24-7wf7	high	>= 9.4.0, < 13.0.0
+glmocr	Pillow	GHSA-jg86-v3jv-hrpm	high	>= 5.1.0, < 13.0.0
+glmocr	Pillow	GHSA-jjj6-mw9f-p565	high	>= 5.1.0, < 12.3.0
+glmocr	Pillow	GHSA-mrfp-p49p-3hf2	high	>= 5.1.0, < 13.0.0
+glmocr	Pillow	GHSA-p8hx-v2p6-rp84	medium	< 13.0.0
+glmocr	Pillow	GHSA-pchr-8j38-3x4p	high	<= 12.3.0
+glmocr	Pillow	GHSA-q45j-58j2-45rg	high	>= 5.3.0, < 13.0.0
+glmocr	Pillow	GHSA-rfgq-q3w2-pmv2	medium	>= 9.1.0, < 13.0.0
+glmocr	Pillow	GHSA-v9pv-5gc8-w2m6	critical	>= 11.0.0, < 13.0.0
+glmocr	Pillow	GHSA-vx6w-vv9f-6gvg	medium	>= 2.3.0, <= 12.3.0
+glmocr	Pillow	GHSA-w889-685w-c8fh	critical	>= 2.6.0, < 13.0.0
+glmocr	Pillow	GHSA-wqgw-9xfh-qf2g	medium	<= 12.3.0
+glmocr	Pillow	GHSA-xcvg-w56q-r89m	high	<= 12.3.0
+glmocr	Pillow	GHSA-xgh8-jp6q-p5x8	medium	<= 12.3.0
+glmocr	Pillow	GHSA-xj96-63gp-2gmr	high	< 12.3.0
+glmocr	Pillow	GHSA-xvh5-g6gv-559v	high	>= 5.4.0, <= 12.3.0
+glmocr	accelerate	GHSA-4j2p-28q2-5m79	medium	<= 1.14.0
+glmocr	anyio	GHSA-5p39-cfhj-2xmp	medium	< 4.14.2
+glmocr	anyio	GHSA-82r6-8w77-94w6	critical	< 4.14.2
+glmocr	certifi	GHSA-6q48-6c7w-9gw2	critical	>= 2019.03.09, < 2026.10.18
+glmocr	filelock	GHSA-22wc-j8c9-7gxg	medium	< 4.3.0
+glmocr	filelock	GHSA-386w-3w6q-9c53	low	>= 3.13.2, <= 4.2.11
+glmocr	filelock	GHSA-567q-5qvw-pf92	low	>= 3.22.0, <= 4.2.0
+glmocr	filelock	GHSA-57mc-wxv7-332q	low	< 4.3.0
+glmocr	filelock	GHSA-5qxg-3g64-7g62	low	< 4.3.0
+glmocr	filelock	GHSA-69hj-f68j-2879	medium	<= 4.2.0
+glmocr	filelock	GHSA-6hxh-7x44-pwfg	low	< 4.3.0
+glmocr	filelock	GHSA-6w8w-m5rc-xhvp	low	< 4.3.0
+glmocr	filelock	GHSA-7mx6-8qvh-pvc4	low	< 4.3.0
+glmocr	filelock	GHSA-8f2v-28m2-26xx	low	< 4.3.0
+glmocr	filelock	GHSA-8gxc-gmm5-cjc4	low	< 4.3.0
+glmocr	filelock	GHSA-8mx5-7m5m-r77g	medium	>= 3.10.0, <= 4.2.0
+glmocr	filelock	GHSA-9vhv-jxww-xfm5	low	>= 3.20.4, <= 4.2.0
+glmocr	filelock	GHSA-c7vg-7rqj-fjhq	medium	< 4.3.0
+glmocr	filelock	GHSA-cwqr-hh33-gh44	medium	>= 3.20.4, <= 4.2.0
+glmocr	filelock	GHSA-cx2x-xp53-fq3w	medium	< 4.3.0
+glmocr	filelock	GHSA-f37p-fqrx-f498	low	< 4.3.0
+glmocr	filelock	GHSA-f65c-c2qh-wf3m	low	< 4.3.0
+glmocr	filelock	GHSA-fff3-xpx8-wvvv	low	< 4.3.0
+glmocr	filelock	GHSA-fmp2-7mgr-gp5h	medium	< 4.3.0
+glmocr	filelock	GHSA-fq56-3cx3-fjxp	medium	>= 3.22.0, <= 4.2.0
+glmocr	filelock	GHSA-gqj6-5294-r46r	low	< 4.3.0
+glmocr	filelock	GHSA-h4mc-mqxc-5vrm	low	< 4.3.0
+glmocr	filelock	GHSA-hjx8-83j4-9x3q	low	< 4.3.0
+glmocr	filelock	GHSA-j77v-qg7h-37qr	low	< 4.3.0
+glmocr	filelock	GHSA-j8f7-rjxc-mr56	medium	>= 3.20.4, <= 4.0.8
+glmocr	filelock	GHSA-jcqr-c9r9-vgjh	low	< 4.3.0
+glmocr	filelock	GHSA-jw9g-h6rh-jp8v	low	< 4.3.0
+glmocr	filelock	GHSA-q5j8-xrw5-8mhf	low	< 4.3.0
+glmocr	filelock	GHSA-qg3h-xpfc-449f	low	< 4.3.0
+glmocr	filelock	GHSA-qhq2-c99f-cqjv	low	< 4.3.0
+glmocr	filelock	GHSA-rfpc-qcw5-3pc4	medium	>= 3.22.0, <= 4.2.0
+glmocr	filelock	GHSA-v4x8-3wr5-3wq8	high	>= 3.20.4, <= 4.2.0
+glmocr	filelock	GHSA-v72p-9mx4-gh3c	low	< 4.3.0
+glmocr	filelock	GHSA-vggp-mrgc-7g8j	low	< 4.3.0
+glmocr	filelock	GHSA-x3f4-g3q6-f985	low	< 4.3.0
+glmocr	fsspec	GHSA-27vj-qcqg-25rc	high	>= 0.9.0, < 2026.6.0
+glmocr	idna	GHSA-65pc-fj4g-8rjx	medium	< 3.15
+glmocr	pillow	GHSA-24rc-8hj2-v98c	medium	>= 9.1.0, < 13.0.0
+glmocr	pillow	GHSA-45hq-cxwh-f6vc	high	< 12.3.0
+glmocr	pillow	GHSA-462x-pgg6-55fp	medium	>= 8.2.0, < 13.0.0
+glmocr	pillow	GHSA-4rm8-3hmm-39fg	medium	< 13.0.0
+glmocr	pillow	GHSA-4rr5-89j8-mwwm	medium	>= 11.3.0, < 13.0.0
+glmocr	pillow	GHSA-5x8w-8jj5-q52h	critical	<= 12.3.0
+glmocr	pillow	GHSA-5x94-69rx-g8h2	high	< 12.3.0
+glmocr	pillow	GHSA-62p4-gmf7-7g93	high	< 12.3.0
+glmocr	pillow	GHSA-78g4-xqwv-q3g8	high	>= 11.1.0, < 13.0.0
+glmocr	pillow	GHSA-8v84-f9pq-wr9x	high	< 12.3.0
+glmocr	pillow	GHSA-9hw9-ch79-4vh6	high	< 12.3.0
+glmocr	pillow	GHSA-cp9v-662q-vvx9	high	>= 12.0.0, < 13.0.0
+glmocr	pillow	GHSA-fc9g-5qg7-mf45	medium	>= 9.2.0, < 13.0.0
+glmocr	pillow	GHSA-g842-9rc4-69pw	high	< 13.0.0
+glmocr	pillow	GHSA-gg2r-wvfm-q9rx	high	>= 4.1.0, < 13.0.0
+glmocr	pillow	GHSA-j4m9-6w36-pw47	high	>= 10.0.0, < 13.0.0
+glmocr	pillow	GHSA-p4wg-p73j-c528	high	>= 5.1.0, < 13.0.0
+glmocr	pillow	GHSA-pg7v-jwj7-p798	medium	>= 12.0.0, < 12.3.0
+glmocr	pillow	GHSA-phj9-mv4w-65pm	high	< 12.3.0
+glmocr	pillow	GHSA-rr9w-vmjp-9cg9	medium	<= 13.0.0
+glmocr	pillow	GHSA-vjc4-5qp5-m44j	high	>= 8.2.0, < 12.3.0
+glmocr	setuptools	GHSA-h35f-9h28-mq5c	medium	< 83.0.0
+glmocr	setuptools	GHSA-xmj3-9gf7-h52w	low	>= 38.2.2, < 84.1.0
+glmocr	torch	GHSA-rrmf-rvhw-rf47	low	<= 2.12.1
+glmocr	transformers	GHSA-p9cj-vqc4-6qf6	high	< 5.25.0
+glmocr	transformers	GHSA-x9r9-c232-4q39	high	>= 4.49.0, <= 5.8.1
+glmocr	transformers	GHSA-xrqw-3rrv-vx5w	high	< 5.10.0
+glmocr	urllib3	GHSA-8988-9cw3-xx77	high	>= 1.26.0, < 2.8.0
+glmocr	urllib3	GHSA-gh4c-6fx4-qh6g	medium	>= 2.6.2, < 2.8.0
+glmocr	urllib3	GHSA-mf9v-mfxr-j63j	high	>= 2.6.0, < 2.7.0
+glmocr	urllib3	GHSA-qccp-gfcp-xxvc	high	>= 1.23, < 2.7.0
+glmocr	urllib3	GHSA-vxq7-64xx-v4gw	high	>= 1.10.3, < 2.8.0
+olmocrbench	Pillow	GHSA-22hg-r758-rrw9	high	>= 7.2.0, < 13.0.0
+olmocrbench	Pillow	GHSA-254f-3936-288h	medium	>= 5.1.0, < 13.0.0
+olmocrbench	Pillow	GHSA-27h8-gf7j-v5hc	high	<= 12.3.0
+olmocrbench	Pillow	GHSA-332p-7hrc-92wf	critical	>= 2.0.0, < 13.0.0
+olmocrbench	Pillow	GHSA-3j72-p6qg-6xp7	high	< 13.0.0
+olmocrbench	Pillow	GHSA-4558-3h8r-v8xp	medium	<= 12.3.0
+olmocrbench	Pillow	GHSA-4x4j-2g7c-83w6	medium	< 12.3.0
+olmocrbench	Pillow	GHSA-58r4-6rv3-gfh8	high	<= 12.3.0
+olmocrbench	Pillow	GHSA-5xm2-6676-qcp9	high	>= 8.1.0, < 13.0.0
+olmocrbench	Pillow	GHSA-654x-cwwv-5j9c	medium	>= 11.2.1, < 13.0.0
+olmocrbench	Pillow	GHSA-65qm-jvmh-6pqg	high	>= 9.2.0, < 13.0.0
+olmocrbench	Pillow	GHSA-6r8x-57c9-28j4	high	< 12.3.0
+olmocrbench	Pillow	GHSA-74r2-7ff9-mjj2	medium	>= 5.4.0, < 13.0.0
+olmocrbench	Pillow	GHSA-7mwm-ghpf-9vrm	high	<= 12.3.0
+olmocrbench	Pillow	GHSA-8g5g-8vmr-9782	critical	<= 12.3.0
+olmocrbench	Pillow	GHSA-9v9v-9qvf-h2hj	high	< 13.0.0
+olmocrbench	Pillow	GHSA-c6hw-5grf-ff96	high	>= 8.1.0, < 13.0.0
+olmocrbench	Pillow	GHSA-f2g6-542v-9j58	high	>= 5.1.0, < 13.0.0
+olmocrbench	Pillow	GHSA-fj7v-r99m-22gq	medium	>= 5.2.0, < 12.3.0
+olmocrbench	Pillow	GHSA-g4qv-2jxx-769h	high	>= 11.0.0, < 13.0.0
+olmocrbench	Pillow	GHSA-g7cr-3p24-7wf7	high	>= 9.4.0, < 13.0.0
+olmocrbench	Pillow	GHSA-jg86-v3jv-hrpm	high	>= 5.1.0, < 13.0.0
+olmocrbench	Pillow	GHSA-jjj6-mw9f-p565	high	>= 5.1.0, < 12.3.0
+olmocrbench	Pillow	GHSA-mrfp-p49p-3hf2	high	>= 5.1.0, < 13.0.0
+olmocrbench	Pillow	GHSA-p8hx-v2p6-rp84	medium	< 13.0.0
+olmocrbench	Pillow	GHSA-pchr-8j38-3x4p	high	<= 12.3.0
+olmocrbench	Pillow	GHSA-q45j-58j2-45rg	high	>= 5.3.0, < 13.0.0
+olmocrbench	Pillow	GHSA-rfgq-q3w2-pmv2	medium	>= 9.1.0, < 13.0.0
+olmocrbench	Pillow	GHSA-v9pv-5gc8-w2m6	critical	>= 11.0.0, < 13.0.0
+olmocrbench	Pillow	GHSA-vx6w-vv9f-6gvg	medium	>= 2.3.0, <= 12.3.0
+olmocrbench	Pillow	GHSA-w889-685w-c8fh	critical	>= 2.6.0, < 13.0.0
+olmocrbench	Pillow	GHSA-wqgw-9xfh-qf2g	medium	<= 12.3.0
+olmocrbench	Pillow	GHSA-xcvg-w56q-r89m	high	<= 12.3.0
+olmocrbench	Pillow	GHSA-xgh8-jp6q-p5x8	medium	<= 12.3.0
+olmocrbench	Pillow	GHSA-xj96-63gp-2gmr	high	< 12.3.0
+olmocrbench	Pillow	GHSA-xvh5-g6gv-559v	high	>= 5.4.0, <= 12.3.0
+olmocrbench	Pygments	GHSA-5239-wwwm-4pmq	low	< 2.20.0
+olmocrbench	Werkzeug	GHSA-g6x2-hccm-hh4m	medium	< 3.1.9
+olmocrbench	anthropic	GHSA-q5f5-3gjm-7mfm	medium	>= 0.86.0, < 0.87.0
+olmocrbench	anthropic	GHSA-w828-4qhx-vxx3	medium	>= 0.86.0, < 0.87.0
+olmocrbench	anyio	GHSA-5p39-cfhj-2xmp	medium	< 4.14.2
+olmocrbench	anyio	GHSA-82r6-8w77-94w6	critical	< 4.14.2
+olmocrbench	bleach	GHSA-8rfp-98v4-mmr6	low	<= 6.3.0
+olmocrbench	bleach	GHSA-g75f-g53v-794x	medium	= 6.3.0
+olmocrbench	bleach	GHSA-gj48-438w-jh9v	medium	< 6.4.0
+olmocrbench	certifi	GHSA-6q48-6c7w-9gw2	critical	>= 2019.03.09, < 2026.10.18
+olmocrbench	cryptography	GHSA-537c-gmf6-5ccf	high	>= 0.5.0, < 48.0.1
+olmocrbench	cryptography	GHSA-g6cj-pr64-35w5	high	>= 44.0.0, < 50.0.0
+olmocrbench	cryptography	GHSA-jwv3-5hgf-82ww	high	>= 42.0.0, < 49.0.0
+olmocrbench	cryptography	GHSA-m2h6-j472-rp4c	medium	>= 45.0.0, < 49.0.0
+olmocrbench	cryptography	GHSA-p423-j2cm-9vmq	medium	>= 45.0.0, < 46.0.7
+olmocrbench	filelock	GHSA-22wc-j8c9-7gxg	medium	< 4.3.0
+olmocrbench	filelock	GHSA-386w-3w6q-9c53	low	>= 3.13.2, <= 4.2.11
+olmocrbench	filelock	GHSA-567q-5qvw-pf92	low	>= 3.22.0, <= 4.2.0
+olmocrbench	filelock	GHSA-57mc-wxv7-332q	low	< 4.3.0
+olmocrbench	filelock	GHSA-5qxg-3g64-7g62	low	< 4.3.0
+olmocrbench	filelock	GHSA-69hj-f68j-2879	medium	<= 4.2.0
+olmocrbench	filelock	GHSA-6hxh-7x44-pwfg	low	< 4.3.0
+olmocrbench	filelock	GHSA-6w8w-m5rc-xhvp	low	< 4.3.0
+olmocrbench	filelock	GHSA-7mx6-8qvh-pvc4	low	< 4.3.0
+olmocrbench	filelock	GHSA-8f2v-28m2-26xx	low	< 4.3.0
+olmocrbench	filelock	GHSA-8gxc-gmm5-cjc4	low	< 4.3.0
+olmocrbench	filelock	GHSA-8mx5-7m5m-r77g	medium	>= 3.10.0, <= 4.2.0
+olmocrbench	filelock	GHSA-9vhv-jxww-xfm5	low	>= 3.20.4, <= 4.2.0
+olmocrbench	filelock	GHSA-c7vg-7rqj-fjhq	medium	< 4.3.0
+olmocrbench	filelock	GHSA-cwqr-hh33-gh44	medium	>= 3.20.4, <= 4.2.0
+olmocrbench	filelock	GHSA-cx2x-xp53-fq3w	medium	< 4.3.0
+olmocrbench	filelock	GHSA-f37p-fqrx-f498	low	< 4.3.0
+olmocrbench	filelock	GHSA-f65c-c2qh-wf3m	low	< 4.3.0
+olmocrbench	filelock	GHSA-fff3-xpx8-wvvv	low	< 4.3.0
+olmocrbench	filelock	GHSA-fmp2-7mgr-gp5h	medium	< 4.3.0
+olmocrbench	filelock	GHSA-fq56-3cx3-fjxp	medium	>= 3.22.0, <= 4.2.0
+olmocrbench	filelock	GHSA-gqj6-5294-r46r	low	< 4.3.0
+olmocrbench	filelock	GHSA-h4mc-mqxc-5vrm	low	< 4.3.0
+olmocrbench	filelock	GHSA-hjx8-83j4-9x3q	low	< 4.3.0
+olmocrbench	filelock	GHSA-j77v-qg7h-37qr	low	< 4.3.0
+olmocrbench	filelock	GHSA-j8f7-rjxc-mr56	medium	>= 3.20.4, <= 4.0.8
+olmocrbench	filelock	GHSA-jcqr-c9r9-vgjh	low	< 4.3.0
+olmocrbench	filelock	GHSA-jw9g-h6rh-jp8v	low	< 4.3.0
+olmocrbench	filelock	GHSA-q5j8-xrw5-8mhf	low	< 4.3.0
+olmocrbench	filelock	GHSA-qg3h-xpfc-449f	low	< 4.3.0
+olmocrbench	filelock	GHSA-qhq2-c99f-cqjv	low	< 4.3.0
+olmocrbench	filelock	GHSA-rfpc-qcw5-3pc4	medium	>= 3.22.0, <= 4.2.0
+olmocrbench	filelock	GHSA-v4x8-3wr5-3wq8	high	>= 3.20.4, <= 4.2.0
+olmocrbench	filelock	GHSA-v72p-9mx4-gh3c	low	< 4.3.0
+olmocrbench	filelock	GHSA-vggp-mrgc-7g8j	low	< 4.3.0
+olmocrbench	filelock	GHSA-x3f4-g3q6-f985	low	< 4.3.0
+olmocrbench	fsspec	GHSA-27vj-qcqg-25rc	high	>= 0.9.0, < 2026.6.0
+olmocrbench	idna	GHSA-65pc-fj4g-8rjx	medium	< 3.15
+olmocrbench	lxml	GHSA-vfmq-68hx-4jfw	high	< 6.1.0
+olmocrbench	mistune	GHSA-2hm2-hc3v-44h9	medium	< 3.3.0
+olmocrbench	mistune	GHSA-4j32-57v6-6g45	high	< 3.3.0
+olmocrbench	mistune	GHSA-58cw-g322-p94v	medium	<= 3.2.0
+olmocrbench	mistune	GHSA-6269-cqxg-mhhv	medium	= 3.2.0
+olmocrbench	mistune	GHSA-8c25-4j27-2rv3	medium	< 3.3.0
+olmocrbench	mistune	GHSA-8g87-j6q8-g93x	medium	<= 3.2.0
+olmocrbench	mistune	GHSA-8mp2-v27r-99xp	high	>= 3.0.0a1, <= 3.2.0
+olmocrbench	mistune	GHSA-8mpj-m6qm-5qr8	medium	< 3.3.0
+olmocrbench	mistune	GHSA-c8j7-8cv4-2xmq	high	< 3.3.0
+olmocrbench	mistune	GHSA-ccfx-mfmx-2fx9	medium	= 3.2.0
+olmocrbench	mistune	GHSA-ffq3-xpv3-j92q	high	< 3.3.0
+olmocrbench	mistune	GHSA-g97x-gvcm-x72h	medium	< 3.3.0
+olmocrbench	mistune	GHSA-h7ww-273w-6cm8	high	<= 3.2.0
+olmocrbench	mistune	GHSA-phmp-hrw4-r36r	high	< 3.3.4
+olmocrbench	mistune	GHSA-qcq2-496w-v96p	high	< 3.3.0
+olmocrbench	mistune	GHSA-qfrw-5rxm-mhh2	medium	< 3.3.0
+olmocrbench	mistune	GHSA-r4rv-85jg-w4mf	medium	< 3.3.0
+olmocrbench	mistune	GHSA-v87v-83h2-53w7	medium	<= 3.2.0
+olmocrbench	mistune	GHSA-ww7q-mxrj-5ffg	high	< 3.3.4
+olmocrbench	msgpack	GHSA-6v7p-g79w-8964	high	<= 1.2.0
+olmocrbench	msgpack	GHSA-j586-36cw-2gc2	high	< 1.2.3
+olmocrbench	nbconvert	GHSA-4c99-qj7h-p3vg	medium	>= 6.5.0, < 7.17.1
+olmocrbench	nbconvert	GHSA-7jqv-fw35-gmx9	medium	>= 6.5.0, < 7.17.1
+olmocrbench	nbconvert	GHSA-9754-6rhw-gj3h	medium	<= 7.17.0
+olmocrbench	nbconvert	GHSA-pjvx-prjx-h659	high	>= 5.4.0, <= 7.17.1
+olmocrbench	opentelemetry-api	GHSA-mf5v-w3w3-f6cg	medium	<= 1.45.1
+olmocrbench	opentelemetry-api	GHSA-xcq7-p3pf-p88h	medium	<= 1.45.0
+olmocrbench	orjson	GHSA-8w9h-qcf8-jg86	high	>= 2.0.10, <= 3.13.0
+olmocrbench	orjson	GHSA-x24x-6cph-g679	critical	>= 3.10.6, <= 3.13.0
+olmocrbench	orjson	GHSA-xx49-6mph-j9xm	medium	>= 3.5.0, <= 3.13.0
+olmocrbench	pillow	GHSA-24rc-8hj2-v98c	medium	>= 9.1.0, < 13.0.0
+olmocrbench	pillow	GHSA-45hq-cxwh-f6vc	high	< 12.3.0
+olmocrbench	pillow	GHSA-462x-pgg6-55fp	medium	>= 8.2.0, < 13.0.0
+olmocrbench	pillow	GHSA-4rm8-3hmm-39fg	medium	< 13.0.0
+olmocrbench	pillow	GHSA-4rr5-89j8-mwwm	medium	>= 11.3.0, < 13.0.0
+olmocrbench	pillow	GHSA-5x8w-8jj5-q52h	critical	<= 12.3.0
+olmocrbench	pillow	GHSA-5x94-69rx-g8h2	high	< 12.3.0
+olmocrbench	pillow	GHSA-5xmw-vc9v-4wf2	medium	>= 11.2.1, < 12.2.0
+olmocrbench	pillow	GHSA-62p4-gmf7-7g93	high	< 12.3.0
+olmocrbench	pillow	GHSA-78g4-xqwv-q3g8	high	>= 11.1.0, < 13.0.0
+olmocrbench	pillow	GHSA-8v84-f9pq-wr9x	high	< 12.3.0
+olmocrbench	pillow	GHSA-9hw9-ch79-4vh6	high	< 12.3.0
+olmocrbench	pillow	GHSA-cp9v-662q-vvx9	high	>= 12.0.0, < 13.0.0
+olmocrbench	pillow	GHSA-fc9g-5qg7-mf45	medium	>= 9.2.0, < 13.0.0
+olmocrbench	pillow	GHSA-g842-9rc4-69pw	high	< 13.0.0
+olmocrbench	pillow	GHSA-gg2r-wvfm-q9rx	high	>= 4.1.0, < 13.0.0
+olmocrbench	pillow	GHSA-j4m9-6w36-pw47	high	>= 10.0.0, < 13.0.0
+olmocrbench	pillow	GHSA-p4wg-p73j-c528	high	>= 5.1.0, < 13.0.0
+olmocrbench	pillow	GHSA-pg7v-jwj7-p798	medium	>= 12.0.0, < 12.3.0
+olmocrbench	pillow	GHSA-phj9-mv4w-65pm	high	< 12.3.0
+olmocrbench	pillow	GHSA-pwv6-vv43-88gr	high	>= 10.3.0, < 12.2.0
+olmocrbench	pillow	GHSA-r73j-pqj5-w3x7	medium	>= 4.2.0, < 12.2.0
+olmocrbench	pillow	GHSA-rr9w-vmjp-9cg9	medium	<= 13.0.0
+olmocrbench	pillow	GHSA-vjc4-5qp5-m44j	high	>= 8.2.0, < 12.3.0
+olmocrbench	pillow	GHSA-whj4-6x5x-4v2j	high	>= 10.3.0, < 12.2.0
+olmocrbench	pillow	GHSA-wjx4-4jcj-g98j	medium	< 12.2.0
+olmocrbench	pyasn1	GHSA-2qm8-x737-gmw5	high	<= 0.6.4
+olmocrbench	pyasn1	GHSA-8ppf-4f7h-5ppj	high	<= 0.6.3
+olmocrbench	pyasn1	GHSA-9m75-vc3g-4x39	high	<= 0.6.4
+olmocrbench	pyasn1	GHSA-fm9c-5rcf-2q5p	high	>= 0.3.3, < 0.6.5
+olmocrbench	pyasn1	GHSA-hm4w-wwcw-mr6r	high	<= 0.6.3
+olmocrbench	pyasn1	GHSA-m4p7-r5rc-7g4j	high	< 0.6.4
+olmocrbench	pyasn1	GHSA-mm57-4v3p-rchx	high	<= 0.6.4
+olmocrbench	pypdf	GHSA-23w6-3w8w-8484	medium	< 6.16.1
+olmocrbench	pypdf	GHSA-248m-82v9-q6g6	medium	< 6.12.0
+olmocrbench	pypdf	GHSA-39mj-jf6j-2qj3	medium	< 6.20.0
+olmocrbench	pypdf	GHSA-3crg-w4f6-42mx	medium	< 6.10.0
+olmocrbench	pypdf	GHSA-42gh-23hr-vphw	high	< 6.21.3
+olmocrbench	pypdf	GHSA-4pxv-j86v-mhcw	medium	< 6.10.2
+olmocrbench	pypdf	GHSA-4vqv-7265-gm2w	high	< 6.21.3
+olmocrbench	pypdf	GHSA-52x6-gq3r-vpf4	medium	< 6.13.0
+olmocrbench	pypdf	GHSA-55h5-xmcq-c37v	medium	< 6.14.0
+olmocrbench	pypdf	GHSA-5849-834g-hvw5	high	< 6.21.4
+olmocrbench	pypdf	GHSA-5hgr-hg42-57jg	medium	< 6.12.2
+olmocrbench	pypdf	GHSA-5hx5-vpf9-5wcv	low	< 6.21.1
+olmocrbench	pypdf	GHSA-5jq2-8x83-x246	high	< 6.18.0
+olmocrbench	pypdf	GHSA-5qjq-93h5-hrgp	medium	< 6.14.0
+olmocrbench	pypdf	GHSA-5xf7-4p34-54qr	high	< 6.14.1
+olmocrbench	pypdf	GHSA-62m5-6wh8-28x7	high	< 6.21.3
+olmocrbench	pypdf	GHSA-6c7f-9265-g8fw	high	< 6.21.2
+olmocrbench	pypdf	GHSA-6vvc-x485-93v7	medium	< 6.21.0
+olmocrbench	pypdf	GHSA-763m-79hh-57f2	medium	< 6.16.1
+olmocrbench	pypdf	GHSA-7gw9-cf7v-778f	medium	< 6.10.2
+olmocrbench	pypdf	GHSA-7mh2-4gg2-979f	medium	< 6.20.0
+olmocrbench	pypdf	GHSA-9mx8-4j7g-633p	medium	< 6.20.1
+olmocrbench	pypdf	GHSA-cgf9-327m-v77c	medium	< 6.21.0
+olmocrbench	pypdf	GHSA-cggf-277g-3q54	high	< 6.21.4
+olmocrbench	pypdf	GHSA-cj93-chg6-vgv8	medium	< 6.12.0
+olmocrbench	pypdf	GHSA-f54x-cmq8-qg57	medium	< 6.21.0
+olmocrbench	pypdf	GHSA-fc8x-2rww-xw9m	medium	< 6.15.0
+olmocrbench	pypdf	GHSA-fp3f-mc75-235c	medium	< 6.15.0
+olmocrbench	pypdf	GHSA-fp3h-c4fm-7vvf	high	< 6.18.1
+olmocrbench	pypdf	GHSA-fwg2-594c-jp42	medium	< 6.15.0
+olmocrbench	pypdf	GHSA-g867-7843-wf8q	high	< 6.14.2
+olmocrbench	pypdf	GHSA-g9cg-prrw-2r8q	high	< 6.18.1
+olmocrbench	pypdf	GHSA-g9xf-7f8q-9mcj	medium	< 6.13.1
+olmocrbench	pypdf	GHSA-gmh7-3g9r-mjh5	high	< 6.21.2
+olmocrbench	pypdf	GHSA-j543-4vmf-qm7v	medium	< 6.12.2
+olmocrbench	pypdf	GHSA-jj6c-8h6c-hppx	medium	< 6.10.1
+olmocrbench	pypdf	GHSA-jm82-fx9c-mx94	medium	< 6.13.3
+olmocrbench	pypdf	GHSA-jp53-mhqp-8xcg	medium	< 6.16.0
+olmocrbench	pypdf	GHSA-jr96-gvgh-j3r4	high	< 6.21.2
+olmocrbench	pypdf	GHSA-jw7q-gvrg-4vj3	high	< 6.18.1
+olmocrbench	pypdf	GHSA-m2v9-299j-rv96	medium	< 6.13.0
+olmocrbench	pypdf	GHSA-mfr5-77xh-9j7h	high	< 6.21.4
+olmocrbench	pypdf	GHSA-php9-fj8v-98fj	high	< 6.19.0
+olmocrbench	pypdf	GHSA-qfv9-64jg-mh7p	medium	< 6.20.1
+olmocrbench	pypdf	GHSA-qv6h-rv94-w285	high	< 6.17.0
+olmocrbench	pypdf	GHSA-v247-6f48-mgcj	high	< 6.19.0
+olmocrbench	pypdf	GHSA-vxwm-8m4v-3m2w	high	< 7.2.0
+olmocrbench	pypdf	GHSA-w23x-9jrw-r45c	high	< 6.19.0
+olmocrbench	pypdf	GHSA-wjqc-6w8f-h24c	medium	< 6.12.1
+olmocrbench	pypdf	GHSA-x284-j5p8-9c5p	medium	< 6.10.2
+olmocrbench	pypdf	GHSA-x3rh-gjgm-fmqc	high	< 6.21.3
+olmocrbench	soupsieve	GHSA-2wc2-fm75-p42x	high	<= 2.8.3
+olmocrbench	soupsieve	GHSA-4j63-6c4x-wfg4	medium	<= 2.9.2
+olmocrbench	soupsieve	GHSA-6655-6qjp-jx7x	high	<= 2.10
+olmocrbench	soupsieve	GHSA-7g44-g9rc-x53w	medium	>= 0.4, <= 2.10
+olmocrbench	soupsieve	GHSA-836r-79rf-4m37	high	<= 2.8.3
+olmocrbench	soupsieve	GHSA-gjv8-xp57-g29c	medium	< 2.9.0
+olmocrbench	soupsieve	GHSA-j934-xhv5-fg8f	medium	< 2.9.0
+olmocrbench	soupsieve	GHSA-mmhr-3c5m-f64f	high	< 4.0.0
+olmocrbench	tornado	GHSA-3hv7-mjh2-fv65	medium	<= 6.5.8
+olmocrbench	tornado	GHSA-3x9g-8vmp-wqvf	high	< 6.5.6
+olmocrbench	tornado	GHSA-5cjw-f85j-cv6r	low	<= 6.6.0
+olmocrbench	tornado	GHSA-8423-8fgw-73vq	medium	<= 6.5.7
+olmocrbench	tornado	GHSA-c2m8-h5v5-343r	high	<= 6.5.8
+olmocrbench	tornado	GHSA-chx6-46f5-w4vp	high	<= 6.5.8
+olmocrbench	tornado	GHSA-cx3h-4qpv-8hc9	low	< 6.5.6
+olmocrbench	tornado	GHSA-mgf9-4vpg-hj56	high	< 6.5.6
+olmocrbench	tornado	GHSA-mpf4-983q-p7j4	high	<= 6.5.7
+olmocrbench	tornado	GHSA-pcg2-g6cj-q92c	medium	< 6.6
+olmocrbench	tornado	GHSA-pw6j-qg29-8w7f	medium	<= 6.5.6
+olmocrbench	tornado	GHSA-pw9p-v7r6-gx4p	low	< 6.6
+olmocrbench	tornado	GHSA-r4j5-9xpp-3985	medium	< 6.6
+olmocrbench	tornado	GHSA-wwv5-g3v4-889x	low	>= 6.5.5, < 6.5.8
+olmocrbench	urllib3	GHSA-8988-9cw3-xx77	high	>= 1.26.0, < 2.8.0
+olmocrbench	urllib3	GHSA-gh4c-6fx4-qh6g	medium	>= 2.6.2, < 2.8.0
+olmocrbench	urllib3	GHSA-mf9v-mfxr-j63j	high	>= 2.6.0, < 2.7.0
+olmocrbench	urllib3	GHSA-qccp-gfcp-xxvc	high	>= 1.23, < 2.7.0
+olmocrbench	urllib3	GHSA-vxq7-64xx-v4gw	high	>= 1.10.3, < 2.8.0
+omnidocbench	Pillow	GHSA-22hg-r758-rrw9	high	>= 7.2.0, < 13.0.0
+omnidocbench	Pillow	GHSA-254f-3936-288h	medium	>= 5.1.0, < 13.0.0
+omnidocbench	Pillow	GHSA-27h8-gf7j-v5hc	high	<= 12.3.0
+omnidocbench	Pillow	GHSA-332p-7hrc-92wf	critical	>= 2.0.0, < 13.0.0
+omnidocbench	Pillow	GHSA-3j72-p6qg-6xp7	high	< 13.0.0
+omnidocbench	Pillow	GHSA-4558-3h8r-v8xp	medium	<= 12.3.0
+omnidocbench	Pillow	GHSA-4x4j-2g7c-83w6	medium	< 12.3.0
+omnidocbench	Pillow	GHSA-58r4-6rv3-gfh8	high	<= 12.3.0
+omnidocbench	Pillow	GHSA-5xm2-6676-qcp9	high	>= 8.1.0, < 13.0.0
+omnidocbench	Pillow	GHSA-65qm-jvmh-6pqg	high	>= 9.2.0, < 13.0.0
+omnidocbench	Pillow	GHSA-6r8x-57c9-28j4	high	< 12.3.0
+omnidocbench	Pillow	GHSA-74r2-7ff9-mjj2	medium	>= 5.4.0, < 13.0.0
+omnidocbench	Pillow	GHSA-7mwm-ghpf-9vrm	high	<= 12.3.0
+omnidocbench	Pillow	GHSA-8g5g-8vmr-9782	critical	<= 12.3.0
+omnidocbench	Pillow	GHSA-9v9v-9qvf-h2hj	high	< 13.0.0
+omnidocbench	Pillow	GHSA-c6hw-5grf-ff96	high	>= 8.1.0, < 13.0.0
+omnidocbench	Pillow	GHSA-f2g6-542v-9j58	high	>= 5.1.0, < 13.0.0
+omnidocbench	Pillow	GHSA-fj7v-r99m-22gq	medium	>= 5.2.0, < 12.3.0
+omnidocbench	Pillow	GHSA-g7cr-3p24-7wf7	high	>= 9.4.0, < 13.0.0
+omnidocbench	Pillow	GHSA-jg86-v3jv-hrpm	high	>= 5.1.0, < 13.0.0
+omnidocbench	Pillow	GHSA-jjj6-mw9f-p565	high	>= 5.1.0, < 12.3.0
+omnidocbench	Pillow	GHSA-mrfp-p49p-3hf2	high	>= 5.1.0, < 13.0.0
+omnidocbench	Pillow	GHSA-p8hx-v2p6-rp84	medium	< 13.0.0
+omnidocbench	Pillow	GHSA-pchr-8j38-3x4p	high	<= 12.3.0
+omnidocbench	Pillow	GHSA-q45j-58j2-45rg	high	>= 5.3.0, < 13.0.0
+omnidocbench	Pillow	GHSA-rfgq-q3w2-pmv2	medium	>= 9.1.0, < 13.0.0
+omnidocbench	Pillow	GHSA-vx6w-vv9f-6gvg	medium	>= 2.3.0, <= 12.3.0
+omnidocbench	Pillow	GHSA-w889-685w-c8fh	critical	>= 2.6.0, < 13.0.0
+omnidocbench	Pillow	GHSA-wqgw-9xfh-qf2g	medium	<= 12.3.0
+omnidocbench	Pillow	GHSA-xcvg-w56q-r89m	high	<= 12.3.0
+omnidocbench	Pillow	GHSA-xgh8-jp6q-p5x8	medium	<= 12.3.0
+omnidocbench	Pillow	GHSA-xj96-63gp-2gmr	high	< 12.3.0
+omnidocbench	Pillow	GHSA-xvh5-g6gv-559v	high	>= 5.4.0, <= 12.3.0
+omnidocbench	aiohttp	GHSA-24c4-3p7v-29cm	high	<= 3.14.3
+omnidocbench	aiohttp	GHSA-28qf-cpwq-vmc2	high	<= 3.14.3
+omnidocbench	aiohttp	GHSA-2fqr-mr3j-6wp8	low	<= 3.14.0
+omnidocbench	aiohttp	GHSA-2g87-pp6c-29x5	high	<= 3.14.3
+omnidocbench	aiohttp	GHSA-3rp8-rxj8-mvjw	high	<= 3.14.3
+omnidocbench	aiohttp	GHSA-494j-54xm-rwp3	medium	<= 3.14.3
+omnidocbench	aiohttp	GHSA-4fvr-rgm6-gqmc	medium	<= 3.14.0
+omnidocbench	aiohttp	GHSA-4m7w-qmgq-4wj5	low	<= 3.14.0
+omnidocbench	aiohttp	GHSA-5pv8-vvhc-h7jv	medium	<= 3.14.3
+omnidocbench	aiohttp	GHSA-5rmc-48h2-hvcm	high	<= 3.14.3
+omnidocbench	aiohttp	GHSA-5wr8-gcqf-gqf3	high	<= 3.14.3
+omnidocbench	aiohttp	GHSA-63hw-fmq6-xxg2	medium	<= 3.14.0
+omnidocbench	aiohttp	GHSA-6cjc-53gc-5rqm	medium	<= 3.14.3
+omnidocbench	aiohttp	GHSA-9x8q-7h8h-wcw9	low	<= 3.14.0
+omnidocbench	aiohttp	GHSA-9xw5-w5jj-pvcg	high	>= 2.0.0, < 3.14.4
+omnidocbench	aiohttp	GHSA-cq5v-8q36-5273	high	<= 3.14.2
+omnidocbench	aiohttp	GHSA-f9xw-jh8m-3mwq	medium	<= 3.14.3
+omnidocbench	aiohttp	GHSA-g3cq-j2xw-wf74	medium	<= 3.14.0
+omnidocbench	aiohttp	GHSA-gx76-c99x-2c96	low	<= 3.14.3
+omnidocbench	aiohttp	GHSA-h4cc-hm5h-fmm9	high	<= 3.14.3
+omnidocbench	aiohttp	GHSA-hg6j-4rv6-33pg	medium	< 3.14.0
+omnidocbench	aiohttp	GHSA-hpj7-wq8m-9hgp	medium	<= 3.14.0
+omnidocbench	aiohttp	GHSA-jg22-mg44-37j8	medium	< 3.14.0
+omnidocbench	aiohttp	GHSA-jm3w-gw2p-xjfj	high	<= 3.14.3
+omnidocbench	aiohttp	GHSA-m6qw-4cw2-hm4m	low	<= 3.13.5
+omnidocbench	aiohttp	GHSA-mfx4-hv73-q22v	medium	<= 3.14.1
+omnidocbench	aiohttp	GHSA-mq44-7p77-q5h7	medium	<= 3.14.1
+omnidocbench	aiohttp	GHSA-pqxq-w44r-73xw	medium	<= 3.14.3
+omnidocbench	aiohttp	GHSA-pw86-h8fm-j323	high	<= 3.14.3
+omnidocbench	aiohttp	GHSA-xcgm-r5h9-7989	medium	<= 3.14.0
+omnidocbench	aiohttp	GHSA-xgw8-8ccx-rmqh	high	<= 3.14.3
+omnidocbench	anyio	GHSA-5p39-cfhj-2xmp	medium	< 4.14.2
+omnidocbench	anyio	GHSA-82r6-8w77-94w6	critical	< 4.14.2
+omnidocbench	certifi	GHSA-6q48-6c7w-9gw2	critical	>= 2019.03.09, < 2026.10.18
+omnidocbench	datasets	GHSA-379c-qx7v-6h59	medium	< 5.0.1
+omnidocbench	filelock	GHSA-22wc-j8c9-7gxg	medium	< 4.3.0
+omnidocbench	filelock	GHSA-386w-3w6q-9c53	low	>= 3.13.2, <= 4.2.11
+omnidocbench	filelock	GHSA-567q-5qvw-pf92	low	>= 3.22.0, <= 4.2.0
+omnidocbench	filelock	GHSA-57mc-wxv7-332q	low	< 4.3.0
+omnidocbench	filelock	GHSA-5qxg-3g64-7g62	low	< 4.3.0
+omnidocbench	filelock	GHSA-69hj-f68j-2879	medium	<= 4.2.0
+omnidocbench	filelock	GHSA-6hxh-7x44-pwfg	low	< 4.3.0
+omnidocbench	filelock	GHSA-6w8w-m5rc-xhvp	low	< 4.3.0
+omnidocbench	filelock	GHSA-7mx6-8qvh-pvc4	low	< 4.3.0
+omnidocbench	filelock	GHSA-8f2v-28m2-26xx	low	< 4.3.0
+omnidocbench	filelock	GHSA-8gxc-gmm5-cjc4	low	< 4.3.0
+omnidocbench	filelock	GHSA-8mx5-7m5m-r77g	medium	>= 3.10.0, <= 4.2.0
+omnidocbench	filelock	GHSA-9vhv-jxww-xfm5	low	>= 3.20.4, <= 4.2.0
+omnidocbench	filelock	GHSA-c7vg-7rqj-fjhq	medium	< 4.3.0
+omnidocbench	filelock	GHSA-cwqr-hh33-gh44	medium	>= 3.20.4, <= 4.2.0
+omnidocbench	filelock	GHSA-cx2x-xp53-fq3w	medium	< 4.3.0
+omnidocbench	filelock	GHSA-f37p-fqrx-f498	low	< 4.3.0
+omnidocbench	filelock	GHSA-f65c-c2qh-wf3m	low	< 4.3.0
+omnidocbench	filelock	GHSA-fff3-xpx8-wvvv	low	< 4.3.0
+omnidocbench	filelock	GHSA-fmp2-7mgr-gp5h	medium	< 4.3.0
+omnidocbench	filelock	GHSA-fq56-3cx3-fjxp	medium	>= 3.22.0, <= 4.2.0
+omnidocbench	filelock	GHSA-gqj6-5294-r46r	low	< 4.3.0
+omnidocbench	filelock	GHSA-h4mc-mqxc-5vrm	low	< 4.3.0
+omnidocbench	filelock	GHSA-hjx8-83j4-9x3q	low	< 4.3.0
+omnidocbench	filelock	GHSA-j77v-qg7h-37qr	low	< 4.3.0
+omnidocbench	filelock	GHSA-j8f7-rjxc-mr56	medium	>= 3.20.4, <= 4.0.8
+omnidocbench	filelock	GHSA-jcqr-c9r9-vgjh	low	< 4.3.0
+omnidocbench	filelock	GHSA-jw9g-h6rh-jp8v	low	< 4.3.0
+omnidocbench	filelock	GHSA-q5j8-xrw5-8mhf	low	< 4.3.0
+omnidocbench	filelock	GHSA-qg3h-xpfc-449f	low	< 4.3.0
+omnidocbench	filelock	GHSA-qhq2-c99f-cqjv	low	< 4.3.0
+omnidocbench	filelock	GHSA-rfpc-qcw5-3pc4	medium	>= 3.22.0, <= 4.2.0
+omnidocbench	filelock	GHSA-v4x8-3wr5-3wq8	high	>= 3.20.4, <= 4.2.0
+omnidocbench	filelock	GHSA-v72p-9mx4-gh3c	low	< 4.3.0
+omnidocbench	filelock	GHSA-vggp-mrgc-7g8j	low	< 4.3.0
+omnidocbench	filelock	GHSA-x3f4-g3q6-f985	low	< 4.3.0
+omnidocbench	fsspec	GHSA-27vj-qcqg-25rc	high	>= 0.9.0, < 2026.6.0
+omnidocbench	idna	GHSA-65pc-fj4g-8rjx	medium	< 3.15
+omnidocbench	lxml	GHSA-vfmq-68hx-4jfw	high	< 6.1.0
+omnidocbench	multidict	GHSA-54p9-h82j-f925	medium	>= 6.7.0, <= 6.9.0
+omnidocbench	nltk	GHSA-2jhm-w3mp-jcwr	low	< 3.10.0
+omnidocbench	nltk	GHSA-3gq4-3j92-5w49	high	<= 3.10.2
+omnidocbench	nltk	GHSA-3gqm-fcw5-w839	medium	<= 3.9.4
+omnidocbench	nltk	GHSA-3h95-x772-4765	medium	<= 3.10.3
+omnidocbench	nltk	GHSA-469j-vmhf-r6v7	high	< 3.9.4
+omnidocbench	nltk	GHSA-53pg-5qp8-mhvr	medium	<= 3.10.3
+omnidocbench	nltk	GHSA-568f-pv23-39p4	high	<= 3.9.4
+omnidocbench	nltk	GHSA-59f9-gqg8-mqpj	medium	<= 3.10.3
+omnidocbench	nltk	GHSA-5wp5-5229-5g6q	medium	<= 3.9.2
+omnidocbench	nltk	GHSA-63wh-5r5m-wxr7	medium	<= 3.10.3
+omnidocbench	nltk	GHSA-68j8-pq59-fqgm	high	<= 3.9.2
+omnidocbench	nltk	GHSA-6hm5-jgcp-p838	high	<= 3.9.4
+omnidocbench	nltk	GHSA-6hwm-xvph-95vm	high	<= 3.10.2
+omnidocbench	nltk	GHSA-6ww7-3frv-cqxh	high	<= 3.10.2
+omnidocbench	nltk	GHSA-72r2-7mfr-5xr9	medium	<= 3.9.3
+omnidocbench	nltk	GHSA-7mxv-7h3q-9324	high	<= 3.10.3
+omnidocbench	nltk	GHSA-7p94-766c-hgjp	critical	<= 3.9.2
+omnidocbench	nltk	GHSA-848c-c2cx-j7qx	high	< 3.9.3
+omnidocbench	nltk	GHSA-8846-p9w9-5frf	high	<= 3.10.3
+omnidocbench	nltk	GHSA-89p3-fcch-88ph	high	<= 3.10.3
+omnidocbench	nltk	GHSA-8fx7-8jr8-84rv	high	<= 3.10.3
+omnidocbench	nltk	GHSA-8mgp-746c-j5xp	high	<= 3.10.3
+omnidocbench	nltk	GHSA-8mpw-7fpc-4gqj	medium	<= 3.10.2
+omnidocbench	nltk	GHSA-97qj-x29f-37w7	high	<= 3.10.2
+omnidocbench	nltk	GHSA-9ffx-rrgx-mhgx	medium	<= 3.10.3
+omnidocbench	nltk	GHSA-9r6g-266r-89x4	high	< 3.9.4
+omnidocbench	nltk	GHSA-cc5r-64rf-75hg	high	<= 3.10.3
+omnidocbench	nltk	GHSA-cj8f-5fp3-6m88	medium	<= 3.10.3
+omnidocbench	nltk	GHSA-cw6x-m8jw-qmrh	medium	<= 3.10.2
+omnidocbench	nltk	GHSA-f2h2-f4fc-p978	medium	<= 3.10.3
+omnidocbench	nltk	GHSA-f794-5jv7-7672	medium	<= 3.10.2
+omnidocbench	nltk	GHSA-ff5c-cp5c-9wjf	medium	<= 3.10.2
+omnidocbench	nltk	GHSA-ffj6-66c4-86gw	medium	< 3.10.0
+omnidocbench	nltk	GHSA-ffr9-mgrr-wcvr	medium	>= 3.2.5, <= 3.10.3
+omnidocbench	nltk	GHSA-fg7f-2386-8897	high	<= 3.9.4
+omnidocbench	nltk	GHSA-gfwx-w7gr-fvh7	medium	<= 3.9.3
+omnidocbench	nltk	GHSA-gpwc-27cw-rh9r	medium	>= 3.6, <= 3.10.3
+omnidocbench	nltk	GHSA-h8wq-7xc4-p3qx	high	< 3.9.3
+omnidocbench	nltk	GHSA-j456-xh4h-cpf2	high	<= 3.10.3
+omnidocbench	nltk	GHSA-j8g8-j4j7-8j54	high	>= 3.6, <= 3.10.3
+omnidocbench	nltk	GHSA-jm6w-m3j8-898g	high	<= 3.9.3
+omnidocbench	nltk	GHSA-m42h-3232-vpv3	high	< 3.10.0
+omnidocbench	nltk	GHSA-m4rf-3fr8-xwx3	critical	<= 3.10.2
+omnidocbench	nltk	GHSA-p3m8-78j2-g5p3	high	<= 3.9.4
+omnidocbench	nltk	GHSA-p4gq-832x-fm9v	high	<= 3.9.4
+omnidocbench	nltk	GHSA-p4rw-rvv2-7xwr	high	<= 3.10.2
+omnidocbench	nltk	GHSA-pcm8-fqjx-rvx8	medium	>= 3.6.7, < 3.10.4
+omnidocbench	nltk	GHSA-q4c8-9gwf-255x	medium	<= 3.10.3
+omnidocbench	nltk	GHSA-qvv7-cg9c-w4x3	high	<= 3.9.4
+omnidocbench	nltk	GHSA-qx2g-xrx7-vfh8	high	< 3.10.1
+omnidocbench	nltk	GHSA-r53h-rw34-8h97	high	<= 3.10.3
+omnidocbench	nltk	GHSA-r6gq-whwq-mvg9	high	<= 3.9.3
+omnidocbench	nltk	GHSA-rf74-v2fm-23pw	medium	<= 3.9.3
+omnidocbench	nltk	GHSA-rh8m-wqhc-qmrf	high	<= 3.10.3
+omnidocbench	nltk	GHSA-rhp5-r9x4-f5g2	critical	<= 3.9.4
+omnidocbench	nltk	GHSA-rrv8-h7p8-rx55	high	<= 3.9.4
+omnidocbench	nltk	GHSA-v8f3-6phw-6mh9	high	<= 3.10.3
+omnidocbench	nltk	GHSA-vp2x-qp44-57v7	medium	<= 3.10.2
+omnidocbench	nltk	GHSA-w3pv-xfw4-ghr7	medium	<= 3.10.3
+omnidocbench	nltk	GHSA-w3v8-gmh9-3wv7	high	<= 3.10.2
+omnidocbench	nltk	GHSA-ww6m-cw3f-q94g	medium	<= 3.10.2
+omnidocbench	nltk	GHSA-x5ph-mj9p-rfr8	high	<= 3.9.4
+omnidocbench	nltk	GHSA-x99w-6fgc-pmfw	critical	<= 3.10.2
+omnidocbench	nltk	GHSA-xfcv-m889-fmqg	medium	<= 3.10.3
+omnidocbench	nltk	GHSA-xh95-f55m-82fw	high	<= 3.9.4
+omnidocbench	pillow	GHSA-24rc-8hj2-v98c	medium	>= 9.1.0, < 13.0.0
+omnidocbench	pillow	GHSA-45hq-cxwh-f6vc	high	< 12.3.0
+omnidocbench	pillow	GHSA-462x-pgg6-55fp	medium	>= 8.2.0, < 13.0.0
+omnidocbench	pillow	GHSA-4rm8-3hmm-39fg	medium	< 13.0.0
+omnidocbench	pillow	GHSA-5x8w-8jj5-q52h	critical	<= 12.3.0
+omnidocbench	pillow	GHSA-5x94-69rx-g8h2	high	< 12.3.0
+omnidocbench	pillow	GHSA-62p4-gmf7-7g93	high	< 12.3.0
+omnidocbench	pillow	GHSA-8v84-f9pq-wr9x	high	< 12.3.0
+omnidocbench	pillow	GHSA-9hw9-ch79-4vh6	high	< 12.3.0
+omnidocbench	pillow	GHSA-cfh3-3jmp-rvhc	high	>= 10.3.0, < 12.1.1
+omnidocbench	pillow	GHSA-fc9g-5qg7-mf45	medium	>= 9.2.0, < 13.0.0
+omnidocbench	pillow	GHSA-g842-9rc4-69pw	high	< 13.0.0
+omnidocbench	pillow	GHSA-gg2r-wvfm-q9rx	high	>= 4.1.0, < 13.0.0
+omnidocbench	pillow	GHSA-j4m9-6w36-pw47	high	>= 10.0.0, < 13.0.0
+omnidocbench	pillow	GHSA-p4wg-p73j-c528	high	>= 5.1.0, < 13.0.0
+omnidocbench	pillow	GHSA-phj9-mv4w-65pm	high	< 12.3.0
+omnidocbench	pillow	GHSA-pwv6-vv43-88gr	high	>= 10.3.0, < 12.2.0
+omnidocbench	pillow	GHSA-r73j-pqj5-w3x7	medium	>= 4.2.0, < 12.2.0
+omnidocbench	pillow	GHSA-rr9w-vmjp-9cg9	medium	<= 13.0.0
+omnidocbench	pillow	GHSA-vjc4-5qp5-m44j	high	>= 8.2.0, < 12.3.0
+omnidocbench	pillow	GHSA-whj4-6x5x-4v2j	high	>= 10.3.0, < 12.2.0
+omnidocbench	pillow	GHSA-wjx4-4jcj-g98j	medium	< 12.2.0
+omnidocbench	soupsieve	GHSA-2wc2-fm75-p42x	high	<= 2.8.3
+omnidocbench	soupsieve	GHSA-4j63-6c4x-wfg4	medium	<= 2.9.2
+omnidocbench	soupsieve	GHSA-6655-6qjp-jx7x	high	<= 2.10
+omnidocbench	soupsieve	GHSA-7g44-g9rc-x53w	medium	>= 0.4, <= 2.10
+omnidocbench	soupsieve	GHSA-836r-79rf-4m37	high	<= 2.8.3
+omnidocbench	soupsieve	GHSA-gjv8-xp57-g29c	medium	< 2.9.0
+omnidocbench	soupsieve	GHSA-j934-xhv5-fg8f	medium	< 2.9.0
+omnidocbench	soupsieve	GHSA-mmhr-3c5m-f64f	high	< 4.0.0
+omnidocbench	urllib3	GHSA-8988-9cw3-xx77	high	>= 1.26.0, < 2.8.0
+omnidocbench	urllib3	GHSA-gh4c-6fx4-qh6g	medium	>= 2.6.2, < 2.8.0
+omnidocbench	urllib3	GHSA-mf9v-mfxr-j63j	high	>= 2.6.0, < 2.7.0
+omnidocbench	urllib3	GHSA-qccp-gfcp-xxvc	high	>= 1.23, < 2.7.0
+omnidocbench	urllib3	GHSA-vxq7-64xx-v4gw	high	>= 1.10.3, < 2.8.0

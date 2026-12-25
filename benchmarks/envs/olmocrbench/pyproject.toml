@@ -17,6 +17,36 @@ package = false
 # after the pinned commit (2026-03-25), which keeps releases made since from
 # changing what it measures.
 exclude-newer = "2026-03-27T00:00:00Z"
+# The releases that fix an advisory are later: each is let in up to the day after
+# its own.
+exclude-newer-package = { anthropic = "2026-04-01T00:00:00Z", anyio = "2026-07-13T00:00:00Z", bleach = "2026-06-06T00:00:00Z", certifi = "2026-10-19T00:00:00Z", cryptography = "2026-08-01T00:00:00Z", filelock = "2026-11-23T00:00:00Z", fsspec = "2026-06-17T00:00:00Z", idna = "2026-05-13T00:00:00Z", lxml = "2026-04-19T00:00:00Z", mistune = "2026-07-23T00:00:00Z", msgpack = "2026-09-30T00:00:00Z", nbconvert = "2026-10-13T00:00:00Z", pillow = "2026-10-17T00:00:00Z", pyasn1 = "2026-10-28T00:00:00Z", pygments = "2026-03-30T00:00:00Z", pypdf = "2026-11-27T00:00:00Z", soupsieve = "2026-11-04T00:00:00Z", tornado = "2026-11-10T00:00:00Z", urllib3 = "2026-09-16T00:00:00Z", werkzeug = "2026-09-28T00:00:00Z" }
+# Versions fixed for published advisories (#164), each the lowest that fixes all
+# of its package's that have a fix. None of these changes what a test or the
+# interval gives; what is left, and why, is in docs/benchmarks.md.
+constraint-dependencies = [
+    "anthropic>=0.87.0",
+    "anyio>=4.14.2",
+    "bleach>=6.4.0",
+    "certifi>=2026.10.18",
+    "cryptography>=50.0.0",
+    "fsspec>=2026.6.0",
+    "idna>=3.15",
+    "lxml>=6.1.0",
+    "mistune>=3.3.4",
+    "msgpack>=1.2.3",
+    "nbconvert>=7.17.2",
+    "pillow>=13.0.0",
+    "pyasn1>=0.6.5",
+    "pygments>=2.20.0",
+    "pypdf>=7.2.0",
+    "soupsieve>=4.0.0",
+    "tornado>=6.6.1",
+    "urllib3>=2.8.0",
+    "werkzeug>=3.1.9",
+]
+# Over cached-path, which asks for filelock below 4 and which scoring does not
+# import.
+override-dependencies = ["filelock>=4.3.0"]
 
 # A root of its own, though it lies inside the repository's workspace.
 [tool.uv.workspace]
