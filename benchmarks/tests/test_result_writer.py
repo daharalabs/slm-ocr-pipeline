@@ -1,0 +1,279 @@
+"""The writer leaves no secret of a run in anything it writes."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from slm_ocr.pipeline.config import PipelineConfig
+from slm_ocr.pipeline.report import described
+from slm_ocr_bench.results import ResultFile, SecretFoundError, Secrets, Writer
+
+type Run = dict[str, Any]
+
+# Made up. The host of a Modal URL names the workspace.
+PROXY_VALUE = "planted-token-9f8e7d6c5b4a"
+PROXY_ID = "planted-id-0a1b2c3d4e5f"
+HOST = "someone--example-app-serve.modal.run"
+ENGINE_URL = f"https://{HOST}"
+HEADERS = {"Modal-Key": PROXY_ID, "Modal-Secret": PROXY_VALUE}
+SECRETS = Secrets(engine_url=ENGINE_URL, headers=HEADERS)
+PLANTED = (PROXY_VALUE, PROXY_ID, HOST, "Modal-Key", "Modal-Secret")
+
+
+def pipeline_config() -> PipelineConfig:
+    return PipelineConfig.model_validate(
+        {
+            "engine": {
+                "base_url": ENGINE_URL,
+                "model": "glm-ocr",
+                "headers": HEADERS,
+            },
+            "recognition": {"profile": "glm-ocr", "max_tokens": 4096},
+        }
+    )
+
+
+def result_of(document: Run) -> ResultFile:
+    return ResultFile.model_validate_json(json.dumps(document))
+
+
+def written_files(folder: Path) -> list[Path]:
+    return [path for path in folder.rglob("*") if path.is_file()]
+
+
+def assert_holds_nothing_planted(text: str) -> None:
+    for planted in PLANTED:
+        assert planted.casefold() not in text.casefold(), planted
+
+
+def test_a_run_with_a_token_and_the_engines_url_is_written_without_them(
+    accuracy_run: Run, tmp_path: Path
+) -> None:
+    # The configuration as the parse report holds it: it masks the headers'
+    # values, and names the headers and the URL.
+    accuracy_run["system"]["configuration"] = described(pipeline_config())
+    accuracy_run["benchmark"]["scorer"]["configuration"] = {
+        "quick_match": True,
+        "proxy": {"headers": HEADERS},
+        "steps": [{"api_url": ENGINE_URL, "api_key": PROXY_VALUE, "workers": 2}],
+    }
+    log = (
+        f"POST {ENGINE_URL}/v1/chat/completions\n"
+        f"modal-key: {PROXY_ID}\n"
+        f"MODAL-SECRET: {PROXY_VALUE}\n"
+        f"connecting to {HOST.upper()}:443\n"
+        "parsed one.png in 1.0 s\n"
+    )
+    writer = Writer(SECRETS)
+
+    path = writer.write_result(result_of(accuracy_run), tmp_path / "results")
+    writer.write_log(log, tmp_path / "run" / "engine.log")
+
+    assert_holds_nothing_planted(path.read_text(encoding="utf-8"))
+    logged = (tmp_path / "run" / "engine.log").read_text(encoding="utf-8")
+    assert_holds_nothing_planted(logged)
+    assert logged == (
+        "POST <redacted>/v1/chat/completions\n"
+        "<redacted>: <redacted>\n"
+        "<redacted>: <redacted>\n"
+        "connecting to <redacted>:443\n"
+        "parsed one.png in 1.0 s\n"
+    )
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert written["benchmark"]["scorer"]["configuration"] == {
+        "quick_match": True,
+        "steps": [{"workers": 2}],
+    }
+
+
+def test_only_keys_that_name_a_header_a_key_a_token_or_a_url_are_left_out(
+    accuracy_run: Run, tmp_path: Path
+) -> None:
+    configuration = described(pipeline_config())
+    accuracy_run["system"]["configuration"] = configuration
+
+    path = Writer(SECRETS).write_result(result_of(accuracy_run), tmp_path)
+
+    written = json.loads(path.read_text(encoding="utf-8"))["system"]["configuration"]
+    expected = json.loads(json.dumps(configuration))
+    del expected["engine"]["base_url"]
+    del expected["engine"]["headers"]
+    # The token limit and the layout model's "header" label are not secrets.
+    assert written == expected
+    assert written["recognition"]["max_tokens"] == 4096
+    assert "header" in written["layout"]["label_mappings"]
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "headers",
+        "extra_headers",
+        "auth_header",
+        "api_key",
+        "apiKey",
+        "proxyURLTemplate",
+        "HFToken",
+        "api-keys",
+        "hf_token",
+        "client_secret",
+        "password",
+        "Authorization",
+        "api_url",
+        "api_host",
+        "api_port",
+        "base_url",
+        "endpoint",
+    ],
+)
+def test_a_key_that_names_a_secret_is_left_out(
+    key: str, accuracy_run: Run, tmp_path: Path
+) -> None:
+    accuracy_run["system"]["configuration"] = {"nested": {key: "anything", "dpi": 200}}
+
+    path = Writer(Secrets()).write_result(result_of(accuracy_run), tmp_path)
+
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert written["system"]["configuration"] == {"nested": {"dpi": 200}}
+
+
+def _in_a_command(run: Run, secret: str) -> None:
+    run["run"]["commands"] = [f"slm-ocr-bench omnidocbench --header {secret}"]
+
+
+def _in_a_configuration_value(run: Run, secret: str) -> None:
+    run["system"]["configuration"] = {"note": f"sent {secret}"}
+
+
+def _in_a_metric_name(run: Run, secret: str) -> None:
+    run["pages"][0]["metrics"] = {secret: 1.0}
+
+
+def _in_a_page_name(run: Run, secret: str) -> None:
+    run["pages"][0]["name"] = secret
+
+
+def _in_a_failure_kind(run: Run, secret: str) -> None:
+    run["failures"]["retried"] = {f"refused by {secret}": 1}
+
+
+@pytest.mark.parametrize(
+    "plant",
+    [
+        _in_a_command,
+        _in_a_configuration_value,
+        _in_a_metric_name,
+        _in_a_page_name,
+        _in_a_failure_kind,
+    ],
+)
+@pytest.mark.parametrize("secret", [*PLANTED, ENGINE_URL, "MODAL-KEY"])
+def test_a_file_in_which_a_secret_would_appear_is_refused(
+    plant: Any, secret: str, accuracy_run: Run, tmp_path: Path
+) -> None:
+    plant(accuracy_run, secret)
+
+    with pytest.raises(SecretFoundError) as refused:
+        Writer(SECRETS).write_result(result_of(accuracy_run), tmp_path)
+
+    assert written_files(tmp_path) == []
+    assert_holds_nothing_planted(str(refused.value))
+
+
+def test_a_secret_as_a_name_in_a_configuration_is_refused(
+    accuracy_run: Run, tmp_path: Path
+) -> None:
+    # A name that says nothing of a secret, so it is not left out by its words.
+    accuracy_run["system"]["configuration"] = {"labels": {HOST: 1}}
+
+    with pytest.raises(SecretFoundError):
+        Writer(SECRETS).write_result(result_of(accuracy_run), tmp_path)
+
+    assert written_files(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("secrets", "secret"),
+    [
+        (Secrets(headers={"Authorization": "Bearer xxxxxxxxxxxx"}), "xxxxxxxxxxxx"),
+        (
+            Secrets(engine_url="https://user:hunter2-hunter2@engine.test"),
+            "hunter2-hunter2",
+        ),
+        (Secrets(engine_url="https://engine.test/v1?key=xxxxxxxxxxxx"), "xxxxxxxxxxxx"),
+        (Secrets(engine_url="http://10.1.2.3:8000/"), "10.1.2.3:8000"),
+        # A secret that JSON would write with escapes is still found.
+        (Secrets(headers={"X-Api": 'a"b\\c-secret'}), 'a"b\\c-secret'),
+    ],
+)
+def test_the_parts_of_a_secret_are_secrets(
+    secrets: Secrets, secret: str, accuracy_run: Run, tmp_path: Path
+) -> None:
+    accuracy_run["run"]["commands"] = [f"run {secret}"]
+
+    with pytest.raises(SecretFoundError):
+        Writer(secrets).write_result(result_of(accuracy_run), tmp_path)
+
+    Writer(secrets).write_log(f"got {secret}.", tmp_path / "log")
+    assert (tmp_path / "log").read_text(encoding="utf-8") == "got <redacted>."
+
+
+def test_no_secret_of_a_run_is_shown_by_the_objects_that_hold_it() -> None:
+    assert_holds_nothing_planted(repr(SECRETS))
+    assert_holds_nothing_planted(repr(Writer(SECRETS)))
+
+
+def test_empty_secrets_match_nothing(accuracy_run: Run, tmp_path: Path) -> None:
+    secrets = Secrets(engine_url="", headers={"X-Empty": ""})
+
+    Writer(secrets).write_result(result_of(accuracy_run), tmp_path)
+    Writer(secrets).write_log("unchanged", tmp_path / "log")
+
+    assert (tmp_path / "log").read_text(encoding="utf-8") == "unchanged"
+
+
+def test_a_figure_that_is_not_a_number_is_not_written(
+    accuracy_run: Run, tmp_path: Path
+) -> None:
+    result = result_of(accuracy_run)
+    result.system.configuration["threshold"] = float("nan")
+
+    with pytest.raises(ValueError, match="JSON"):
+        Writer(Secrets()).write_result(result, tmp_path)
+
+    assert written_files(tmp_path) == []
+
+
+def test_a_secret_that_would_appear_as_a_number_is_refused(
+    accuracy_run: Run, tmp_path: Path
+) -> None:
+    accuracy_run["pages"][0]["metrics"] = {"teds": 987654321}
+
+    with pytest.raises(SecretFoundError):
+        Writer(Secrets(headers={"X-Pin": "987654321"})).write_result(
+            result_of(accuracy_run), tmp_path
+        )
+
+    assert written_files(tmp_path) == []
+
+
+def test_a_single_label_host_is_not_a_secret_on_its_own(
+    accuracy_run: Run, tmp_path: Path
+) -> None:
+    # A host such as a compose service's name is also the engine's own name.
+    secrets = Secrets(engine_url="http://vllm:8000")
+
+    Writer(secrets).write_result(result_of(accuracy_run), tmp_path)
+    Writer(secrets).write_log("vllm at http://vllm:8000/v1", tmp_path / "log")
+
+    assert (tmp_path / "log").read_text(encoding="utf-8") == "vllm at <redacted>/v1"
+
+
+def test_a_url_without_a_scheme_still_gives_its_host(tmp_path: Path) -> None:
+    Writer(Secrets(engine_url="engine.example.test:8000")).write_log(
+        "resolving engine.example.test", tmp_path / "log"
+    )
+
+    assert (tmp_path / "log").read_text(encoding="utf-8") == "resolving <redacted>"

@@ -42,7 +42,12 @@ TAPES = ASSETS / "tapes"
 EXAMPLE = ROOT / "contracts" / "examples" / "valid" / "two-stage-pdf.json"
 
 # Documents whose relative links and images --check resolves.
-LINKED_DOCUMENTS = ("README.md", "CONTRIBUTING.md", "docs/assets/README.md")
+LINKED_DOCUMENTS = (
+    "README.md",
+    "CONTRIBUTING.md",
+    "docs/assets/README.md",
+    "results/README.md",
+)
 
 SERIF = "'Iowan Old Style','Palatino Linotype',Palatino,'Book Antiqua',Georgia,serif"
 SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif"
@@ -567,10 +572,6 @@ def load_sources() -> Sources:
     placed += [n for track in tracks for n in track.milestones]
     if sorted(placed) != milestone_numbers:
         raise BuildError("showcase.toml [tracks]: each milestone must appear once")
-    for track in tracks:
-        if sum(status[n]["status"] == "current" for n in track.milestones) > 1:
-            raise BuildError(f"showcase.toml: {track.name} has two current milestones")
-
     titles: dict[str, str] = data["defects"]
     fixed_by: dict[str, list[int]] = {}
     for m in milestones:
@@ -801,17 +802,18 @@ def hero(sources: Sources, p: Palette) -> Figure:
         x += w + 10
     pulse = f.keyframes("0%,100%{opacity:1}50%{opacity:.25}")
     f.css.append(f".pulse{{animation:{pulse} 2.4s ease-in-out infinite}}")
+    released = f"{sources.releases[-1]} released"
+    status = released
+    if sources.current:
+        status += " · current: "
+        status += " · ".join(f"{m.number}, {m.name}" for m in sources.current)
+    # The line ends before the drawing of the page: too many names become numbers.
+    if 60 + width_of(status, 16) > 712:
+        numbers_ = listed([str(m.number) for m in sources.current])
+        status = f"{released} · current: milestones {numbers_}"
     f.add(
         f'<circle cx="46" cy="393" r="5" fill="{p.accent}" class="pulse"/>',
-        text(
-            60,
-            398,
-            f"{sources.releases[-1]} released"
-            + (" · current: " if sources.current else "")
-            + " · ".join(f"{m.number}, {m.name}" for m in sources.current),
-            "sans muted",
-            extra='font-size="16"',
-        ),
+        text(60, 398, status, "sans muted", extra='font-size="16"'),
     )
 
     # The page, its regions, the scan and the output.
@@ -1924,7 +1926,7 @@ def current_words(sources: Sources) -> str:
         return "No milestone is current."
     if len(names) == 1:
         return f"Milestone {names[0]}, is current."
-    return f"Current: milestone {', and milestone '.join(names)}."
+    return f"Current: {each_listed([f'milestone {name}' for name in names])}."
 
 
 def track_map(f: Figure, sources: Sources) -> None:
@@ -2017,6 +2019,11 @@ def milestones(sources: Sources, p: Palette) -> Figure:
     )
     real_gpu = listed([str(m.number) for m in ms if m.real_gpu])
     shipped = f"{len(done)} of {len(ms)} milestones shipped"
+    closing = " Each milestone ends with a tagged release."
+    status_line = current_words(sources) + closing
+    if 40 + width_of(status_line, 16.5) > WIDTH - 40:
+        numbers_ = listed([str(m.number) for m in sources.current])
+        status_line = f"Current: milestones {numbers_}.{closing}"
     f = Figure(
         p,
         WIDTH,
@@ -2031,13 +2038,7 @@ def milestones(sources: Sources, p: Palette) -> Figure:
     kicker(f, f"Fig. 5 · Status by milestone · as of {sources.as_of}")
     f.add(
         text(38, 126, shipped, "serif ink", extra='font-size="44" font-weight="600"'),
-        text(
-            40,
-            160,
-            f"{current_words(sources)} Each milestone ends with a tagged release.",
-            "sans muted",
-            extra='font-size="16.5"',
-        ),
+        text(40, 160, status_line, "sans muted", extra='font-size="16.5"'),
     )
     track_map(f, sources)
     col_w = (WIDTH - 80 - 40) / 2
@@ -2613,6 +2614,21 @@ THEMED: dict[str, Callable[[Sources, Palette], Figure]] = {
 # The text the README repeats from the figures and their sources
 
 
+def each_listed(items: Sequence[str]) -> str:
+    """Items that hold commas of their own, as English lists them."""
+    if len(items) < 2:
+        return "".join(items)
+    return f"{', '.join(items[:-1])}, and {items[-1]}"
+
+
+def on_track(sources: Sources, number: int) -> str:
+    """Such as " (track B)"; nothing for a milestone on neither track."""
+    for track in sources.tracks:
+        if number in track.milestones:
+            return f" ({track.name[0].lower()}{track.name[1:]})"
+    return ""
+
+
 def status_block(sources: Sources) -> str:
     done = sources.done
     noun, verb = ("Milestone", "is") if len(done) == 1 else ("Milestones", "are")
@@ -2620,12 +2636,16 @@ def status_block(sources: Sources) -> str:
         f"{noun} {numbered([m.number for m in done])} {verb} released "
         f"({', '.join(f'`{release}`' for release in sources.releases)})"
     )
-    names = [f"{m.number}, {m.name}" for m in sources.current]
+    current = sources.current
     now = ""
-    if len(names) == 1:
-        now = f"; milestone {names[0]}, is current"
-    elif names:
-        now = f"; milestones {', and '.join(names)}, are current, one on each track"
+    if len(current) == 1:
+        now = f"; milestone {current[0].number}, {current[0].name}, is current"
+    elif current:
+        named = [
+            f"milestone {m.number}, {m.name}{on_track(sources, m.number)}"
+            for m in current
+        ]
+        now = f"; {each_listed(named)}, are current"
     return f"> **Where it stands, {sources.as_of}.** {released}{now}."
 
 
