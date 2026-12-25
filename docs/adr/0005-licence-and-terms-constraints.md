@@ -79,7 +79,7 @@ The rule above stands, with one further allowance, proposed in the [milestone 5 
 
 ## Amendment, 2026-12-25: the gateway's images
 
-The rule above stands, and the list of infrastructure images in the amendment of 2026-12-25 gains two, proposed in the [milestone 12 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-12-gateway.md) (C131, owner question 2). Each is allowed on that amendment's terms: pulled from its publisher at a pinned digest, used unmodified and never redistributed by the project, with its notable contents recorded in `NOTICE`.
+The rule above stands. The named infrastructure images of the amendment on infrastructure images, above, gain two, proposed in the [milestone 12 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-12-gateway.md) (C131, owner question 2). Each is allowed on the terms of the amendment on infrastructure images: pulled from its publisher at a pinned digest, used unmodified and never redistributed by the project, with its notable contents recorded in `NOTICE`.
 
 - Envoy Gateway's image, `envoyproxy/gateway` (Apache-2.0), which runs the gateway's controller, its certificate job and the proxies' shutdown manager. It is built on Google's distroless `base-nossl` image, which carries the GNU C library (LGPL-2.1).
 - Envoy's distroless image, `envoyproxy/envoy` (Apache-2.0), which runs the proxies. It is built on distroless `base-nossl-debian13`, which carries the GNU C library too.
