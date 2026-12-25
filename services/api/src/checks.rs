@@ -175,8 +175,8 @@ pub struct Checker {
     time_limit: Duration,
     address_space: u64,
     slots: Arc<Semaphore>,
-    /// Where its checks are counted: nowhere that is read, unless given.
-    metrics: Metrics,
+    /// Where its checks are counted, if anywhere.
+    metrics: Option<Metrics>,
 }
 
 impl Checker {
@@ -189,13 +189,13 @@ impl Checker {
             time_limit: config.check_timeout,
             address_space: ADDRESS_SPACE,
             slots: Arc::new(Semaphore::new(config.max_checks)),
-            metrics: Metrics::new(),
+            metrics: None,
         }
     }
 
     /// The same checker, whose checks `metrics` counts.
     pub(crate) fn counted_by(mut self, metrics: Metrics) -> Self {
-        self.metrics = metrics;
+        self.metrics = Some(metrics);
         self
     }
 
@@ -222,9 +222,11 @@ impl Checker {
     /// there until the check's end.
     pub async fn check(&self, document: &[u8]) -> Result<Verdict, CheckError> {
         let _slot = self.slots.acquire().await.expect("never closed");
-        let checking = self.metrics.checking();
+        let checking = self.metrics.as_ref().map(Metrics::checking);
         let check = self.run(document).await;
-        checking.ended(&check);
+        if let Some(checking) = checking {
+            checking.ended(&check);
+        }
         check
     }
 
