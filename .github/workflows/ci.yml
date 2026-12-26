@@ -395,6 +395,26 @@ jobs:
       - name: just bench-envs
         run: just bench-envs
 
+      # The browser olmOCR-bench's math tests render in, which one of the
+      # scorer's tests needs: cached by the lock that fixes its build, and saved
+      # from main only.
+      - name: Restore the math tests' browser
+        id: browser
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('benchmarks/envs/olmocrbench/uv.lock') }}
+
+      - name: just bench-chromium
+        run: just bench-chromium
+
+      - name: Save the math tests' browser
+        if: github.ref == 'refs/heads/main' && steps.browser.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.browser.outputs.cache-primary-key }}
+
       # The Python job's cache of the weights, which it alone saves.
       - name: Name the weights cache after the revision and the checksums
         id: weights-key

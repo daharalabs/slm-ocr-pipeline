@@ -5,7 +5,9 @@ image of C115 with the scorer's code and this file mounted. It imports nothing o
 the repository, and the repository imports nothing of the scorer.
 
     driver.py score --ground-truth F --predictions DIR --work DIR --output F
-    driver.py stage DIR     copy the installed scorer and this file into DIR
+    driver.py stage DIR --output F
+                            copy the installed scorer and this file into DIR,
+                            and write the scorer's commit to F
 
 ``score`` writes the configuration, runs the scorer's own entry point (what
 ``pdf_validation.py`` calls) in ``--work``, and reads what it wrote. With
@@ -349,7 +351,8 @@ def score(arguments: argparse.Namespace) -> None:
 
 def stage(arguments: argparse.Namespace) -> None:
     """Copy the installed scorer's package and this file into ``directory``, to
-    mount into the image of C115."""
+    mount into the image of C115, and write the scorer's commit to a file, so
+    that nothing the scorer prints is taken for it."""
     directory: Path = arguments.directory
     scorer: Any = importlib.import_module("src")
     shutil.copytree(
@@ -358,7 +361,7 @@ def stage(arguments: argparse.Namespace) -> None:
         ignore=shutil.ignore_patterns("__pycache__"),
     )
     shutil.copyfile(__file__, directory / "driver.py")
-    print(_commit())
+    arguments.output.write_text(f"{_commit()}\n", encoding="utf-8")
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -366,6 +369,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     commands = parser.add_subparsers(required=True)
     staged = commands.add_parser("stage")
     staged.add_argument("directory", type=Path)
+    staged.add_argument("--output", type=Path, required=True)
     staged.set_defaults(run=stage)
     scored = commands.add_parser("score")
     scored.add_argument("--ground-truth", type=Path, required=True)

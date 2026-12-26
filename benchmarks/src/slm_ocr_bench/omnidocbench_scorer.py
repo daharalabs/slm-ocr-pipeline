@@ -210,8 +210,14 @@ class ImageScorer:
         output.mkdir(parents=True, exist_ok=True)
         log = work / "scorer.log"
         # The pinned scorer's code, from its environment, and our driver.
-        written = self._environment.driver(["stage", str(code)], log)
-        _checked_commit(written.strip().rpartition("\n")[2])
+        staged = work / "commit.txt"
+        staged.unlink(missing_ok=True)
+        self._environment.driver(["stage", str(code), "--output", str(staged)], log)
+        try:
+            commit = staged.read_text("utf-8").strip()
+        except OSError as error:
+            raise ScoringError(f"the scorer wrote no commit: {error}") from error
+        _checked_commit(commit)
         self._environment.docker(
             [
                 "run",
