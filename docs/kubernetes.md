@@ -1,6 +1,6 @@
 # The Kubernetes target
 
-The Kubernetes **target** is the Rust [API](api.md), the [worker](worker.md), an **engine** and the [job store](job-store.md), deployed with Kustomize from [`deploy/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/): on a [kind](https://kind.sigs.k8s.io) cluster here and in CI, with a **simulator** as its engine and fake GPUs, and in a production shape that is checked but not applied. The [milestone 9 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-09-kubernetes.md) sets out how it is deployed and scaled. In place are [the two images](#the-images) the project builds, the cluster, its platform, the [job store](#the-job-store) on it, [the API, the worker and the engine](#the-workloads), [their autoscaling](#scaling) from zero, [default-deny network policies](#network-policies) and, in front of the API, [the gateway](#the-gateway) with TLS; scraping and more than one engine follow in that milestone. Terms in **bold** are defined in [`GLOSSARY.md`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/GLOSSARY.md).
+The Kubernetes **target** is the Rust [API](api.md), the [worker](worker.md), an **engine** and the [job store](job-store.md), deployed with Kustomize from [`deploy/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/): on a [kind](https://kind.sigs.k8s.io) cluster here and in CI, with a **simulator** as its engine and fake GPUs, and in a production shape that is checked but not applied. The [milestone 9 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-09-kubernetes.md) sets out how it is deployed and scaled. In place are [the two images](#the-images) the project builds, the cluster, its platform, the [job store](#the-job-store) on it, [the API, the worker and the engine](#the-workloads), [their autoscaling](#scaling) from zero, [default-deny network policies](#network-policies) and, in front of the API, [the gateway](#the-gateway) with TLS and [API keys](#api-keys); scraping and more than one engine follow in that milestone. Terms in **bold** are defined in [`GLOSSARY.md`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/GLOSSARY.md).
 
 | Path | What it holds |
 |---|---|
@@ -57,7 +57,7 @@ It needs Docker, with about 8 GiB of memory for its virtual machine on a Mac; `j
 
 ```sh
 just kind-up        # the local registry, the cluster, its fake GPUs and its platform
-just kind-secrets   # the job store's passwords and users and the gateway's certificate, in files git ignores
+just kind-secrets   # the job store's passwords and users, and the gateway's certificate and test keys, in files git ignores
 just kind-deploy    # build the images, load them and apply the kind overlay
 just kind-test      # the tests on kind, which change the job store
 just kind-down      # delete the cluster; --all deletes the registry too
@@ -72,12 +72,13 @@ kubectl port-forward --namespace slm-ocr service/api 8080:8080   # in one termin
 curl -F document=@contracts/examples/documents/two-page-text.pdf http://127.0.0.1:8080/v1/jobs
 ```
 
-or through [the gateway](#the-gateway), over TLS:
+or through [the gateway](#the-gateway), over TLS and with an [API key](#api-keys):
 
 ```sh
 kubectl port-forward --namespace envoy-gateway-system "$(kubectl get service --namespace envoy-gateway-system \
   --selector=gateway.envoyproxy.io/owning-gateway-name=slm-ocr --output name)" 8443:443   # in one terminal
 curl --cacert deploy/kubernetes/overlays/kind/secrets/gateway-ca.crt \
+  -H "Authorization: Bearer $(cat deploy/kubernetes/overlays/kind/secrets/contract.api-key)" \
   -F document=@contracts/examples/documents/two-page-text.pdf https://localhost:8443/v1/jobs
 ```
 
@@ -182,13 +183,14 @@ Everything in the namespace is closed by default: a policy denies all ingress an
 
 ## The gateway
 
-[Envoy Gateway](https://gateway.envoyproxy.io) v1.10.1 stands in front of the API: its proxy terminates TLS and passes the contract's jobs on to the Service `api`. It is configured with the [Gateway API](https://gateway-api.sigs.k8s.io)'s resources and Envoy Gateway's own, in [`base/gateway/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/base/gateway/); the [milestone 12 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-12-gateway.md) (C131 to C137) sets out what it does. API keys and rate limits, and the narrowing of the API's network policy to the gateway, are later tasks of that milestone: until then the gateway asks no key, and the API still takes connections from any pod.
+[Envoy Gateway](https://gateway.envoyproxy.io) v1.10.1 stands in front of the API: its proxy terminates TLS and passes the contract's jobs on to the Service `api`. It is configured with the [Gateway API](https://gateway-api.sigs.k8s.io)'s resources and Envoy Gateway's own, in [`base/gateway/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/base/gateway/); the [milestone 12 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-12-gateway.md) (C131 to C137) sets out what it does. Every route on it needs an [API key](#api-keys). Rate limits, and the narrowing of the API's network policy to the gateway, are later tasks of that milestone: until then the gateway limits no client, and the API still takes connections from any pod in the cluster, which reaches it with no key.
 
 | Object | Name | What it says |
 |---|---|---|
 | `GatewayClass` | `slm-ocr` | Envoy Gateway's controller serves its gateways |
 | `Gateway` | `slm-ocr` | One HTTPS listener on 443 with the certificate of the Secret `gateway-tls`; no plain-HTTP listener |
-| `EnvoyProxy` | `slm-ocr` | The proxies: their image by digest, the CPU pool, a read-only root; kind 1 replica, production 2; a `ClusterIP` Service, which in production becomes a `LoadBalancer` when 12.3 adds API keys |
+| `EnvoyProxy` | `slm-ocr` | The proxies: their image by digest, the CPU pool, a read-only root, an access log without query strings; kind 1 replica with a `ClusterIP` Service, production 2 behind a `LoadBalancer` |
+| `SecurityPolicy` | `slm-ocr` | On the `Gateway`: every route needs an [API key](#api-keys) |
 | `HTTPRoute` | `api` | The path prefix `/v1/jobs` to the Service `api`, port 8080, with a timeout of 90 s |
 | `ClientTrafficPolicy` | `slm-ocr` | TLS 1.2 at least |
 
@@ -219,7 +221,47 @@ A test renders each overlay and fails if the timeout is not above the 55 s as it
 
 **On kind**, `just kind-secrets` makes a certificate authority and a server certificate, ECDSA P-256 and valid for 90 days, for `localhost`, `127.0.0.1` and `api.slm-ocr.test` (`.test` is reserved, RFC 6761), in [`overlays/kind/secrets/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/overlays/kind/secrets/): the overlay makes the Secret `gateway-tls` from them, and `gateway-ca.crt` is what a client trusts. The authority's key is not kept. Running it again keeps the certificate until 30 days before it expires. The [contract suite](contract.md) trusts the authority through `SSL_CERT_FILE`, which its HTTP client, HTTPX, reads; `curl` takes `--cacert`.
 
-**In production**, the operator installs Envoy Gateway v1.10, as KEDA is installed, and provides the Secret `gateway-tls` in `slm-ocr`, of type `kubernetes.io/tls`, from [cert-manager](https://cert-manager.io) or otherwise: the manifests only name it. The proxies' Service is `ClusterIP`, reached from inside the cluster alone, **until task 12.3 adds API keys, which makes it a `LoadBalancer`**: the API is never published without a key. The kind cluster installs no cert-manager, which would add images and custom resources for one certificate.
+**In production**, the operator installs Envoy Gateway v1.10, as KEDA is installed, and provides the Secret `gateway-tls` in `slm-ocr`, of type `kubernetes.io/tls`, from [cert-manager](https://cert-manager.io) or otherwise: the manifests only name it. The proxies' Service is a `LoadBalancer`; every route through it needs an [API key](#api-keys), so the operator also creates the keys' Secret. The kind cluster installs no cert-manager, which would add images and custom resources for one certificate.
+
+### API keys
+
+A [`SecurityPolicy`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/base/gateway/securitypolicy.yaml) with `apiKeyAuth` on the `Gateway` asks every call on every route for a key, which a client sends as `Authorization: Bearer <key>`. A call with no key, a wrong or deleted one, or one anywhere else, such as in a query parameter or under another header, is answered 401 by the gateway and never reaches the API. The gateway takes the `Authorization` header out of the request it passes on, and sends the client's ID in `x-slm-ocr-client`, replacing any value the client sent.
+
+**Add no other policy without the same keys.** Envoy Gateway does not merge policies: a `SecurityPolicy` on a route, a rule or a listener takes the place of the `Gateway`'s there, so one added for CORS alone, say, would serve that route with no key. A test renders each overlay and fails on any other `SecurityPolicy` without the same `apiKeyAuth`, and on a route attached to anything but this `Gateway`. It cannot see what a cluster's operator adds by other means: give such a policy the same `apiKeyAuth`.
+
+**Issued.** A key is `slmocr_` followed by 32 random bytes in base64url, 43 characters:
+
+```sh
+uv run --locked --directory deploy python -m slm_kube keys new <client>
+```
+
+It prints the key alone, with no newline. The client ID is letters, digits, `.`, `_` and `-`. The prefix lets the repository's [`.gitleaks.toml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/.gitleaks.toml) find a key committed by mistake, which the hooks of `just hooks` check for.
+
+**Stored.** In the Secret `gateway-api-keys` in `slm-ocr`, one entry per client ID, with the key as its value: `apiKeyAuth` keeps keys as they are, not hashed. [Encrypt Secrets at rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/), and limit who can read them in `slm-ocr`; [the gateway's controller can](#its-install). Envoy holds the keys in its configuration, marked sensitive, so its configuration dump shows them redacted.
+
+On kind, `just kind-secrets` writes keys for the clients `contract`, `mcp` and `limit-test` into `overlays/kind/secrets/<client>.api-key`, which git ignores, and the overlay makes the Secret from them; running it again keeps them. In production the operator creates the Secret, from `deploy/`:
+
+```sh
+umask 077
+uv run --locked python -m slm_kube keys new partner > partner.api-key
+kubectl create secret generic gateway-api-keys --namespace slm-ocr --from-file=partner=partner.api-key
+```
+
+**Rotated and revoked.** Add the client's new key under a new client ID, give it to the client, then delete the old entry. Both keys are taken in between, so the client is never without one:
+
+```sh
+uv run --locked python -m slm_kube keys new partner.2027-01 > partner.api-key
+printf '{"stringData":{"partner.2027-01":"%s"}}' "$(cat partner.api-key)" |
+  kubectl patch secret gateway-api-keys --namespace slm-ocr --type=merge --patch-file=/dev/stdin
+# once the client uses it:
+kubectl patch secret gateway-api-keys --namespace slm-ocr --type=merge --patch='{"data":{"partner":null}}'
+```
+
+The patch is read from standard input so that the key is in no process's arguments. Deleting a client's entry revokes its key. The gateway takes up a change to the Secret by itself, with no pod restarted.
+
+**A Secret the gateway cannot use closes it.** If `gateway-api-keys` is missing, or two client IDs hold the same key, the gateway answers **every** call 500 and passes none on. It is never open for want of keys.
+
+**Never logged.** The API never gets the key. The proxy's access log records no request header but the user agent, `X-Forwarded-For`, `X-Request-Id` and the authority, and writes the path without its query (Envoy's `%PATH(NQ)%`), so that a key sent in the query by mistake is not written; a test on kind looks for one in the logs of the proxy, the controller and the API, and in the proxy's configuration dump. A key that a client puts in the path itself, or in one of those headers, would be written. Keep the proxy's log level at its default: at `debug`, Envoy logs each request's headers, `Authorization` among them.
 
 ## Scaling
 
