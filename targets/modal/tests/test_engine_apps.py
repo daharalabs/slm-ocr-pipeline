@@ -53,6 +53,17 @@ class Built:
         ]
 
 
+def settings(handle: Any) -> Any:
+    """What Modal holds of a built function, its ``FunctionInfo``. Not by
+    ``handle.info()``: that starts the client's event-loop thread, which lives on
+    and keeps coverage tracing in later tests that pause it."""
+    held = cast("dict[str, Any]", vars(handle))
+    implementation: Any = next(
+        value for name, value in held.items() if name.startswith("_sync_original")
+    )
+    return implementation._function_info
+
+
 def build(spec: EngineSpec, monkeypatch: pytest.MonkeyPatch) -> Built:
     """``spec``'s app, built, with what each call to Modal was given."""
     built = Built()
@@ -123,7 +134,7 @@ def test_every_function_has_the_gpu_and_the_limits_of_c54(
 ) -> None:
     built = build(spec, monkeypatch)
 
-    info = built.handles[0].info()
+    info = settings(built.handles[0])
     assert info.gpus == [("L4", 1)]
     assert built.functions[0]["gpu"] == "L4"
     assert info.cpu == (4, 4)
@@ -152,7 +163,7 @@ def test_every_engine_is_behind_proxy_authentication(
     assert built.web_servers == [
         (8000, {"startup_timeout": 1200, "requires_proxy_auth": True})
     ]
-    info = built.handles[0].info()
+    info = settings(built.handles[0])
     assert info.web_info is not None
     assert not info.web_info.unauthenticated
     assert info.concurrency_info.max_inputs == 64
@@ -163,7 +174,7 @@ def test_the_weights_are_mounted_read_only_beside_the_compile_cache(
 ) -> None:
     built = build(spec, monkeypatch)
 
-    mounts = built.handles[0].info().volumes
+    mounts = settings(built.handles[0]).volumes
     assert {
         path: (volume.name, volume.read_only) for path, volume in mounts.items()
     } == {
