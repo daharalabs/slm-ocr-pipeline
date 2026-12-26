@@ -350,7 +350,8 @@ class Sdk:
         return _checked(answer, made)
 
     def parse(self, pages: Path, output: Path) -> Completed:
-        """The SDK's own batch command over the images of ``pages`` (C119)."""
+        """The SDK's own batch command over the images or PDFs of ``pages``
+        (C119)."""
         return self._uv(
             [
                 "glmocr",
