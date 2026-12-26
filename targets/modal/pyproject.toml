@@ -14,7 +14,14 @@ dependencies = [
     "modal>=1.7.1,<1.8",
     # The ledger's format.
     "pydantic>=2.14.4",
+    # The multipart parser of a submission.
+    "python-multipart>=0.0.37",
     "slm-ocr",
+    # The JSON logs the worker writes.
+    "slm-ocr-worker",
+    # The Modal target's application, and the server it runs under here.
+    "starlette>=1.11.2",
+    "uvicorn>=0.58.0",
 ]
 classifiers = [
   "Private :: Do Not Upload",
@@ -26,3 +33,4 @@ build-backend = "uv_build"
 
 [tool.uv.sources]
 slm-ocr = { workspace = true }
+slm-ocr-worker = { workspace = true }

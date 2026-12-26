@@ -103,12 +103,16 @@ The stream of the job store that keeps one entry for each job a worker gave up o
 _Avoid_: dead-letter queue, DLQ
 
 **Checker**:
-The program that judges one document and exits, run by the Kubernetes target's API in a process of its own.
+The program that judges one document and exits, run in a process of its own by the Kubernetes target's API and by the Modal target's application.
 _Avoid_: validator, parser, scanner
 
 **Stand-in worker**:
 A worker stand-in that moves a job through its life by the job store's layout, without parsing the document.
 _Avoid_: mock worker, fake worker, stub
+
+**Stand-in delivery**:
+A delivery on the Modal target that moves a job through its life itself, without calling a function or parsing the document.
+_Avoid_: mock delivery, fake delivery, stub
 
 **Session**:
 One run of an app on Modal by the launcher, from when it is asked to start until it is stopped.
