@@ -1,6 +1,6 @@
 # The Kubernetes target
 
-The Kubernetes **target** is the Rust [API](api.md), the [worker](worker.md), an **engine** and the [job store](job-store.md), deployed with Kustomize from [`deploy/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/): on a [kind](https://kind.sigs.k8s.io) cluster here and in CI, with a **simulator** as its engine and fake GPUs, and in a production shape that is checked but not applied. The [milestone 9 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-09-kubernetes.md) sets out how it is deployed and scaled. In place are [the two images](#the-images) the project builds, the cluster, its platform, the [job store](#the-job-store) on it, [the API, the worker and the engine](#the-workloads), [their autoscaling](#scaling) from zero, [shown from zero and back](#from-zero-and-back), [default-deny network policies](#network-policies), [the scraping of their metrics](#scraping) and [the dashboards](#dashboards). Terms in **bold** are defined in [`GLOSSARY.md`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/GLOSSARY.md).
+The Kubernetes **target** is the Rust [API](api.md), the [worker](worker.md), an **engine** and the [job store](job-store.md), deployed with Kustomize from [`deploy/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/): on a [kind](https://kind.sigs.k8s.io) cluster here and in CI, with a **simulator** as its engine and fake GPUs, and in a production shape that is checked but not applied. The [milestone 9 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-09-kubernetes.md) sets out how it is deployed and scaled. In place are [the two images](#the-images) the project builds, the cluster, its platform, the [job store](#the-job-store) on it, [the API, the worker and the engine](#the-workloads), [their autoscaling](#scaling) from zero, [the exit evidence](#from-zero-and-back) of it, [default-deny network policies](#network-policies), [the scraping of their metrics](#scraping) and [the dashboards](#dashboards). Terms in **bold** are defined in [`GLOSSARY.md`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/GLOSSARY.md).
 
 | Path | What it holds |
 |---|---|
@@ -240,7 +240,7 @@ kubectl annotate --namespace slm-ocr scaledobject/worker autoscaling.keda.sh/pau
 
 The exit evidence of the [milestone plan](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/02-milestones.md): on kind, with [the simulator](simulator.md) as the engine and fake GPUs, an idle cluster takes jobs, scales up, finishes every one and scales back to none. [`test_kind_exit.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/tests/test_kind_exit.py) shows it, with KEDA scaling and nothing set by hand unless said:
 
-1. **From none to many and back.** With no worker and no engine, six documents of four pages are submitted. The workers go from 0 to 2 and back to 0, and the engine from 0 to at least 1 and at most 2, the GPUs the overlay declares, and back to 0. Every job ends `succeeded` with a result that [the contract](contract.md) accepts, each finished once. Afterwards the job stream is empty, nothing is pending and the dead-letter stream is empty. The test samples both Deployments' replicas every 2 s.
+1. **From none to many and back.** With no worker and no engine, six documents of four pages are submitted, to an engine that the kind overlay slows to answer after 1.5 s. The workers go from 0 to 2 and back to 0, and the engine from 0 to at least 1 and at most 2, the GPUs the overlay declares, and back to 0. Every job ends `succeeded` with a result that [the contract](contract.md) accepts, each finished once. Afterwards the job stream is empty, nothing is pending and the dead-letter stream is empty. The test samples both Deployments' replicas every 2 s.
 2. **A busy worker removed by a scale-down.** Two workers each hold a job, and the longer job's pod is given `controller.kubernetes.io/pod-deletion-cost: "-1000"`. When the other job ends, KEDA's HPA asks for one worker and the busy one is removed. It hands its job back after `WORKER_SHUTDOWN_TIMEOUT` (5 s on kind), its metrics counting one hand-back, and the worker left finishes it, with no delivery counted twice. To set the two jobs' times, the test holds the engine at one replica, sets its time to answer to 4 s through its admin endpoint, and pauses the workers' scaling only while it gives each worker its job.
 3. **A worker killed holding the last job.** KEDA keeps a worker, which takes the job back after `WORKER_CLAIM_IDLE` and finishes it; the workers go to none only after that.
 
@@ -252,7 +252,19 @@ Run it on the cluster of [Running it](#running-it), after `just kind-deploy`:
 SLM_OCR_REQUIRE_KIND=1 uv run --locked pytest deploy/tests/test_kind_exit.py --no-cov -rP
 ```
 
-<!-- TODO(#148): the timeline measured on CI's runner, with its run, goes here. -->
+**Measured** on one run, at commit `faa8c69`: the `kubernetes (scaling)` job of [run 51915778190](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51915778190/job/160511241470), on GitHub's `ubuntu-24.04` runner (4 CPUs, 15.6 GiB, Docker 28.0.4), with kind v0.33.0 (Kubernetes v1.37.0), KEDA 2.21.2, Valkey 9.2.2 and the simulator v1.1.0 answering after 1.5 s. The job ran `just kind-up`, built the two images, then ran `just kind-secrets`, `just kind-deploy` and `just kind-test`, with `PYTEST_ADDOPTS='--verbose -rP -k "test_kind_exit or test_kind_scaling or test_kind_monitoring"'`. From none to many and back:
+
+| Seconds after the first submission | |
+|---|---:|
+| A ready engine | 2.5 |
+| A ready worker | 6.9 |
+| 2 workers, the most, asked for | 6.9 |
+| 2 engines, the most, asked for | 22.6 |
+| Every job ended | 86.7 |
+| No worker again | 115.9 |
+| No engine again | 115.9 |
+
+Each but "every job ended" is the first sample that showed it, the replicas being sampled every 2 s. The six jobs ran on 2 workers, both ready at once, and a scale-down handed 1 job back. In the second case, the busy worker was told to stop 12.2 s after the other job ended, with its own job still running. In the third, the job ended 80 s after its worker was killed.
 
 ## Scraping
 
@@ -405,7 +417,7 @@ Every digest is that of the multi-platform index, so it names the same image on 
 
 ## In CI
 
-The `kubernetes` job of [`ci.yml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/.github/workflows/ci.yml), which `ci-ok` requires, runs `just kind-up`, builds the two images from the Actions cache, then runs `just kind-secrets`, `just kind-deploy` and `just kind-test` on GitHub's runner, and prints every pod's state and logs when one fails. It runs as two shards side by side, each on a cluster of its own: `scaling` runs [the exit evidence](#from-zero-and-back), the tests of [scaling](#scaling) and of [scraping and the dashboards](#scraping), and `workloads` all the others, among them any new module's. The tests of the rendered manifests, the dashboards' structure among them, run in the Python job. On GitHub's runner the `workloads` shard took 15 min 52 s and `scaling` 15 min 3 s, side by side, and `kubernetes-measure`, when it measured, 8 min 42 s ([run of pull request #201](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51891611080)).
+The `kubernetes` job of [`ci.yml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/.github/workflows/ci.yml), which `ci-ok` requires, runs `just kind-up`, builds the two images from the Actions cache, then runs `just kind-secrets`, `just kind-deploy` and `just kind-test` on GitHub's runner, and prints every pod's state and logs when one fails. It runs as two shards side by side, each on a cluster of its own: `scaling` runs [the exit evidence](#from-zero-and-back), the tests of [scaling](#scaling) and of [scraping and the dashboards](#scraping), and `workloads` all the others, among them any new module's. The tests of the rendered manifests, the dashboards' structure among them, run in the Python job. On GitHub's runner the `workloads` shard took 14 min 38 s and `scaling`, the exit evidence in it, 18 min 47 s, side by side ([run of pull request #210](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51915778190)), and `kubernetes-measure`, in a run where it measured, 8 min 42 s ([run of pull request #201](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51891611080)).
 
 Most tests on kind run with [KEDA paused](#scaling), one API, one worker and one engine unless a test scales them:
 
