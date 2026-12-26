@@ -1,4 +1,4 @@
-"""A stand-in for an engine's server, run as a process of its own.
+"""A stand-in for an engine, run as a process of its own.
 
 It prints the line an engine logs once its weights are loaded, twice, then serves
 ``/health`` (503 for the first five requests, then 200) until ``/quit``, which

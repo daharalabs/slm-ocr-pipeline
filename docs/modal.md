@@ -91,7 +91,7 @@ An empty variable counts as not set.
 - **Sessions of another machine.** Each machine has its own ledger. With the `billing` reader they show once Modal's figure holds them; with the `ledger` reader only through the outside-spend figure.
 - **Costs outside the functions' containers**, such as building an image, storing a Volume or sending data out, are not in a ceiling. The `billing` reader counts them once Modal has metered them.
 - **Dearer placements.** Pinning a region, or asking not to be preempted, costs more than the table says, and the guard cannot see either.
-- **What an app is really built with.** The launcher checks that the resources it is given name exactly the app's functions; their values must come from the same place the app is built from.
+- **What an app is really built with.** The launcher checks that the resources it is given name exactly the app's functions; their values must come from the same place the app is built from. For an engine's app, `engine_resources` in [`budget.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/targets/modal/src/slm_ocr_modal/budget.py) takes them from its specification.
 - **Billing later than 24 hours.** A session that Modal's figure does not hold a day after it ended is counted by neither.
 - **The ceiling of a task.** The guard holds the month only. How many sessions a task may run is what the owner approves.
 
@@ -99,13 +99,13 @@ An empty variable counts as not set.
 
 Three **engines** are defined, each in an app of its own, `slm-ocr-<engine>`. None has run on Modal yet. The values are in [`engines.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/targets/modal/src/slm_ocr_modal/engines.py), and [`apps/engine.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/targets/modal/src/slm_ocr_modal/apps/engine.py) builds the apps from them.
 
-| Engine | Server | **Recogniser** | Context length, tokens |
+| Engine | Software | **Recogniser** | Context length, tokens |
 | --- | --- | --- | --- |
 | `vllm-glm-ocr` | vLLM 0.36.0 | `zai-org/GLM-OCR` | 16,384 |
 | `vllm-qwen3.5-4b` | vLLM 0.36.0 | `Qwen/Qwen3.5-4B` | 20,480 |
 | `sglang-glm-ocr` | SGLang 1.0.1 | `zai-org/GLM-OCR` | 16,384 |
 
-Each context length holds the largest image a page can become at the 3,500 px cap, 256 tokens of prompt and the profile's `max_tokens`, which a test recomputes from the shipped recogniser profiles. A request takes one image and no video. Prefix caching and the engine's caches of processed images are off, as every crop is different, and there is no speculative decoding or multi-token prediction. vLLM takes 0.90 of the GPU's memory; batching stays at each engine's defaults. The engine is given the weights as a local path under the repository's name, and Qwen's thinking is off at the server too.
+Each context length holds the largest image a page can become at the 3,500 px cap, 256 tokens of prompt and the profile's `max_tokens`, which a test recomputes from the shipped recogniser profiles. A request takes one image and no video. Prefix caching and the engine's caches of processed images are off, as every crop is different, and there is no speculative decoding or multi-token prediction. vLLM takes 0.90 of the GPU's memory; batching stays at each engine's defaults. The engine is given the weights as a local path under the repository's name, and Qwen's thinking is off in the engine too.
 
 ### The container
 
@@ -113,7 +113,7 @@ Each engine has one function on one `L4`, requesting 4 cores and 16 GiB and limi
 
 ### The image
 
-Each image is the publisher's, pinned by its index digest ([`NOTICE`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/NOTICE) has the digests and what each carries). On top of it go the environment's variables, an empty entrypoint and, for vLLM, a `python` link to the image's `python3`, which Modal needs. No package is installed or changed. That holds with Modal's image builder of 2025.06 and later only, as older builders install the client's packages into an image, so building an engine's app sets `MODAL_IMAGE_BUILDER_VERSION` to `2026.10`.
+Each image is the publisher's, pinned by its index digest ([`NOTICE`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/NOTICE) has the digests and what each carries). On top of it go the environment's variables, an empty entrypoint and, for vLLM, a `python` link to the image's `python3`, which Modal needs. No package is installed or changed. That holds with Modal's image builder of 2025.06 and later only, as older builders install the client's packages into an image, so building an engine's app sets `MODAL_IMAGE_BUILDER_VERSION` to `2026.10`. It stays set for the whole process, as Modal reads it when it builds an image, so any other image that process builds gets that builder too.
 
 ### Inside the container
 

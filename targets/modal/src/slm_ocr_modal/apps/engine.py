@@ -19,7 +19,6 @@ import modal
 from slm_ocr_modal import engines, timeline, weights
 from slm_ocr_modal.engines import EngineSpec
 
-FUNCTION_NAME = "serve"
 IMAGE_BUILDER_VERSION = "2026.10"
 """Modal's image builder of 2024.10 and older installs the client's packages
 into an image, which would change the engine's (ADR 0005). Later ones mount them
@@ -75,7 +74,12 @@ def image(spec: EngineSpec) -> modal.Image:
 
 
 def add_engine(app: modal.App, spec: EngineSpec) -> None:
-    """Add to ``app`` the function that serves ``spec``, behind Modal's proxy."""
+    """Add to ``app`` the function that serves ``spec``, behind Modal's proxy.
+
+    Sets ``MODAL_IMAGE_BUILDER_VERSION`` to ``IMAGE_BUILDER_VERSION`` for the
+    whole process, and leaves it set: Modal reads it when it builds an image,
+    after this returns, so every other image the process builds gets it too.
+    """
     os.environ["MODAL_IMAGE_BUILDER_VERSION"] = IMAGE_BUILDER_VERSION
     container = spec.container
     weights_volume = modal.Volume.from_name(
@@ -92,7 +96,7 @@ def add_engine(app: modal.App, spec: EngineSpec) -> None:
         )(BODIES[spec.name])
     )
     app.function(
-        name=FUNCTION_NAME,
+        name=engines.FUNCTION_NAME,
         image=image(spec),
         gpu=container.gpu,
         cpu=container.cpu,

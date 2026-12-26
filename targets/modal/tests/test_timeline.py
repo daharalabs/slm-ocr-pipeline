@@ -103,13 +103,13 @@ def start(
     root: Path,
     record: Record,
     out: io.BytesIO | None = None,
-    server: str = "vllm",
+    software: str = "vllm",
 ) -> timeline.RunningEngine:
     return timeline.start(
         stand_in.command,
         directory=root / ENGINE.weights.directory,
         manifest=ENGINE.weights,
-        loaded_line=timeline.LOADED_LINES[server],
+        loaded_line=timeline.LOADED_LINES[software],
         port=stand_in.port,
         record=record,
         environment=os.environ,
@@ -121,14 +121,14 @@ def start(
 
 
 @pytest.mark.parametrize(
-    ("server", "line"), [("vllm", VLLM_LINE), ("sglang", SGLANG_LINE)]
+    ("software", "line"), [("vllm", VLLM_LINE), ("sglang", SGLANG_LINE)]
 )
 def test_the_points_are_recorded_in_order(
-    tmp_path: Path, server: str, line: str
+    tmp_path: Path, software: str, line: str
 ) -> None:
     stand_in, record = StandIn(tmp_path, line), Record()
 
-    running = start(stand_in, marked(tmp_path / "weights"), record, server=server)
+    running = start(stand_in, marked(tmp_path / "weights"), record, software=software)
     wait_for(lambda: "engine_ready" in record.last())
     stand_in.quit()
     running.wait()

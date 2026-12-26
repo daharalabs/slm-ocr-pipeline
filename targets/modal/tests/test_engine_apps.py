@@ -6,7 +6,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any, cast
@@ -17,11 +17,18 @@ import pytest
 
 from slm_ocr_modal import engines, timeline, weights
 from slm_ocr_modal.apps import engine as apps
-from slm_ocr_modal.budget import FunctionResources, session_ceiling
+from slm_ocr_modal.budget import engine_resources, session_ceiling
 from slm_ocr_modal.engines import ENGINES, EngineSpec
 from slm_ocr_modal.session import ModalApp
 
 EVERY = tuple(ENGINES.values())
+
+
+@pytest.fixture(autouse=True)
+def builder_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Building an app sets the image builder's version for the whole process:
+    put back after each test what was there before it."""
+    monkeypatch.setenv("MODAL_IMAGE_BUILDER_VERSION", "2024.10")
 
 
 @dataclass
@@ -67,8 +74,6 @@ def settings(handle: Any) -> Any:
 def build(spec: EngineSpec, monkeypatch: pytest.MonkeyPatch) -> Built:
     """``spec``'s app, built, with what each call to Modal was given."""
     built = Built()
-    # So that the builder version the app sets is put back after the test.
-    monkeypatch.setenv("MODAL_IMAGE_BUILDER_VERSION", "2024.10")
     real_function = modal.App.function
     real_web_server = cast("Any", modal).web_server
     real_from_name = modal.Volume.from_name
@@ -238,18 +243,43 @@ def test_each_apps_function_serves_its_own_engine(
     assert getattr(apps, built.bodies[0].__name__) is built.bodies[0]
 
 
-def test_the_guard_prices_every_app(spec: EngineSpec) -> None:
-    app = apps.engine_app(spec)
-    resources = FunctionResources(
-        name="serve",
-        gpu=spec.container.gpu,
-        cpu_limit=spec.container.cpu[1],
-        memory_limit_mib=spec.container.memory_mib[1],
-        max_containers=spec.container.max_containers,
-        scaledown_window=spec.container.scaledown_window,
-    )
+# Unlike the shared container in every figure the guard prices.
+OTHER_CONTAINER = replace(
+    engines.CONTAINER,
+    cpu=(2.0, 6.0),
+    memory_mib=(8_192, 32_768),
+    max_containers=3,
+    scaledown_window=120,
+)
 
-    ceiling = session_ceiling(ModalApp(app, [resources]).functions, timedelta(hours=1))
+
+@pytest.mark.parametrize(
+    "container", [engines.CONTAINER, OTHER_CONTAINER], ids=["shared", "other"]
+)
+def test_the_guard_is_given_what_the_app_declares(
+    spec: EngineSpec, container: engines.Container, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = replace(spec, container=container)
+    built = build(spec, monkeypatch)
+    [declared] = built.functions
+    info = settings(built.handles[0])
+
+    resources = engine_resources(spec)
+
+    assert resources.name == declared["name"]
+    assert info.gpus == [(resources.gpu, 1)]
+    assert info.cpu is not None
+    assert info.memory_mib is not None
+    assert resources.cpu_limit == info.cpu[1]
+    assert resources.memory_limit_mib == info.memory_mib[1]
+    assert resources.max_containers == declared["max_containers"]
+    assert resources.scaledown_window == declared["scaledown_window"]
+
+
+def test_the_guard_prices_every_app(spec: EngineSpec) -> None:
+    app = ModalApp(apps.engine_app(spec), [engine_resources(spec)])
+
+    ceiling = session_ceiling(app.functions, timedelta(hours=1))
 
     # An L4 container at 4 cores and 24 GiB for an hour (docs/modal.md).
     assert ceiling == Decimal("1.122048")

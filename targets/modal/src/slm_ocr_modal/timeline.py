@@ -43,7 +43,7 @@ LOADED_LINES: Mapping[str, bytes] = {
     # python/sglang/srt/model_executor/model_runner.py
     "sglang": rb"Load weight end",
 }
-"""A pattern for the line each server logs once its weights are loaded, as at
+"""A pattern for the line each engine's software logs once its weights are loaded, as at
 the pinned releases."""
 
 Record = Callable[[Mapping[str, str]], None]
@@ -230,7 +230,7 @@ def serve(
         command or engines.command_line(spec),
         directory=Path(weights_mount) / spec.weights.directory,
         manifest=spec.weights,
-        loaded_line=LOADED_LINES[spec.server],
+        loaded_line=LOADED_LINES[spec.software],
         port=port,
         record=record or dict_record(spec.name),
         # An engine's Python holds back what it prints into a pipe, which would

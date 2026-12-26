@@ -17,6 +17,9 @@ from typing import Literal
 from slm_ocr_modal import weights
 from slm_ocr_modal.weights import Manifest
 
+FUNCTION_NAME = "serve"
+"""The name of the function that serves an engine, in whichever app holds it."""
+
 PORT = 8000
 WEIGHTS_MOUNT = "/weights"
 """Where the weights Volume is mounted, read-only."""
@@ -111,7 +114,9 @@ class EngineSpec:
     name: str
     """As the recipes take it, such as ``vllm-glm-ocr``."""
 
-    server: Literal["vllm", "sglang"]
+    software: Literal["vllm", "sglang"]
+    """The program that serves the recogniser."""
+
     image: EngineImage
     profile: str
     """The recogniser profile the context length is sized for."""
@@ -121,7 +126,7 @@ class EngineSpec:
     """In tokens (C59)."""
 
     thinking_off: bool = False
-    """Turned off at the server, as the profile does in each request."""
+    """Turned off in the engine, as the profile does in each request."""
 
     container: Container = CONTAINER
 
@@ -143,7 +148,7 @@ class EngineSpec:
             "ORT_DISABLE_TELEMETRY": "1",
         }
         cache = f"{CACHE_MOUNT}/{self.name}"
-        if self.server == "vllm":
+        if self.software == "vllm":
             variables["VLLM_CACHE_ROOT"] = cache
         else:
             variables["SGLANG_CACHE_DIR"] = cache
@@ -154,7 +159,7 @@ class EngineSpec:
 
 VLLM_GLM_OCR = EngineSpec(
     name="vllm-glm-ocr",
-    server="vllm",
+    software="vllm",
     image=VLLM,
     profile="glm-ocr",
     weights=weights.GLM_OCR,
@@ -163,7 +168,7 @@ VLLM_GLM_OCR = EngineSpec(
 
 VLLM_QWEN3_5_4B = EngineSpec(
     name="vllm-qwen3.5-4b",
-    server="vllm",
+    software="vllm",
     image=VLLM,
     profile="qwen3.5-4b",
     weights=weights.QWEN3_5_4B,
@@ -173,7 +178,7 @@ VLLM_QWEN3_5_4B = EngineSpec(
 
 SGLANG_GLM_OCR = EngineSpec(
     name="sglang-glm-ocr",
-    server="sglang",
+    software="sglang",
     image=SGLANG,
     profile="glm-ocr",
     weights=weights.GLM_OCR,
@@ -195,7 +200,7 @@ def command_line(spec: EngineSpec) -> list[str]:
     listen = ["--host", "0.0.0.0", "--port", str(PORT)]  # noqa: S104
     name = ["--served-model-name", spec.weights.repository]
     context = str(spec.context_length)
-    if spec.server == "vllm":
+    if spec.software == "vllm":
         command = [
             "vllm", "serve", spec.weights_path,
             *name,
