@@ -56,7 +56,7 @@ The reviewer reads the diff cold, against the task's acceptance criteria and the
 
 ### 6. Answer the review
 
-Every review comment gets an answer. Either change the code and reply with what changed, or reply with why not. This step is finished when every comment has an answer and CI is green. The owner resolves each conversation once its answer is accepted, before merging; `main` refuses a merge while any is open.
+The session that wrote the change may answer the review, or a new one may; the reviewer never does. Every review comment gets an answer. Either change the code and reply with what changed, or reply with why not. This step is finished when every comment has an answer and CI is green. The owner resolves each conversation once its answer is accepted, before merging; `main` refuses a merge while any is open.
 
 ### 7. Merge
 
