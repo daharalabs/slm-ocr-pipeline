@@ -81,6 +81,11 @@ class Billing:
         return Summary(Decimal(self.metered))
 
 
+# The command that records a session's cost, of the file ``a_result_file`` writes,
+# run in the repository that holds it.
+_RECORDED = "slm-ocr-bench cost results/omnidocbench/glmocr/2027-01-05-0a1b2c3d.json"
+
+
 def a_result_file(tmp_path: Path, run: dict[str, Any]) -> Path:
     path = tmp_path / "results/omnidocbench/glmocr/2027-01-05-0a1b2c3d.json"
     path.parent.mkdir(parents=True)
@@ -100,6 +105,7 @@ def record(
     said: list[str] = []
     code = cost.record_session(
         path,
+        repository=path.parents[3],
         runs_directory=path.parents[3] / "runs",
         metered_before=before,
         say=said.append,
@@ -139,9 +145,8 @@ def test_the_session_s_metered_cost_is_set_beside_the_computed_figure(
         "session_metered_usd": session,
         "session_metered_before_given": before is not None,
     }
-    throughput_run["run"]["commands"] += [
-        f"slm-ocr-bench cost {path}{given} --runs {tmp_path / 'runs'}"
-    ]
+    # Its paths from the repository's root, not this machine's.
+    throughput_run["run"]["commands"] += [f"{_RECORDED}{given} --runs runs"]
     assert written == ResultFile.model_validate_json(json.dumps(throughput_run))
     assert f"${session}" in said
     assert "engine cost" in said
@@ -194,8 +199,7 @@ def test_a_second_reading_takes_the_place_of_the_first_and_its_command(
     # The command that gave the figure, not the one before it.
     assert written.run.commands == (
         *throughput_run["run"]["commands"],
-        f"slm-ocr-bench cost {path} --metered-before DOLLARS "
-        f"--runs {tmp_path / 'runs'}",
+        f"{_RECORDED} --metered-before DOLLARS --runs runs",
     )
 
 
@@ -208,6 +212,7 @@ def test_the_recorded_command_names_no_runs_directory_that_was_not_given(
 
     code = cost.record_session(
         path,
+        repository=tmp_path,
         runs_directory=None,
         metered_before=None,
         say=lambda line: None,
@@ -216,7 +221,7 @@ def test_the_recorded_command_names_no_runs_directory_that_was_not_given(
 
     assert code == 0
     written = ResultFile.model_validate_json(path.read_bytes())
-    assert written.run.commands[-1] == f"slm-ocr-bench cost {path}"
+    assert written.run.commands[-1] == _RECORDED
     assert (tmp_path / "runs/0a1b2c3d/billing-session.json").is_file()
 
 

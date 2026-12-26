@@ -34,6 +34,7 @@ Each task is one GitHub issue and one pull request.
 | 5.3 The OmniDocBench runner | #128 | No | Now | Open |
 | 5.4 The olmOCR-bench runner | #129 | No | Now, after 5.3 | Open |
 | 5.5 The GLM-OCR SDK baseline runner | #130 | No | Now, after 5.3 | Open |
+| 5.5b Run the GLM-OCR SDK baseline on olmOCR-bench | #188 | No | Now, after 5.4 and 5.5; before 5.11 | Open |
 | 5.6 The throughput and cost runner | #131 | No | Now, after 5.3 and 5.5 | Open |
 | 5.7 Charts and the benchmark page from result files | #132 | No | Now | Open |
 | 5.8 The docs site's skeleton | #133 | No | Now | Open |
@@ -235,6 +236,24 @@ Spends nothing. Needs 5.3 (and so 5.1 and 5.2): its acceptance runs on 5.3's fix
 - Making the simulator fail mid-run (stopped, or a proxy before it refusing requests after a set number): the pages with a failed request are not marked done, are run again in a later chunk once the simulator answers, and the result file holds the count of failed requests; a page that never succeeds is counted as failed, and its prediction is what the SDK wrote of it (owner decision 2026-12-25: score what each tool writes).
 - The CPU diagnostic re-formats a fixture run's raw JSON with merging off, and the result is scored and labelled as a diagnostic.
 - The time the SDK's layout detection takes per fixture page on CPU is in the pull request, for 5.10's planning, with the machine and versions, and `just check` passes.
+
+## 5.5b Run the GLM-OCR SDK baseline on olmOCR-bench
+
+Added 2026-12-26. Spends nothing. Needs 5.4 and 5.5; must be in place before 5.11, which compares the two systems on both benchmarks.
+
+**Do**
+- Run the SDK baseline over olmOCR-bench's PDFs through 5.5's runner, at the SDK's shipped `pdf_dpi` of 200 (C117), with the same pins, configuration read-back, chunking and resuming.
+- Score it with 5.4's scoring, and write the result file under the baseline's system.
+- Apply the same rule to a page given up on: its prediction is what the SDK wrote of it, and it stays counted as failed (score what each tool writes).
+- Decide and record what the CPU diagnostic (formula-number merging off) does for olmOCR-bench: run it too, or say that it is OmniDocBench only.
+- Document the command in `docs/benchmarks.md`.
+
+**Accept when**
+- Against the simulator on the olmOCR-bench fixture, the SDK runs end to end, the predictions are named as 5.4's scorer expects, and the official scorer scores them.
+- A PDF page with a failed request is not marked done, is run again, and after three tries is counted as failed with what the SDK wrote of it as its prediction.
+- An interrupted run resumes without parsing finished pages again, and counts no failure from the interruption.
+- The result file validates, names the baseline with its version and effective configuration, and holds no header or engine address.
+- `just check` passes.
 
 ## 5.6 The throughput and cost runner
 
