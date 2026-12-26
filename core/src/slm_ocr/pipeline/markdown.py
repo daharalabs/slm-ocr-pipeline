@@ -9,7 +9,9 @@ HTML or a link to it:
 - inside a math span or a formula block, where a backslash would change the
   LaTeX, a space is added after ``<``, and between ``]`` and a following ``(``,
   ``[`` or ``:``. LaTeX ignores it. A ``<`` that ends a ``$…$`` span, where a
-  space would end the span, is written ``\lt``;
+  space would end the span, is written ``\lt``. A math span is ``\(…\)``,
+  ``\[…\]``, ``$$…$$``, ``$…$`` with no space just inside its dollars, or
+  ``$ … $`` with a space just inside each, on one line;
 - a code block's fence is longer than any run of backticks in the code, and no
   other text can open a code block that runs on past it;
 - the only raw HTML is a table of nothing but table tags, every one of them
@@ -41,7 +43,11 @@ from collections.abc import Iterable, Iterator
 from itertools import accumulate
 
 from slm_ocr.pipeline._table_html import reduce_table_html
-from slm_ocr.pipeline.normalisation import without_math_delimiters
+from slm_ocr.pipeline.normalisation import (
+    SPACED_SPAN,
+    TIGHT_SPAN,
+    without_math_delimiters,
+)
 from slm_ocr.result import Element, ElementStatus, ElementType, TextFormat
 
 # Page furniture (C22) by element type. A footnote is too, unless it is the note
@@ -53,7 +59,7 @@ _FURNITURE_TYPES = frozenset(
 # What matters in text, in the order it has to be read in: a backslash escape
 # hides what follows it, so `\\[` is an escaped backslash and then a bracket.
 _PIECE = re.compile(
-    r"""
+    rf"""
     # Math does not nest, so a span ends the search at another opening, which
     # keeps unclosed ones from being searched to the end of the text each time.
     (?P<math>
@@ -63,7 +69,8 @@ _PIECE = re.compile(
     | (?P<escape> \\. )
     | (?P<dollar_math>
         \$\$ (?: \\. | [^\\$] | \$(?!\$) )+? \$\$
-      | \$ (?![\s$]) (?: \\. | [^\\$\n] | \n(?![ \t]*\n) )+? (?<![\s\\]) \$ (?!\d)
+      | {TIGHT_SPAN}
+      | {SPACED_SPAN}
     )
     | (?P<special> [<\]] )
     """,
