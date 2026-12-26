@@ -1089,8 +1089,8 @@ jobs:
   # the `kubernetes` job, which they would take past 25 minutes.
   kubernetes-gateway:
     runs-on: ubuntu-24.04
-    # About three times what it takes on this runner (docs/kubernetes.md, "In
-    # CI").
+    # About four times what the job took on this runner, 6 min 8 s (pull request
+    # #205).
     timeout-minutes: 25
     env:
       PYTEST_ADDOPTS: --verbose -rP -k test_kind_gateway
