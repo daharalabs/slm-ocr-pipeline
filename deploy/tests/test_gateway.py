@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 from kind_jobs import run_contract_suite
+from render_support import require_kubectl
 from slm_kube import PLATFORM, api_keys, gateway, manifests, pins, tools
 from slm_kube.manifests import Manifests
 
@@ -100,8 +101,9 @@ def test_only_v1_jobs_is_routed_to_the_api(overlay: Manifests) -> None:
 def test_the_routes_timeout_is_above_the_apis_time_after_the_last_byte(
     overlay: Manifests,
 ) -> None:
-    # 10 s for a turn, 5 s for a connection, 10 s for the check and 30 s for the
-    # job store's answer: 55 s at most.
+    # C132's figure, 55 s: 10 s for a turn, 5 s for a connection, 10 s for the
+    # check and 30 s for one of the job store's answers (docs/kubernetes.md says
+    # what it leaves out).
     assert gateway.api_time_after_the_last_byte(overlay) == 55
     assert gateway.route_timeout(overlay) == 90
     assert gateway.route_timeout_problem(overlay) is None
@@ -390,6 +392,14 @@ def test_a_second_policy_with_the_same_keys_passes_the_check(
     assert gateway.key_problems(changed) == []
 
 
+def test_production_publishes_the_gateway_only_with_a_key_on_every_route(
+    rendered: dict[str, Manifests],
+) -> None:
+    production = rendered["production"]
+    assert _proxy(production)["envoyService"]["type"] == "LoadBalancer"
+    assert gateway.key_problems(production) == []
+
+
 def test_the_policy_is_applied_before_any_route(overlay: Manifests) -> None:
     # So that a new cluster's gateway never has a route without it.
     kinds = [o["kind"] for o in overlay.objects]
@@ -461,8 +471,7 @@ def test_the_access_log_is_the_default_without_the_query(
 
 @pytest.fixture(scope="module")
 def installed() -> Manifests:
-    if tools.find_kubectl() is None:
-        pytest.skip("kubectl is not installed, so the manifests cannot be rendered")
+    require_kubectl()
     tools.fetch(
         pins.ENVOY_GATEWAY.url,
         pins.ENVOY_GATEWAY.sha256,
@@ -580,3 +589,17 @@ def test_the_contract_suite_sends_the_key_and_it_is_not_printed(
     assert "saw [redacted]" in printed
     assert key not in printed
     assert key not in str(failed.value)
+
+
+@pytest.mark.parametrize(
+    ("required", "outcome"),
+    [("1", pytest.fail.Exception), ("", pytest.skip.Exception)],
+    ids=["required", "not-required"],
+)
+def test_without_kubectl_a_render_test_fails_where_it_is_required(
+    monkeypatch: pytest.MonkeyPatch, required: str, outcome: type[BaseException]
+) -> None:
+    monkeypatch.setattr(tools, "find_kubectl", lambda: None)
+    monkeypatch.setenv("SLM_OCR_REQUIRE_KUBECTL", required)
+    with pytest.raises(outcome):
+        require_kubectl()

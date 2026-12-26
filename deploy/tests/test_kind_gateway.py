@@ -156,6 +156,12 @@ def test_the_gateway_is_programmed_and_its_proxies_run_as_c104_says() -> None:
     conditions = get("gateway", gateway.NAME, IN)["status"]["conditions"]
     found = {c["type"]: c["status"] for c in conditions}
     assert found["Accepted"] == found["Programmed"] == "True"
+    # Its TLS minimum is taken: Envoy's own is the same, so nothing else on kind
+    # would show a rejected policy.
+    policy = get("clienttrafficpolicy", gateway.NAME, IN)
+    [ancestor] = policy["status"]["ancestors"]
+    accepted = {c["type"]: c["status"] for c in ancestor["conditions"]}
+    assert accepted["Accepted"] == "True", ancestor
 
     [proxy] = _proxies()
     assert is_ready(proxy)
@@ -579,6 +585,42 @@ def test_a_key_added_and_deleted_takes_effect_with_no_restart_and_no_gap(
     assert _running_as() == before
 
 
+def _asks_for(missing: str) -> None:
+    """Have the SecurityPolicy read the keys from the Secret ``missing``."""
+    patch = {"spec": {"apiKeyAuth": {"credentialRefs": [{"name": missing}]}}}
+    kubectl(
+        "patch",
+        "securitypolicy",
+        gateway.NAME,
+        IN,
+        "--type=merge",
+        f"--patch={json.dumps(patch)}",
+    )
+
+
+def _assert_serves_nothing(gate: httpx.Client, key: str) -> None:
+    before = _api_requests()
+    assert [_status(gate, key), _status(gate, None)] == [500, 500]
+    assert _api_requests() == before
+
+
+def test_keys_the_gateway_cannot_use_serve_no_route(added: list[str]) -> None:
+    """Without its Secret, or with one key under two clients, the gateway answers
+    every call 500 and passes none on: it is never open (C133)."""
+    contract = _key()
+    added.append("twin")
+    with client(None) as gate:
+        try:
+            _seconds_until(gate, contract, 500, lambda: _asks_for("no-such-secret"))
+            _assert_serves_nothing(gate, contract)
+        finally:
+            _asks_for(api_keys.SECRET)
+        _seconds_until(gate, contract, 404)
+        _seconds_until(gate, contract, 500, lambda: _set_key("twin", contract))
+        _assert_serves_nothing(gate, contract)
+        _seconds_until(gate, contract, 404, lambda: _set_key("twin", None))
+
+
 def _traces(key: str) -> tuple[str, ...]:
     """The forms in which a key could be written: whole, without its prefix, and
     in base64, as a Secret's data is."""
@@ -736,5 +778,5 @@ def test_the_memory_of_the_gateway_is_recorded() -> None:
     # The proxy has not restarted. The controller's count is only printed: it
     # restarts when the API server is too slow to renew its leader lease.
     assert [status["restartCount"] for _, status in proxy.values()] == [0, 0]
-    # The stack's pods, the echo pod gone, are as they were.
+    # The stack's pods are as they were.
     assert [len(pods(app)) for app in ("api", "engine", "worker")] == [1, 1, 1]

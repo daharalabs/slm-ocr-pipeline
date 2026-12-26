@@ -25,8 +25,8 @@ PROXY_LABELS = {
     "gateway.envoyproxy.io/owning-gateway-namespace": NAME,
 }
 
-# The API's settings that hold back its answer to a submission it has received
-# in full, which the route's timeout counts from (C132).
+# The API's settings in C132's figure for what holds back its answer to a
+# submission it has received in full, which the route's timeout counts from.
 _AFTER_THE_LAST_BYTE = (
     "API_SUBMISSION_WAIT",
     "API_REDIS_POOL_TIMEOUT",
@@ -114,9 +114,11 @@ def job_store_response_timeout() -> int:
 
 
 def api_time_after_the_last_byte(overlay: Manifests) -> int:
-    """The most seconds the API may take to answer a submission after its last
-    byte: the wait for a turn, a connection to the job store, the check and the
-    writes (C132)."""
+    """C132's figure for what the API may take to answer a submission after its
+    last byte: the wait for a turn, one for a connection to the job store, the
+    check and one command of the job store's at its limit. It is not a bound: it
+    leaves out the wait for a check slot and the other commands
+    (``docs/kubernetes.md``, "The gateway")."""
     settings = overlay.one("ConfigMap", "api-config")["data"]
     waits = (
         int(settings.get(name, default)) for name, default in api_defaults().items()

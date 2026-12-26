@@ -188,13 +188,22 @@ Everything in the namespace is closed by default: a policy denies all ingress an
 |---|---|---|
 | `GatewayClass` | `slm-ocr` | Envoy Gateway's controller serves its gateways |
 | `Gateway` | `slm-ocr` | One HTTPS listener on 443 with the certificate of the Secret `gateway-tls`; no plain-HTTP listener |
-| `EnvoyProxy` | `slm-ocr` | The proxies: their image by digest, the CPU pool, a read-only root; kind 1 replica with a `ClusterIP` Service, production 2 behind a `LoadBalancer` |
+| `EnvoyProxy` | `slm-ocr` | The proxies: their image by digest, the CPU pool, a read-only root; kind 1 replica, production 2; a `ClusterIP` Service, which in production becomes a `LoadBalancer` when 12.3 adds API keys |
 | `HTTPRoute` | `api` | The path prefix `/v1/jobs` to the Service `api`, port 8080, with a timeout of 90 s |
 | `ClientTrafficPolicy` | `slm-ocr` | TLS 1.2 at least |
 
 **Only the contract's jobs are routed.** `/healthz`, `/readyz`, the metrics and every path outside `/v1/jobs` are answered 404 by the gateway itself, and a plain-HTTP request to its port is not answered. `Location` stays the relative `jobs/<job_id>`, which resolves behind the gateway unchanged. The hop from the proxy to the API is plain HTTP inside the cluster.
 
-**The route's timeout** bounds what the API may take once the gateway has received a request in full, not the upload, which Envoy does not count. After a submission's last byte the API may take `API_SUBMISSION_WAIT` (10 s) for a turn, `API_REDIS_POOL_TIMEOUT` (5 s) for a connection, `API_CHECK_TIMEOUT` (10 s) for the check and [30 s](api.md#configuration) for the job store to answer a command, 55 s in all, so 90 s leaves a margin; Envoy's default of 15 s would answer 504 to a submission the API was still working on. A test renders each overlay and fails if the timeout is not above those settings' sum, and a test on kind has an answer that comes 20 s after its request passed through, where a route with no timeout of its own answers 504.
+**The route's timeout** bounds what the API may take once the gateway has received a request in full, not the upload, which Envoy does not count. It is 90 s, above the 55 s of `API_SUBMISSION_WAIT` (10 s) for a turn, `API_REDIS_POOL_TIMEOUT` (5 s) for one connection, `API_CHECK_TIMEOUT` (10 s) for the check and [30 s](api.md#configuration) for the job store to answer one command; Envoy's default of 15 s would answer 504 to a submission the API was still working on.
+
+**What the 55 s does not cover.** It is not the most the API may take:
+
+- The wait for a check slot. At most `API_MAX_CHECKS` [checks](api.md#document-checks) run at once, and `API_CHECK_TIMEOUT` starts only once a check has its slot. With kind's 8 submissions and 2 checks, or production's 16 and 4, a submission can wait up to 30 s more for one.
+- The job store's other commands. A submission sends several (`XLEN`, `INFO memory`, `SET`, then the transaction that queues the job), each behind its own wait for a connection (up to 5 s) and each with its own 30 s limit, and no timeout covers the request as a whole.
+
+With a healthy job store the API answers within about 50 s (10 + 30 + 10), so 90 s holds. **With a slow job store the gateway can answer 504 while the API goes on to queue the job.**
+
+A test renders each overlay and fails if the timeout is not above the 55 s as its settings make it, and a test on kind has an answer that comes 20 s after its request passed through, where a route with no timeout of its own answers 504.
 
 ### Its install
 
@@ -210,7 +219,7 @@ Everything in the namespace is closed by default: a policy denies all ingress an
 
 **On kind**, `just kind-secrets` makes a certificate authority and a server certificate, ECDSA P-256 and valid for 90 days, for `localhost`, `127.0.0.1` and `api.slm-ocr.test` (`.test` is reserved, RFC 6761), in [`overlays/kind/secrets/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/overlays/kind/secrets/): the overlay makes the Secret `gateway-tls` from them, and `gateway-ca.crt` is what a client trusts. The authority's key is not kept. Running it again keeps the certificate until 30 days before it expires. The [contract suite](contract.md) trusts the authority through `SSL_CERT_FILE`, which its HTTP client, HTTPX, reads; `curl` takes `--cacert`.
 
-**In production**, the operator installs Envoy Gateway v1.10, as KEDA is installed, and provides the Secret `gateway-tls` in `slm-ocr`, of type `kubernetes.io/tls`, from [cert-manager](https://cert-manager.io) or otherwise: the manifests only name it. The proxies' Service is a `LoadBalancer`. The kind cluster installs no cert-manager, which would add images and custom resources for one certificate.
+**In production**, the operator installs Envoy Gateway v1.10, as KEDA is installed, and provides the Secret `gateway-tls` in `slm-ocr`, of type `kubernetes.io/tls`, from [cert-manager](https://cert-manager.io) or otherwise: the manifests only name it. The proxies' Service is `ClusterIP`, reached from inside the cluster alone, **until task 12.3 adds API keys, which makes it a `LoadBalancer`**: the API is never published without a key. The kind cluster installs no cert-manager, which would add images and custom resources for one certificate.
 
 ## Scaling
 
