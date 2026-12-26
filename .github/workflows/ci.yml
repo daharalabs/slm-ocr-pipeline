@@ -1027,6 +1027,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           MEASURED: >-
+            deploy/kubernetes/base/network-policies
             deploy/kubernetes/base/users.acl.template
             deploy/kubernetes/base/valkey-service.yaml
             deploy/kubernetes/base/valkey.conf

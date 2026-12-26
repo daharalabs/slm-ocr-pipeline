@@ -1,0 +1,14 @@
+# Default deny (C108): nothing in the namespace takes or opens a connection but
+# as one of these allows. The policies of one pod add up. The overlays render
+# them before the workloads, so that no pod starts without them.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - default-deny.yaml
+  - dns.yaml
+  - api-from-anyone.yaml
+  - to-the-api.yaml
+  - api.yaml
+  - worker.yaml
+  - engine.yaml
+  - valkey.yaml
