@@ -3,8 +3,8 @@
 A result file is one that matches ``results/<benchmark>/<system>/*.json``, or
 ``results/<benchmark>/<system>/superseded/*.json`` once it is retired. No
 figure from the simulator or a laptop can be committed as a result (D15, C66).
-Milestone 4's ``results/cold-start/`` and ``results/smoke/`` keep formats of
-their own, and ``results/schema/`` holds the schema. A file has to satisfy both
+``results/cold-start/`` and ``results/smoke/`` keep formats of their own, and
+``results/schema/`` holds the schemas. A file has to satisfy both
 the schema and the models that read it, and the two have to agree.
 """
 
