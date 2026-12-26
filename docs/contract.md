@@ -147,10 +147,10 @@ On the [kind cluster](kubernetes.md), the suite runs against the Kubernetes targ
 $ kubectl port-forward --namespace envoy-gateway-system "$(kubectl get service --namespace envoy-gateway-system --selector=gateway.envoyproxy.io/owning-gateway-name=slm-ocr --output name)" 8443:443
 ```
 
-and run the suite in another, trusting the authority of `just kind-secrets` through `SSL_CERT_FILE` and sending the `contract` client's key:
+and run the suite in another, trusting the authority of `just kind-secrets` through `SSL_CERT_FILE` and sending the `contract` client's key in `SLM_OCR_CONTRACT_HEADERS`, so that it is on no command line:
 
 ```console
-$ SSL_CERT_FILE="$PWD/deploy/kubernetes/overlays/kind/secrets/gateway-ca.crt" just contract https://localhost:8443 "--header 'Authorization: Bearer $(cat deploy/kubernetes/overlays/kind/secrets/contract.api-key)'" --page-limit 500
+$ SLM_OCR_CONTRACT_HEADERS="Authorization: Bearer $(cat deploy/kubernetes/overlays/kind/secrets/contract.api-key)" SSL_CERT_FILE="$PWD/deploy/kubernetes/overlays/kind/secrets/gateway-ca.crt" just contract https://localhost:8443 --page-limit 500
 ```
 
 The kind overlay's workers accept at most 10 pages, so the suite's PDF of 500 blank pages ends at once. The gateway answers 401 to a call with no valid key, before the API sees it, which is outside the contract. CI's `kubernetes-gateway` job runs the suite this way.

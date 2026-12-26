@@ -4,6 +4,7 @@ Every key here is made as the test runs, so the repository holds none."""
 
 import base64
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -25,6 +26,54 @@ def test_a_key_is_the_prefix_and_32_random_bytes_in_base64url() -> None:
     assert re.fullmatch(r"slmocr_[A-Za-z0-9_-]{43}", key)
     assert len(base64.urlsafe_b64decode(key.removeprefix("slmocr_") + "=")) == 32
     assert api_keys.new_key() != key
+
+
+# The commands of docs/kubernetes.md that put a key in the Secret.
+
+_DOCUMENT = ROOT / "docs" / "kubernetes.md"
+
+
+def _commands_that_store_a_new_key() -> list[str]:
+    blocks = re.findall(r"```sh\n(.*?)```", _DOCUMENT.read_text(encoding="utf-8"), re.S)
+    return [b for b in blocks if "keys new" in b and "kubectl" in b]
+
+
+def _kubectl_calls(tmp_path: Path, commands: str, uv: str) -> str:
+    """What ``kubectl`` was called with when ``sh`` runs ``commands``, with
+    ``uv`` as the body of a ``uv`` that stands in for the real one."""
+    sh = shutil.which("sh")
+    assert sh
+    programs = tmp_path / "bin"
+    programs.mkdir(exist_ok=True)
+    calls = tmp_path / "calls"
+    calls.write_text("", encoding="utf-8")
+    for name, body in (
+        ("uv", uv),
+        ("kubectl", f'echo "$@" >> "{calls}"'),
+    ):
+        (programs / name).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        (programs / name).chmod(0o755)
+    subprocess.run(  # noqa: S603 - the documented commands, with stand-ins
+        [sh, "-c", commands],
+        cwd=tmp_path,
+        env={"PATH": f"{programs}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    return calls.read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the commands are for sh")
+def test_a_failed_keys_new_puts_nothing_in_the_secret(tmp_path: Path) -> None:
+    blocks = _commands_that_store_a_new_key()
+    # The first key, and the new one of a rotation.
+    assert len(blocks) == 2
+    for commands in blocks:
+        # The stand-ins are what runs: with a key, kubectl is called.
+        assert _kubectl_calls(tmp_path, commands, "printf made-up") != ""
+        for failing in ("exit 1", "printf half; exit 1", "exit 0"):
+            assert _kubectl_calls(tmp_path, commands, failing) == "", failing
 
 
 def _keys_new(client: str) -> subprocess.CompletedProcess[str]:

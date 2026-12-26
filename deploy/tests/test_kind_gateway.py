@@ -16,6 +16,7 @@ import base64
 import json
 import socket
 import ssl
+import subprocess
 import time
 import uuid
 from collections.abc import Callable, Generator, Iterator
@@ -488,6 +489,16 @@ def _api_requests() -> float:
     )
 
 
+def _gateway_restarts() -> dict[str, int]:
+    """How often the containers of each pod of the gateway, the proxies and the
+    controller, have restarted."""
+    return {
+        p["metadata"]["name"]: _restarts(p)
+        for p in get("pods", GATEWAY_NAMESPACE)["items"]
+        if "deletionTimestamp" not in p["metadata"]
+    }
+
+
 def test_a_call_without_a_valid_key_is_401_and_never_reaches_the_api(
     added: list[str],
 ) -> None:
@@ -506,6 +517,7 @@ def test_a_call_without_a_valid_key_is_401_and_never_reaches_the_api(
             "a key under another header": {"headers": {"X-API-Key": contract}},
             "a deleted key": {"headers": _bearer(deleted)},
         }
+    restarts = _gateway_restarts()
     before = _api_requests()
     document = {"document": ("document", b"%PDF-1.7")}
     for what, sent in calls.items():
@@ -521,6 +533,8 @@ def test_a_call_without_a_valid_key_is_401_and_never_reaches_the_api(
     with client(None) as gate:
         assert _status(gate, contract) == 404
     assert _api_requests() == before + 1
+    # No proxy and no controller fell over on a refused upload.
+    assert _gateway_restarts() == restarts
 
 
 @pytest.mark.parametrize("name", ["contract", "mcp"])
@@ -628,6 +642,127 @@ def test_keys_the_gateway_cannot_use_serve_no_route(added: list[str]) -> None:
         _seconds_until(gate, contract, 500, lambda: _set_key("twin", contract))
         _assert_serves_nothing(gate, contract)
         _seconds_until(gate, contract, 404, lambda: _set_key("twin", None))
+
+
+# What the keys' Secret may hold (C133).
+
+_KEYS_POLICY = "slm-ocr-gateway-api-keys"
+
+
+def _patch_keys(
+    data: dict[str, str], *options: str
+) -> subprocess.CompletedProcess[str]:
+    """A patch of the Secret's data, which is base64, that may be refused."""
+    return kubectl(
+        "patch",
+        "secret",
+        api_keys.SECRET,
+        IN,
+        "--type=merge",
+        "--patch-file=/dev/stdin",
+        *options,
+        stdin=json.dumps({"data": data}),
+        check=False,
+    )
+
+
+def _data(value: bytes) -> str:
+    return base64.b64encode(value).decode()
+
+
+def _refused(ran: subprocess.CompletedProcess[str]) -> bool:
+    return ran.returncode != 0 and _KEYS_POLICY in ran.stderr
+
+
+def _refuses_an_empty_value() -> bool:
+    return _refused(_patch_keys({"probe": ""}, "--dry-run=server"))
+
+
+def _wait_for_the_policy(bound: bool) -> None:
+    """Until the API server holds the Secret to the policy, or no longer does."""
+
+    def as_asked() -> bool | None:
+        return True if _refuses_an_empty_value() == bound else None
+
+    wait_until(f"the policy to be {'in' if bound else 'out of'} force", as_asked, 120)
+
+
+def test_a_value_the_gateway_cannot_read_is_refused_and_revocation_holds(
+    added: list[str],
+) -> None:
+    """An empty value or one that is not text would stop the gateway taking any
+    later change of the keys, so it is never stored."""
+    doomed = api_keys.new_key()
+    added += ["doomed", "bad"]
+    _wait_for_the_policy(True)
+    values = {"empty": b"", "binary": b"\xff\xfe", "not ASCII": "\u00e9".encode()}
+    with client(None) as gate:
+        _seconds_until(gate, doomed, 404, lambda: _set_key("doomed", doomed))
+        for what, value in values.items():
+            # A new entry, and an old one blanked so as to revoke it.
+            for client_id in ("bad", "doomed"):
+                assert _refused(_patch_keys({client_id: _data(value)})), what
+        created = kubectl(
+            "create",
+            "secret",
+            "generic",
+            api_keys.SECRET,
+            IN,
+            "--from-literal=bad=",
+            "--dry-run=server",
+            check=False,
+        )
+        assert _refused(created), created.stderr
+        _seconds_until(gate, doomed, 401, lambda: _set_key("doomed", None))
+        assert _status(gate, _key()) == 404
+
+
+def test_a_bad_value_stored_before_the_policy_can_be_found_and_removed(
+    added: list[str],
+) -> None:
+    """With such a value the gateway keeps the keys it had, a deleted one among
+    them, until the value is removed."""
+    leaked = api_keys.new_key()
+    # The bad entry first: while it is there, no other change is taken.
+    added += ["early", "leaked"]
+    _wait_for_the_policy(True)
+    with client(None) as gate:
+        _seconds_until(gate, leaked, 404, lambda: _set_key("leaked", leaked))
+        binding = get("validatingadmissionpolicybinding", _KEYS_POLICY)
+        try:
+            kubectl("delete", "validatingadmissionpolicybinding", _KEYS_POLICY)
+            _wait_for_the_policy(False)
+            assert _patch_keys({"early": ""}).returncode == 0
+            _set_key("leaked", None)
+            # Far longer than a change takes to reach the proxies.
+            time.sleep(10)
+            assert _status(gate, leaked) == 404
+        finally:
+            apply(
+                {
+                    "apiVersion": binding["apiVersion"],
+                    "kind": binding["kind"],
+                    "metadata": {"name": _KEYS_POLICY},
+                    "spec": binding["spec"],
+                }
+            )
+        _wait_for_the_policy(True)
+        # The check that docs/kubernetes.md gives: it names the bad entry.
+        checked = kubectl(
+            "annotate",
+            "secret",
+            api_keys.SECRET,
+            IN,
+            "slm-ocr/check=1",
+            "--overwrite",
+            "--dry-run=server",
+            check=False,
+        )
+        assert _refused(checked), checked.stderr
+        assert "early" in checked.stderr
+        # No write that leaves it is taken, and the one that removes it is.
+        assert _refused(_patch_keys({"other": _data(api_keys.new_key().encode())}))
+        _seconds_until(gate, leaked, 401, lambda: _set_key("early", None))
 
 
 def _traces(key: str) -> tuple[str, ...]:

@@ -2,7 +2,9 @@
 C132, C133 and C135 of ``plans/milestone-12-gateway.md``), and Envoy Gateway's install
 on kind. No cluster: CI's Python job runs these."""
 
+import base64
 import copy
+import random
 import re
 import subprocess
 from collections.abc import Callable
@@ -435,6 +437,79 @@ def test_production_names_the_keys_and_makes_none(
     assert rendered["production"].find("Secret", "gateway-api-keys") == []
 
 
+# What the keys' Secret may hold (C133).
+
+_KEYS_POLICY = "slm-ocr-gateway-api-keys"
+
+
+def test_the_keys_secret_is_held_to_values_the_gateway_can_read(
+    overlay: Manifests,
+) -> None:
+    policy = overlay.one("ValidatingAdmissionPolicy", _KEYS_POLICY)["spec"]
+    assert policy["failurePolicy"] == "Fail"
+    # The Secret that the SecurityPolicy reads the keys from, and no other.
+    [ref] = _policy(overlay)["spec"]["apiKeyAuth"]["credentialRefs"]
+    assert ref["name"] == api_keys.SECRET
+    assert policy["matchConstraints"] == {
+        "resourceRules": [
+            {
+                "apiGroups": [""],
+                "apiVersions": ["v1"],
+                "operations": ["CREATE", "UPDATE"],
+                "resources": ["secrets"],
+                "resourceNames": [api_keys.SECRET],
+            }
+        ]
+    }
+    binding = overlay.one("ValidatingAdmissionPolicyBinding", _KEYS_POLICY)["spec"]
+    assert binding == {
+        "policyName": _KEYS_POLICY,
+        "validationActions": ["Deny"],
+        "matchResources": {
+            "namespaceSelector": {
+                "matchLabels": {
+                    "kubernetes.io/metadata.name": _policy(overlay)["metadata"][
+                        "namespace"
+                    ]
+                }
+            }
+        },
+    }
+
+
+def _value_pattern(objects: Manifests) -> re.Pattern[str]:
+    """The pattern that the policy holds each value to, read from its CEL."""
+    spec = objects.one("ValidatingAdmissionPolicy", _KEYS_POLICY)["spec"]
+    [variable] = spec["variables"]
+    # An empty value matches the pattern, so its size is checked beside it.
+    assert "size(dyn(object.data[client])) == 0" in variable["expression"]
+    [pattern] = re.findall(r"matches\('([^']*)'\)", variable["expression"])
+    return re.compile(pattern)
+
+
+def test_the_policys_pattern_takes_the_base64_of_ascii_alone(
+    rendered: dict[str, Manifests],
+) -> None:
+    # At admission, a Secret's value is its base64 text.
+    pattern = _value_pattern(rendered["kind"])
+    given = random.Random(0)  # noqa: S311 - test values, not keys
+    values = [bytes([a]) for a in range(256)]
+    values += [bytes([a, b]) for a in range(256) for b in range(256)]
+    for length in range(3, 61):
+        for _ in range(200):
+            ascii_ = bytes(given.randrange(128) for _ in range(length))
+            at = given.randrange(length)
+            high = bytes([given.randrange(128, 256)])
+            values += [ascii_, ascii_[:at] + high + ascii_[at + 1 :]]
+    values += [api_keys.new_key().encode() for _ in range(1000)]
+    wrong = [
+        value
+        for value in values
+        if bool(pattern.fullmatch(base64.b64encode(value).decode())) != value.isascii()
+    ]
+    assert wrong == []
+
+
 # The access log (C133).
 
 # Envoy Gateway v1.10.1's own JSON fields (internal/xds/translator/accesslog.go),
@@ -598,24 +673,29 @@ def test_a_jobs_selection_of_tests_does_not_reach_the_contract_suite(
     assert given["SSL_CERT_FILE"] == "ca.crt"
 
 
-def test_the_contract_suite_sends_the_key_and_it_is_not_printed(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_the_contract_suite_gets_the_key_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     key = api_keys.new_key()
     given: list[str] = []
+    environment: dict[str, str] = {}
 
-    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+    def run(
+        command: list[str], *, env: dict[str, str], timeout: float, **_: object
+    ) -> subprocess.CompletedProcess[str]:
         given.extend(command)
-        return subprocess.CompletedProcess(command, 1, f"saw {key}", f"said {key}")
+        environment.update(env)
+        raise subprocess.TimeoutExpired(command, timeout)
 
+    monkeypatch.setenv("SLM_OCR_CONTRACT_HEADERS", "Modal-Key: of-this-shell")
     monkeypatch.setattr(subprocess, "run", run)
-    with pytest.raises(AssertionError) as failed:
+    with pytest.raises(subprocess.TimeoutExpired) as raised:
         run_contract_suite("http://target.invalid", key=key)
-    assert f"--header=Authorization: Bearer {key}" in given
-    printed = capsys.readouterr().out
-    assert "saw [redacted]" in printed
-    assert key not in printed
-    assert key not in str(failed.value)
+    assert environment["SLM_OCR_CONTRACT_HEADERS"] == f"Authorization: Bearer {key}"
+    # On no command line, so in no process list, and not in the message of a
+    # time-out, which holds the command.
+    assert not any(key in argument for argument in given)
+    assert key not in str(raised.value)
 
 
 @pytest.mark.parametrize(

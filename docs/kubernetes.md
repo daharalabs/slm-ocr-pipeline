@@ -200,6 +200,7 @@ Everything in the namespace is closed by default: a policy denies all ingress an
 | `Gateway` | `slm-ocr` | One HTTPS listener on 443 with the certificate of the Secret `gateway-tls`; no plain-HTTP listener |
 | `EnvoyProxy` | `slm-ocr` | The proxies: their image by digest, the CPU pool, a read-only root, an access log without query strings; kind 1 replica with a `ClusterIP` Service, production 2 behind a `LoadBalancer` |
 | `SecurityPolicy` | `slm-ocr` | On the `Gateway`: every route needs an [API key](#api-keys) |
+| `ValidatingAdmissionPolicy` and its binding | `slm-ocr-gateway-api-keys` | The keys' Secret takes [no value the gateway cannot read](#api-keys) |
 | `HTTPRoute` | `api` | The path prefix `/v1/jobs` to the Service `api`, port 8080, with a timeout of 90 s |
 | `ClientTrafficPolicy` | `slm-ocr` | TLS 1.2 at least |
 
@@ -246,31 +247,50 @@ uv run --locked --directory deploy python -m slm_kube keys new <client>
 
 It prints the key alone, with no newline. The client ID is letters, digits, `.`, `_` and `-`. The prefix lets the repository's [`.gitleaks.toml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/.gitleaks.toml) find a key committed by mistake, which the hooks of `just hooks` check for.
 
-**Stored.** In the Secret `gateway-api-keys` in `slm-ocr`, one entry per client ID, with the key as its value: `apiKeyAuth` keeps keys as they are, not hashed. [Encrypt Secrets at rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/), and limit who can read them in `slm-ocr`; [the gateway's controller can](#its-install). Envoy holds the keys in its configuration, marked sensitive, so its configuration dump shows them redacted.
+**Stored.** In the Secret `gateway-api-keys` in `slm-ocr`, one entry per client ID, with the key as its value, which must be ASCII and not empty: `apiKeyAuth` keeps keys as they are, not hashed. [Encrypt Secrets at rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/), and limit who can read them in `slm-ocr`; [the gateway's controller can](#its-install). Envoy holds the keys in its configuration, marked sensitive, so its configuration dump shows them redacted.
 
-On kind, `just kind-secrets` writes keys for the clients `contract`, `mcp` and `limit-test` into `overlays/kind/secrets/<client>.api-key`, which git ignores, and the overlay makes the Secret from them; running it again keeps them. In production the operator creates the Secret, from `deploy/`:
+On kind, `just kind-secrets` writes keys for the clients `contract`, `mcp` and `limit-test` into `overlays/kind/secrets/<client>.api-key`, which git ignores, and the overlay makes the Secret from them; running it again keeps them. In production the operator creates the Secret, from the repository's root. The commands go on only if a key was made:
 
 ```sh
 umask 077
-uv run --locked python -m slm_kube keys new partner > partner.api-key
-kubectl create secret generic gateway-api-keys --namespace slm-ocr --from-file=partner=partner.api-key
+uv run --locked --directory deploy python -m slm_kube keys new partner > partner.api-key &&
+  test -s partner.api-key &&
+  kubectl create secret generic gateway-api-keys --namespace slm-ocr --from-file=partner=partner.api-key
 ```
 
 Delete the file once the client has its key; git ignores `*.api-key` in this repository.
 
-**Rotated and revoked.** Add the client's new key under a new client ID, give it to the client, then delete the old entry. Both keys are taken in between, so the client is never without one:
+**Rotated.** Add the client's new key under a new client ID and give it to the client. Both keys are taken until the old one is deleted, so the client is never without one:
 
 ```sh
-uv run --locked python -m slm_kube keys new partner.2027-01 > partner.api-key
-printf '{"stringData":{"partner.2027-01":"%s"}}' "$(cat partner.api-key)" |
+umask 077
+uv run --locked --directory deploy python -m slm_kube keys new partner.2027-01 > partner.api-key &&
+  test -s partner.api-key &&
+  printf '{"stringData":{"partner.2027-01":"%s"}}' "$(cat partner.api-key)" |
   kubectl patch secret gateway-api-keys --namespace slm-ocr --type=merge --patch-file=/dev/stdin
-# once the client uses it:
+```
+
+The patch is read from standard input so that the key is in no process's arguments.
+
+**Revoked.** Once the client uses its new key, or at once for a key that leaked, delete the entry:
+
+```sh
 kubectl patch secret gateway-api-keys --namespace slm-ocr --type=merge --patch='{"data":{"partner":null}}'
 ```
 
-The patch is read from standard input so that the key is in no process's arguments. Deleting a client's entry revokes its key. The gateway takes up a change to the Secret by itself, with no pod restarted.
+The gateway takes up a change to the Secret by itself, with no pod restarted. **A key is revoked once a call with it is answered 401**: make that call. Until then the proxies may still hold it, as they keep their last configuration whenever Envoy Gateway fails to build a new one, or is not running.
 
-**A Secret the gateway cannot use closes it.** If `gateway-api-keys` is missing, or two client IDs hold the same key, the gateway answers **every** call 500 and passes none on. It is never open for want of keys.
+**A value the gateway cannot read is refused.** An empty value, or one that is not UTF-8 text, makes Envoy Gateway v1.10.1 fail to build the proxies' configuration: the proxies keep the last one, with every key it held, so a key deleted from then on is still taken, and no call is answered 500. The [`ValidatingAdmissionPolicy`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/base/gateway/validatingadmissionpolicy.yaml) `slm-ocr-gateway-api-keys` refuses to create or update the Secret `gateway-api-keys` in `slm-ocr` with a value that is empty or not ASCII, which no key issued here is. It is cluster-scoped, so applying it needs that permission.
+
+The policy does not check a Secret stored before it was applied, or while it or its binding was gone. This checks one, and changes nothing:
+
+```sh
+kubectl annotate secret gateway-api-keys --namespace slm-ocr slm-ocr/check=1 --overwrite --dry-run=server
+```
+
+A Secret that holds such a value is refused, with the client IDs at fault. Remove or replace all of them in one update, which the policy takes; until then it refuses every other. Then confirm with a call that each key deleted meanwhile is answered 401.
+
+**What closes the gateway.** If `gateway-api-keys` is missing, or two client IDs hold the same key, the gateway answers **every** call 500 and passes none on.
 
 **Never logged.** The API never gets the key. The proxy's access log records no request header but the user agent, `X-Forwarded-For`, `X-Request-Id` and the authority, and writes the path without its query (Envoy's `%PATH(NQ)%`), so that a key sent in the query by mistake is not written; a test on kind looks for one in the logs of the proxy, the controller and the API, and in the proxy's configuration dump. A key that a client puts in the path itself, or in one of those headers, would be written. Keep the proxy's log level at its default: at `debug`, Envoy logs each request's headers, `Authorization` among them.
 
