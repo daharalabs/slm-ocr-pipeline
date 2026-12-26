@@ -12,12 +12,15 @@ spec:
     scalingModifiers:
       # One engine while any job is unfinished, however many are: XLEN can pass
       # the API's limit by the submissions in progress, so a plain target would
-      # ask for two. Where KEDA reads jobs as nil, as after a fallback, one
-      # engine is kept.
+      # ask for two. `?? 1` covers a read that fails on a scaler already built:
+      # after the fallback, jobs is nil and one engine is asked for.
       formula: "(jobs ?? 1) > 0 ? 1 : 0"
       target: "1"
   # After three failures a trigger is nil to the formula, instead of an error
   # that would hold the ScaledObject; until then the replicas stay as they are.
+  # With the store down KEDA cannot build the scaler: the formula is not
+  # evaluated, this never engages and the replicas stay. KEDA builds a
+  # ScaledObject's scalers all or none, so no other trigger is read then either.
   fallback:
     failureThreshold: 3
     replicas: 1

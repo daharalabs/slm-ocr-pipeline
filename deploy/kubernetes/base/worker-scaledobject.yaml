@@ -10,9 +10,11 @@ spec:
   scaleTargetRef:
     name: worker
   minReplicaCount: 0
-  # While the job store cannot be read, the workers stay as they are. replicas
-  # has to be above 0: with 0, KEDA scales a target whose trigger is failing to
-  # zero after the cool-down, busy workers among them.
+  # For a job store that answers PING while XLEN fails: after three failures the
+  # workers are held as they are. replicas has to be above 0: with 0, KEDA scales
+  # a target whose trigger is failing to zero after the cool-down, busy workers
+  # among them. With the store down KEDA cannot build the scaler: it makes no
+  # scaling decision, the replicas stay as they are and this never engages.
   fallback:
     failureThreshold: 3
     replicas: 1

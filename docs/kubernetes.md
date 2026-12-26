@@ -162,13 +162,17 @@ Both read `XLEN` of `slm-ocr:jobs`, the number of jobs unfinished: an entry is d
 | Scale-down window | 0 s and 300 s | the same |
 | While the job store cannot be read | The replicas stay | The replicas stay |
 
+**Production's 4 engines** is a sizing assumption, not a measured figure: a pool of 4 GPUs, one engine on each, which covers the 20 workers at about six busy workers to an engine. Set the engine's `maxReplicaCount` to the GPUs of your pool.
+
 **Up.** KEDA polls the stream, and on the first job it takes a Deployment from none to one replica. Beyond one, the HorizontalPodAutoscaler that KEDA makes (`keda-hpa-worker`, `keda-hpa-engine`) asks for one worker for each unfinished job, at the controller manager's interval, 15 s by default. A job submitted to an idle cluster waits for the engine and a worker to start: a worker whose engine is not ready takes nothing, so the job waits in the stream rather than failing.
 
 **Down.** The HPA lowers the workers as the jobs end, down to one; KEDA takes the last one, and the engine, to none once the stream has been empty for the cool-down. A scale-down may remove a worker that has a job running, since Kubernetes does not know which one is busy. It lets the attempt run for up to `WORKER_SHUTDOWN_TIMEOUT` and then hands the job back, not counted, to another worker: nothing is lost, but a job longer than that is run again from the start. An operator can choose which pod goes first with the annotation `controller.kubernetes.io/pod-deletion-cost`.
 
 **One engine for now.** The engine's formula asks for one engine however long the stream is; `XLEN` can pass the API's limit on unfinished jobs by the submissions in progress, so a plain target of that limit would ask for two. A second trigger, on the requests waiting at the engine, adds engines later in this milestone.
 
-**When the job store cannot be read**, the replicas stay as they are, a busy worker and its engine among them, and scaling goes on once it is back. Each `ScaledObject` sets a `fallback` of one replica: a failing trigger never counts as a reason to scale to zero. With `replicas: 0`, KEDA 2.21.2 would take a target whose trigger fails to none after the cool-down, busy or not. The fallback's own figure is not used here: the `redis-streams` scaler connects as it is built, so while the store is down KEDA cannot rebuild it, and in [the test](#in-ci) the `ScaledObject`s reported no fallback and no counted failure. A Deployment already at none stays there until the store is back.
+**When the job store cannot be read**, the replicas stay as they are, a busy worker and its engine among them, a Deployment at none is not started, and scaling goes on once the store is back. While the store is down KEDA cannot rebuild the scaler (the `redis-streams` scaler connects as it is built, and KEDA 2.21.2 discards it after a failed read), so it makes no scaling decision and the fallback never engages: in [the test](#in-ci) the `ScaledObject`s reported no fallback and no counted failure.
+
+Each `ScaledObject` still sets a `fallback`, for a server that answers `PING` while `XLEN` fails, as with a mistake in the ACL or a key of the wrong type. There the scaler is built and the failures are counted: after three, the workers are held as they are and the engine's formula reads the jobs as nil, which asks for one engine, and a target at none is started. Its `replicas` is 1 because with 0, KEDA would take a target whose trigger fails to none once the cool-down has passed, before those three failures, busy or not. This case is read from KEDA's source; no test here makes it.
 
 **Measured**, by `just kind-test` on GitHub's `ubuntu-24.04` runner (4 CPUs, 16 GB) with kind v0.33.0, Kubernetes v1.37.0, KEDA 2.21.2 and the kind overlay ([run](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51855934078/job/160319456685)): after a two-page document was submitted to an idle cluster, a worker and an engine were asked for within 3.2 s and the job ended 17.3 s after it was submitted; both were at none 26.0 s after that. A job whose worker was killed with SIGKILL ended 79 s after the kill, `WORKER_CLAIM_IDLE` (60 s) among them. These are times on kind with the simulator, not of a real recogniser.
 
@@ -181,7 +185,7 @@ kubectl annotate --namespace slm-ocr scaledobject/worker autoscaling.keda.sh/pau
 
 `just kind-measure` pauses both at no replicas while it measures, since the entries it writes count as jobs.
 
-**Namespace.** KEDA runs in a namespace of its own, so each trigger's address names the stack's: each overlay writes its namespace into it.
+**Namespace.** KEDA runs in a namespace of its own, so each trigger's address names the stack's: each overlay writes its namespace into it. An overlay layered on `production` with a `namespace:` of its own moves the `ScaledObject`s but not their addresses, since `production`'s replacement has run by then, and KEDA would not scale from zero: repeat the [`replacements` block](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/overlays/production/kustomization.yaml) in that overlay, where it works unchanged.
 
 ## The job store
 

@@ -107,8 +107,9 @@ def test_any_unfinished_job_asks_for_one_engine(overlay: Manifests) -> None:
 def test_an_unreadable_job_store_scales_nothing_down(
     overlay: Manifests, name: str, behavior: str
 ) -> None:
-    # One replica, not none: with 0, KEDA scales a target whose trigger fails to
-    # zero after the cool-down, whatever it is doing.
+    # For a store that answers PING while XLEN fails. One replica, not none: with
+    # 0, KEDA scales a target whose trigger fails to zero after the cool-down,
+    # whatever it is doing.
     assert spec(overlay, name)["fallback"] == {
         "failureThreshold": 3,
         "replicas": 1,
