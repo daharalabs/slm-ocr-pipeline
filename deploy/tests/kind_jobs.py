@@ -30,7 +30,10 @@ SUITE = ROOT / "contract-suite" / "src" / "slm_ocr_contract" / "suite"
 
 def run_contract_suite(url: str, environment: Mapping[str, str] | None = None) -> None:
     """The contract suite against the target at ``url``, a kind cluster's, with
-    ``environment`` added to this one; it fails unless every test passes."""
+    ``environment`` added to this one; it fails unless every test passes. The
+    options that this run's ``PYTEST_ADDOPTS`` adds, such as a CI job's
+    selection of tests, are not passed on to it."""
+    inherited = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
     ran = subprocess.run(  # noqa: S603 - this interpreter, on the suite
         [
             sys.executable,
@@ -38,6 +41,8 @@ def run_contract_suite(url: str, environment: Mapping[str, str] | None = None) -
             "pytest",
             str(SUITE),
             "--no-cov",
+            "--verbose",
+            "-rP",
             "-p",
             "no:cacheprovider",
             f"--base-url={url}",
@@ -47,7 +52,7 @@ def run_contract_suite(url: str, environment: Mapping[str, str] | None = None) -
             "--poll-interval=0.5",
         ],
         cwd=ROOT,
-        env=os.environ | dict(environment or {}),
+        env=inherited | dict(environment or {}),
         capture_output=True,
         text=True,
         timeout=900,

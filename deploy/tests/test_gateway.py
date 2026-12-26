@@ -4,12 +4,14 @@ on kind. No cluster: CI's Python job runs these."""
 
 import copy
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
+from kind_jobs import run_contract_suite
 from slm_kube import PLATFORM, gateway, manifests, pins, tools
 from slm_kube.manifests import Manifests
 
@@ -276,3 +278,21 @@ def test_each_kind_job_runs_its_own_tests(job: str, selected: str) -> None:
 
 def test_ci_ok_needs_the_gateways_job() -> None:
     assert {"kubernetes", "kubernetes-gateway"} <= set(_jobs()["ci-ok"]["needs"])
+
+
+def test_a_jobs_selection_of_tests_does_not_reach_the_contract_suite(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The suite runs in a pytest of its own, which would read the job's
+    ``PYTEST_ADDOPTS`` and, with its ``-k``, run none of its tests."""
+    given: dict[str, str] = {}
+
+    def run(command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        given.update(options["env"])
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k test_kind_gateway")
+    monkeypatch.setattr(subprocess, "run", run)
+    run_contract_suite("http://target.invalid", {"SSL_CERT_FILE": "ca.crt"})
+    assert "PYTEST_ADDOPTS" not in given
+    assert given["SSL_CERT_FILE"] == "ca.crt"
