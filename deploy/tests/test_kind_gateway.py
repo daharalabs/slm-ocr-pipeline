@@ -506,17 +506,21 @@ def test_a_call_without_a_valid_key_is_401_and_never_reaches_the_api(
             "a key under another header": {"headers": {"X-API-Key": contract}},
             "a deleted key": {"headers": _bearer(deleted)},
         }
-        before = _api_requests()
-        for what, sent in calls.items():
+    before = _api_requests()
+    document = {"document": ("document", b"%PDF-1.7")}
+    for what, sent in calls.items():
+        # A port forward for each: kubectl ends one in which a connection fails,
+        # and after a refused submission CI has found it gone at the next call.
+        with client(None) as gate:
             read = gate.get(_NOWHERE, **sent)
             assert read.status_code == 401, what
-            document = {"document": ("document", b"%PDF-1.7")}
             submitted = gate.post("/v1/jobs", files=document, **sent)
             assert submitted.status_code == 401, what
-        assert _api_requests() == before
-        # And the count does move for a call that the gateway lets by.
+    assert _api_requests() == before
+    # And the count does move for a call that the gateway lets by.
+    with client(None) as gate:
         assert _status(gate, contract) == 404
-        assert _api_requests() == before + 1
+    assert _api_requests() == before + 1
 
 
 @pytest.mark.parametrize("name", ["contract", "mcp"])
