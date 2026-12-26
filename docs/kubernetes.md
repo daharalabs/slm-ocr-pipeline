@@ -152,7 +152,7 @@ Everything in the namespace is closed by default: a policy denies all ingress an
 
 | From | To | Port | Why |
 |---|---|---|---|
-| Any pod, in any namespace | `api` | 8080 | Clients submit documents and read jobs; the gateway of milestone 12 narrows this to itself |
+| Anyone, inside or outside the cluster | `api` | 8080 | Clients submit documents and read jobs; the gateway of milestone 12 narrows this to itself |
 | `api` | `valkey` | 6379 | Jobs and their results |
 | `worker` | `valkey` | 6379 | The job stream |
 | `worker` | `engine` | 8000 | Recognition requests |
@@ -166,6 +166,7 @@ Everything in the namespace is closed by default: a policy denies all ingress an
 - **The namespaces and labels** of KEDA and Prometheus are those their publishers give them: the namespace `keda` and the label `app: keda-operator`; the namespace `monitoring` and the label `app.kubernetes.io/name: prometheus`. The cluster's DNS is the pods of `kube-system` labelled `k8s-app: kube-dns`. A cluster that runs any of them elsewhere, or a DNS cache on each node, patches the policies in its overlay. Those namespaces get no default-deny policy of their own, so KEDA reaches Prometheus and Grafana would reach it without any rule here.
 - **A pod of your own** in the namespace reaches the API and the DNS, and nothing else: give it a policy of its own for what it needs, on both ends, as [`just kind-measure`](#measurements) does for its benchmark pod.
 - **Not restricted:** a node reaches its own pods, so the kubelet's probes pass; and `kubectl port-forward` and `kubectl exec` reach a pod from inside it.
+- **The API server's proxy is restricted** (`kubectl proxy`, `…/pods/NAME:PORT/proxy/…`): it connects from the control-plane node, so what it sends to a pod on another node is dropped unless a rule admits that source, as only `api`'s 8080 does here. Use `kubectl port-forward` instead.
 - **The cluster must enforce them.** kind's own CNI does; a CNI that does not ignores them without a word. A connection made before a policy is applied survives it, so the overlays render the policies before every workload, and `kubectl apply` makes them first. On a cluster that already ran the stack without them, restart its pods to end the connections made before.
 
 [The tests on kind](#in-ci) open each connection from a fresh pod or from the program's own and check that it is let through or dropped.
