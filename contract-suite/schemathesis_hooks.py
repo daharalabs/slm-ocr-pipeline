@@ -7,8 +7,9 @@ in any case: no submission would get a job, and no job would be read. This says,
 for the copy of the document it loads, that the part is a file, and what to fill
 it with. It also keeps the name of a generated field to what a part's header may
 hold. The variable's headers are added to those of ``--header``, which win, and
-every header's value is hidden in what Schemathesis prints. Loaded through
-``schemathesis.toml``.
+every header's value is hidden in the requests Schemathesis prints. A response is
+printed as the target sent it, so one that repeats a value is printed with it.
+Loaded through ``schemathesis.toml``.
 """
 
 import os

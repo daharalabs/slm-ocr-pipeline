@@ -94,15 +94,50 @@ _TIMESTAMP = re.compile(
 )
 
 
+_HOW_A_TIME_IS_WRITTEN = "write a time as RFC 3339 does, in UTC, ending in Z"
+
+
+def _read_time(text: str) -> datetime:
+    # Pydantic, and ``fromisoformat``, would also read other forms as a time.
+    if not _TIMESTAMP.fullmatch(text):
+        raise ValueError(_HOW_A_TIME_IS_WRITTEN)
+    return datetime.fromisoformat(text)
+
+
 def _written_time(value: object, info: ValidationInfo) -> object:
-    # Pydantic would also read "20270105" as a time.
     if info.mode == "json" and isinstance(value, str):
-        if not _TIMESTAMP.fullmatch(value):
-            raise ValueError("write a time as RFC 3339 does, in UTC, ending in Z")
-        return datetime.fromisoformat(value)
+        return _read_time(value)
     if isinstance(value, datetime) and value.utcoffset() != timedelta(0):
         raise ValueError("a time is in UTC")
     return value
+
+
+def timeline_points(entry: object) -> dict[str, datetime]:
+    """The points of ``entry``, what the wrapper in an engine's container holds in
+    the Dict under its engine's name (results/README.md)::
+
+        {"container": <Modal task ID>, "points": {<point name>: <time>}}
+
+    Raises ``ValueError``, which quotes nothing of it, for anything else."""
+    held = cast("dict[str, object]", entry) if isinstance(entry, dict) else {}
+    points = held.get("points")
+    if (
+        set(held) != {"container", "points"}
+        or not isinstance(held["container"], str)
+        or not isinstance(points, dict)
+    ):
+        raise ValueError("it is not a container and its points")
+    read: dict[str, datetime] = {}
+    for name, value in cast("dict[str, object]", points).items():
+        if name not in CONTAINER_POINTS:
+            raise ValueError(f"a point is none of {', '.join(CONTAINER_POINTS)}")
+        try:
+            read[name] = _read_time(value if isinstance(value, str) else "")
+        except ValueError:
+            raise ValueError(
+                f"{name} is not a time: {_HOW_A_TIME_IS_WRITTEN}"
+            ) from None
+    return read
 
 
 Time = Annotated[AwareDatetime, BeforeValidator(_written_time)]
@@ -146,6 +181,9 @@ class EnginePoints(Part):
                 "first_token_received",
                 "last_token_received",
             ),
+            # The client's own, which the container's between them would let
+            # differ by the tolerance twice.
+            ("request_sent", "first_token_received", "last_token_received"),
         )
         return self
 
@@ -229,12 +267,23 @@ class Facts(Part):
         return self
 
 
+class EndToEndFacts(Facts):
+    """The facts of an ``end-to-end`` file, whose run has the project's own images
+    (C189)."""
+
+    @model_validator(mode="after")
+    def _names_the_images_its_own_are_made_of(self) -> Self:
+        if self.images.base is None or self.images.uv is None:
+            raise ValueError("give the digests of the base and uv images too")
+        return self
+
+
 class EngineColdStart(Facts):
     kind: Literal["engine"]
     points: EnginePoints
 
 
-class EndToEndColdStart(Facts):
+class EndToEndColdStart(EndToEndFacts):
     kind: Literal["end-to-end"]
     points: EndToEndPoints
 

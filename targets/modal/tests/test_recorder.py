@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.message import Message
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -36,6 +37,7 @@ DOCUMENT = ROOT / "contracts/examples/documents/two-page-text.pdf"
 
 ENGINE_DIGEST = "sha256:" + "a" * 64
 BASE_DIGEST = "sha256:" + "b" * 64
+UV_DIGEST = "sha256:" + "c" * 64
 # Made up. Neither may be written or printed.
 PLANTED = "planted-token-9f8e7d6c5b4a"
 PLANTED_ID = "planted-id-0a1b2c3d4e5f"
@@ -44,6 +46,7 @@ HEADERS = f"Modal-Key: {PLANTED_ID}\nModal-Secret: {PLANTED}\n"
 FACTS = [
     *("--engine", "vllm-glm-ocr", "--engine-version", "0.35.0"),
     *("--image", f"engine={ENGINE_DIGEST}", "--image", f"base={BASE_DIGEST}"),
+    *("--image", f"uv={UV_DIGEST}"),
     *("--gpu", "NVIDIA L4", "--compile-cache", "filled"),
 ]
 
@@ -97,8 +100,30 @@ class Counts:
         return self.running_now
 
 
-def no_timeline(name: str) -> Callable[[], Mapping[str, str]]:
+Read = Callable[[], Mapping[str, datetime]]
+
+
+def no_timeline(name: str, engine: str) -> Read:
     raise AssertionError("no Dict was named")
+
+
+def stand_in_dict(
+    entries: Mapping[str, object], named: list[str] | None = None
+) -> Callable[[str, str], Read]:
+    """The recorder's own reader, over a stand-in for the Modal Dict that holds
+    ``entries`` under their keys. The names it was opened by go into ``named``."""
+
+    def from_name(name: str) -> Any:
+        if named is not None:
+            named.append(name)
+        return SimpleNamespace(get=entries.get)
+
+    return partial(recorder.modal_dict_timeline, from_name=from_name)
+
+
+def entry(**points: str) -> dict[str, object]:
+    """An entry as the wrapper in the engine's container writes it."""
+    return {"container": "ta-01JEXAMPLE", "points": points}
 
 
 def run(
@@ -106,7 +131,7 @@ def run(
     url: str,
     *options: str,
     containers: Counts | None = None,
-    timeline: Callable[[str], Callable[[], Mapping[str, str]]] = no_timeline,
+    timeline: Callable[[str, str], Read] = no_timeline,
     facts: list[str] | None = None,
 ) -> int:
     return recorder.main(
@@ -228,21 +253,22 @@ def free_port() -> int:
 
 @dataclass
 class Wrapper:
-    """A stand-in for the Dict the engine container's wrapper writes to: the
-    engine stand-in writes its points when it is first asked whether it is
-    ready."""
+    """A stand-in for the wrapper in the engine's container, and for the Dict it
+    writes to: the engine stand-in writes the entry of ``engine`` when it is
+    first asked whether it is ready."""
 
-    points: dict[str, str] = field(default_factory=dict[str, str])
+    engine: str = "vllm-glm-ocr"
+    entries: dict[str, object] = field(default_factory=dict[str, object])
     names: list[str] = field(default_factory=list[str])
 
     def start(self, asked: Asked) -> Answer:
-        for point in cold_start.CONTAINER_POINTS:
-            self.points.setdefault(point, now())
+        if self.engine not in self.entries:
+            points = {point: now() for point in cold_start.CONTAINER_POINTS}
+            self.entries[self.engine] = entry(**points)
         return (200, {}, "")
 
-    def __call__(self, name: str) -> Callable[[], Mapping[str, str]]:
-        self.names.append(name)
-        return lambda: dict(self.points)
+    def __call__(self, name: str, engine: str) -> Read:
+        return stand_in_dict(self.entries, self.names)(name, engine)
 
 
 def never(number: int, request: Asked) -> Answer:
@@ -335,12 +361,20 @@ def test_against_the_local_server_it_writes_every_point_of_an_end_to_end_run(
     assert file.app == "slm-ocr-target"
     assert file.commit == head(repository)
     assert (file.engine.name, file.engine.version) == ("vllm-glm-ocr", "0.35.0")
-    assert (file.images.engine, file.images.base) == (ENGINE_DIGEST, BASE_DIGEST)
+    images = file.images
+    assert (images.engine, images.base, images.uv) == (
+        ENGINE_DIGEST,
+        BASE_DIGEST,
+        UV_DIGEST,
+    )
+    # Which container it was goes into no file.
+    assert "ta-01JEXAMPLE" not in text
     assert (file.gpu, file.compile_cache) == ("NVIDIA L4", "filled")
     assert file.command.startswith("just modal-target-cold-start '<base-url>' ")
     assert "--timeline-dict a-timeline" in file.command
     assert counts.asked == ["slm-ocr-target"]
-    assert wrapper.names == ["a-timeline"]
+    # Once before the run and once after it.
+    assert wrapper.names == ["a-timeline", "a-timeline"]
     for unwanted in (url, "127.0.0.1", PLANTED, PLANTED_ID, "Modal-", str(tmp_path)):
         assert unwanted not in text, unwanted
         assert unwanted not in output.out + output.err, unwanted
@@ -380,13 +414,10 @@ def test_without_a_dict_the_file_has_no_container_point(repository: Path) -> Non
     }
 
 
-def test_a_point_left_by_an_earlier_run_or_not_a_time_is_left_out(
+def test_a_point_left_by_an_earlier_run_is_left_out(
     repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    left = {
-        "container_started": "2020-01-01T00:00:00Z",
-        "weights_loaded": "soon",
-    }
+    left = {"vllm-glm-ocr": entry(container_started="2020-01-01T00:00:00Z")}
 
     with target() as fake:
         code = run(
@@ -394,7 +425,7 @@ def test_a_point_left_by_an_earlier_run_or_not_a_time_is_left_out(
             fake.url,
             "--timeline-dict",
             "d",
-            timeline=lambda name: lambda: left,
+            timeline=stand_in_dict(left),
         )
 
     assert code == 0
@@ -541,8 +572,8 @@ def test_it_refuses_to_start_where_the_containers_cannot_be_counted(
 def test_it_refuses_to_start_where_the_dict_cannot_be_read(
     repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def broken(name: str) -> Callable[[], Mapping[str, str]]:
-        def read() -> Mapping[str, str]:
+    def broken(name: str, engine: str) -> Read:
+        def read() -> Mapping[str, datetime]:
             raise modal.exception.NotFoundError("no Dict in the workspace someone")
 
         return read
@@ -562,8 +593,8 @@ def test_a_dict_that_fails_after_the_run_loses_no_other_point(
 ) -> None:
     reads: list[None] = []
 
-    def breaks(name: str) -> Callable[[], Mapping[str, str]]:
-        def read() -> Mapping[str, str]:
+    def breaks(name: str, engine: str) -> Read:
+        def read() -> Mapping[str, datetime]:
             reads.append(None)
             if len(reads) > 1:
                 raise modal.exception.ConnectionError("gone")
@@ -748,18 +779,175 @@ def test_an_app_that_cannot_be_counted_is_refused(
     assert fake.asked == []
 
 
-def test_the_dict_s_container_points_are_read_by_their_names() -> None:
-    held = {"container_started": "2027-01-05T10:00:00Z", "weights_loaded": 3}
+def test_the_entry_of_the_engine_is_read_as_the_wrapper_writes_it() -> None:
+    # The layout of results/README.md, written out: the two sides share no code.
+    entries: dict[str, object] = {
+        "vllm-glm-ocr": {
+            "container": "ta-01JEXAMPLE",
+            "points": {
+                "container_started": "2027-01-05T10:00:20.000001Z",
+                "engine_process_started": "2027-01-05T10:00:21Z",
+                "weights_loaded": "2027-01-05T10:01:30.5Z",
+                "engine_ready": "2027-01-05T10:02:00Z",
+            },
+        },
+        "sglang-glm-ocr": {"container": "", "points": {}},
+    }
     named: list[str] = []
+    timeline = stand_in_dict(entries, named)
 
-    def from_name(name: str) -> Any:
-        named.append(name)
-        return SimpleNamespace(get=held.get)
+    assert timeline("slm-ocr-cold-start", "vllm-glm-ocr")() == {
+        "container_started": datetime(2027, 1, 5, 10, 0, 20, 1, tzinfo=UTC),
+        "engine_process_started": datetime(2027, 1, 5, 10, 0, 21, tzinfo=UTC),
+        "weights_loaded": datetime(2027, 1, 5, 10, 1, 30, 500_000, tzinfo=UTC),
+        "engine_ready": datetime(2027, 1, 5, 10, 2, tzinfo=UTC),
+    }
+    assert timeline("slm-ocr-cold-start", "sglang-glm-ocr")() == {}
+    # An engine that has written nothing yet.
+    assert timeline("slm-ocr-cold-start", "vllm-qwen3.5-4b")() == {}
+    assert set(named) == {"slm-ocr-cold-start"}
 
-    read = recorder.modal_dict_timeline("a-timeline", from_name=from_name)
 
-    assert read() == {"container_started": "2027-01-05T10:00:00Z"}
-    assert named == ["a-timeline"]
+def of(**points: object) -> dict[str, object]:
+    return {"container": "ta-planted", "points": points}
+
+
+NOT_A_TIME = "weights_loaded is not a time"
+NOT_AN_ENTRY = "it is not a container and its points"
+
+
+@pytest.mark.parametrize(
+    ("held", "said"),
+    [
+        ("2027-01-05T10:00:00Z", NOT_AN_ENTRY),
+        ({}, NOT_AN_ENTRY),
+        ({"points": {}}, NOT_AN_ENTRY),
+        ({"container": "ta-planted"}, NOT_AN_ENTRY),
+        ({"container": 1, "points": {}}, NOT_AN_ENTRY),
+        ({"container": "ta-planted", "points": []}, NOT_AN_ENTRY),
+        (of() | {"planted": 1}, NOT_AN_ENTRY),
+        (of(planted="2027-01-05T10:00:00Z"), "a point is none of container_"),
+        (of(weights_loaded=3), NOT_A_TIME),
+        (of(weights_loaded="planted"), NOT_A_TIME),
+        (of(weights_loaded="2027-01-05T15:30:20+05:30"), NOT_A_TIME),
+        (of(weights_loaded="20270105T100130+0000"), NOT_A_TIME),
+        (of(weights_loaded="2027-01-05T10:01:30"), NOT_A_TIME),
+        (of(weights_loaded="2027-02-30T10:01:30Z"), NOT_A_TIME),
+    ],
+)
+def test_an_entry_of_another_layout_is_refused_and_not_quoted(
+    held: object, said: str
+) -> None:
+    read = stand_in_dict({"vllm-glm-ocr": held})("d", "vllm-glm-ocr")
+
+    with pytest.raises(recorder.RecorderError, match=said) as refused:
+        read()
+
+    assert "the Dict's entry for vllm-glm-ocr" in str(refused.value)
+    assert "planted" not in str(refused.value)
+
+
+def test_an_entry_of_another_layout_stops_the_run_before_anything_is_sent(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    held = {"vllm-glm-ocr": of(weights_loaded="soon")}
+
+    with target() as fake:
+        code = run(
+            repository, fake.url, "--timeline-dict", "d", timeline=stand_in_dict(held)
+        )
+
+    assert code == 1
+    assert NOT_A_TIME in capsys.readouterr().err
+    assert fake.asked == []
+
+
+def test_an_entry_that_turns_out_wrong_after_the_run_loses_no_other_point(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    held: dict[str, object] = {}
+
+    def timeline(name: str, engine: str) -> Read:
+        read = stand_in_dict(held)(name, engine)
+
+        def then_wrong() -> Mapping[str, datetime]:
+            try:
+                return read()
+            finally:
+                held[engine] = of(weights_loaded="soon")
+
+        return then_wrong
+
+    with target() as fake:
+        assert run(repository, fake.url, "--timeline-dict", "d", timeline=timeline) == 0
+
+    errors = capsys.readouterr().err
+    assert NOT_A_TIME in errors
+    assert "its points are not recorded" in errors
+    assert written(repository)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--header", f"Modal-Secret: {PLANTED}"],
+        [f"--header=Modal-Secret: {PLANTED}"],
+        [f"http://{PLANTED}.example.test"],
+        [f"--{PLANTED}: x"],
+        [f"--eng=Modal-Secret: {PLANTED}"],
+        ["--compile-cache", f"Modal-Secret: {PLANTED}"],
+        ["--poll-timeout", f"Modal-Secret: {PLANTED}"],
+    ],
+    ids=[
+        "header",
+        "header-equals",
+        "second-url",
+        "as-an-option",
+        "abbreviation",
+        "as-a-choice",
+        "as-a-number",
+    ],
+)
+def test_an_argument_it_does_not_take_is_not_printed_back(
+    extra: list[str], repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    counts = Counts()
+
+    with target() as fake, pytest.raises(SystemExit) as stopped:
+        run(repository, fake.url, *extra, containers=counts)
+
+    assert stopped.value.code == 2
+    output = capsys.readouterr()
+    assert PLANTED not in output.out + output.err
+    assert fake.asked == []
+    assert counts.asked == []
+
+
+def test_the_options_it_does_not_take_are_named(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with target() as fake, pytest.raises(SystemExit):
+        run(repository, fake.url, "--header", f"Modal-Secret: {PLANTED}")
+
+    errors = capsys.readouterr().err
+    assert "--header" in errors
+    assert recorder.HEADERS_VARIABLE in errors
+
+
+@pytest.mark.parametrize("image", ["base", "uv"])
+def test_every_image_of_an_end_to_end_run_has_to_be_given(
+    image: str, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    facts = list(FACTS)
+    at = next(i for i, word in enumerate(facts) if word.startswith(f"{image}="))
+    del facts[at - 1 : at + 1]
+
+    with target() as fake, pytest.raises(SystemExit) as stopped:
+        run(repository, fake.url, facts=facts)
+
+    assert stopped.value.code == 2
+    assert "base and uv" in capsys.readouterr().err
+    assert fake.asked == []
 
 
 # Modal's own client, called as the adapters call it: with no profile and a
@@ -770,7 +958,7 @@ from slm_ocr_modal.target import recorder
 
 for call in (
     recorder.ModalContainers("slm-ocr-target").running,
-    recorder.modal_dict_timeline("a-timeline"),
+    recorder.modal_dict_timeline("a-timeline", "vllm-glm-ocr"),
 ):
     try:
         call()

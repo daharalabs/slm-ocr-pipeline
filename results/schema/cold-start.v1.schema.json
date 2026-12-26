@@ -356,7 +356,18 @@
           "$ref": "#/$defs/engine"
         },
         "images": {
-          "$ref": "#/$defs/images"
+          "description": "With the base and uv images, which the project's own images are made of.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/images"
+            },
+            {
+              "required": [
+                "base",
+                "uv"
+              ]
+            }
+          ]
         },
         "gpu": {
           "description": "The GPU as Modal reports it.",

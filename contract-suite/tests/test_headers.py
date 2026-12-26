@@ -46,3 +46,21 @@ def test_a_variable_that_cannot_be_read_is_refused_without_its_value() -> None:
 )
 def test_a_header_s_value_is_hidden(value: str, text: str, shown: str) -> None:
     assert headers.hidden(text, [("Name", value)]) == shown
+
+
+@pytest.mark.parametrize(
+    ("value", "text", "shown"),
+    [
+        ("planted-token", "{'d': 'planted-tok...'}", "{'d': '<hidden>...'}"),
+        ("planted-token", "{'d': '...ted-token'}", "{'d': '...<hidden>'}"),
+        ("planted-token", "plan...oken", "<hidden>...<hidden>"),
+        # The token alone, cut.
+        ("Bearer planted-token", "got planted-t... back", "got <hidden>... back"),
+        # Fewer characters than a value that is hidden at all.
+        ("planted-token", "pla...ken", "pla...ken"),
+    ],
+)
+def test_what_a_shortened_text_keeps_of_a_value_is_hidden(
+    value: str, text: str, shown: str
+) -> None:
+    assert headers.hidden(text, [("Name", value)]) == shown

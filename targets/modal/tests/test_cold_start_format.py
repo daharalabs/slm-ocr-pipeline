@@ -71,6 +71,26 @@ def test_the_container_points_of_an_end_to_end_file_may_be_absent() -> None:
     assert by_models(document)
 
 
+@pytest.mark.parametrize("image", ["base", "uv"])
+def test_an_end_to_end_file_names_the_images_the_project_s_own_are_made_of(
+    image: str,
+) -> None:
+    document = end_to_end_document()
+    del document["images"][image]
+
+    assert not by_schema(document)
+    assert not by_models(document)
+
+
+@pytest.mark.parametrize("image", ["base", "uv"])
+def test_an_engine_file_may_leave_them_out(image: str) -> None:
+    document = engine_document()
+    del document["images"][image]
+
+    assert by_schema(document)
+    assert by_models(document)
+
+
 def test_a_client_without_a_named_processor_is_accepted() -> None:
     document = engine_document()
     del document["client"]["processor"]
@@ -280,6 +300,21 @@ def test_a_point_out_of_order_is_refused(kind: str, earlier: str, later: str) ->
 
     assert not by_models(document)
     with pytest.raises(ValidationError, match="out of order"):
+        cold_start.parse(json.dumps(document))
+
+
+def test_the_client_s_points_of_an_engine_file_are_ordered_among_themselves() -> None:
+    # Each neighbour is within the second two clocks may differ by, and the
+    # client's own points still go backwards.
+    document = engine_document()
+    points = document["points"]
+    points["request_sent"] = at_time("00.000")
+    for point in cold_start.CONTAINER_POINTS:
+        points[point] = "2027-01-05T09:59:59Z"
+    for point in ("first_token_received", "last_token_received"):
+        points[point] = "2027-01-05T09:59:58Z"
+
+    with pytest.raises(ValidationError, match="first_token_received is before"):
         cold_start.parse(json.dumps(document))
 
 

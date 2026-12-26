@@ -142,7 +142,9 @@ PLANTED_ID = "planted-id-0a1b2c3d4e5f"
 
 
 @contextmanager
-def recording_target(answer: str) -> Generator[tuple[str, list[Message]]]:
+def recording_target(
+    answer: str, *, padding: int = 0
+) -> Generator[tuple[str, list[Message]]]:
     """A target that records the headers of each request, and answers it with a
     403, or drops the connection."""
     seen: list[Message] = []
@@ -166,8 +168,30 @@ def recording_target(answer: str) -> Generator[tuple[str, list[Message]]]:
                 self.send_header("content-length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+            elif answer == "echo-long":
+                self.send(202, {"job_id": "x", "status": "queued"}, "jobs/x")
             else:
                 self.send_error(403)
+
+        def do_GET(self) -> None:
+            # A failed job whose message is what was sent, over and over, and
+            # too long to be shown whole.
+            secret = self.headers["modal-secret"]
+            error = {
+                "code": "processing_failed",
+                "message": "x" * padding + secret * 20,
+            }
+            self.send(200, {"job_id": "x", "status": "failed", "error": error})
+
+        def send(self, status: int, answer: object, location: str = "") -> None:
+            body = json.dumps(answer).encode()
+            self.send_response(status)
+            self.send_header("content-type", "application/json")
+            if location:
+                self.send_header("location", location)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Recorder) as server:
         serving = threading.Thread(
@@ -249,9 +273,26 @@ def test_a_run_that_fails_prints_no_header_s_value(answer: str) -> None:
     assert finished.returncode == pytest.ExitCode.TESTS_FAILED, finished.stdout
     printed = finished.stdout + finished.stderr
     for value in (PLANTED, PLANTED_ID):
-        # Nor a part of it, as a shortened representation would leave.
-        assert value[:12] not in printed
-        assert value[-12:] not in printed
+        assert value not in printed
+
+
+@pytest.mark.parametrize("padding", range(80, 120, 8))
+def test_a_shortened_answer_shows_no_part_of_a_header_s_value(padding: int) -> None:
+    # At pytest's default verbosity a failing check shows the two ends of a long
+    # answer, and the cut can fall inside a value. The answer repeats the value,
+    # so that it does, wherever the cut is.
+    with recording_target("echo-long", padding=padding) as (url, _):
+        finished = run_suite(
+            *("--base-url", url, "--poll-interval", "0.01"),
+            test="test_read.py::test_a_job_ends_with_the_expected_outcome",
+            headers=f"Modal-Secret: {PLANTED}",
+        )
+
+    assert finished.returncode == pytest.ExitCode.TESTS_FAILED, finished.stdout
+    printed = finished.stdout + finished.stderr
+    assert "..." in printed
+    assert PLANTED[:6] not in printed
+    assert PLANTED[-6:] not in printed
 
 
 def submitted_for_watching(*options: str) -> bytes:

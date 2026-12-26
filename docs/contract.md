@@ -18,7 +18,7 @@ The contract has no authentication, which is the job of each target's perimeter.
 $ just contract https://example.test "--header 'Authorization: Bearer <token>'" --header Key:<key>
 ```
 
-A header that holds a token is better given in the variable `SLM_OCR_CONTRACT_HEADERS`, so that the token is on no command line and in no shell history. It is written as `SLM_OCR_ENGINE_HEADERS` is, one `Name: value` a line, blank lines left out, and is read by `just contract`, [`just schemathesis`](#schemathesis) and `just modal-target-cold-start` ([cold starts](modal.md#recording-a-cold-start)). A `--header` of the same name, in whatever case, wins over the variable's.
+A header that holds a token is better given in the variable `SLM_OCR_CONTRACT_HEADERS`, so that the token is on no command line and in no shell history. It is written as `SLM_OCR_ENGINE_HEADERS` is, one `Name: value` a line, blank lines left out, and is read by `just contract`, [`just schemathesis`](#schemathesis) and `just modal-target-cold-start` ([cold starts](modal.md#recording-a-cold-start)). For the suite and Schemathesis, a `--header` of the same name, in whatever case, wins over the variable's.
 
 Set it in the shell that the commands run from, for example from a file of your own outside the checkout, and delete or keep that file as you keep a password:
 
@@ -27,7 +27,7 @@ $ export SLM_OCR_CONTRACT_HEADERS="$(cat ~/proxy-headers)"
 $ just contract https://example.test
 ```
 
-No value of a header is printed by either command. Where headers are given, the suite shows short tracebacks, without the arguments of the calls, and `<hidden>` where a message would quote a value of four characters or more. The base URL is not hidden: leave it out of anything you publish where it says whose target it is.
+The suite prints no header's value: where headers are given, it shows short tracebacks, without the arguments of the calls, and `<hidden>` where a message would quote a value of four characters or more, or the part of one that a shortened message keeps. Schemathesis hides the values in the requests it prints, but prints a response as the target sent it, so a response that repeats a value is printed with it: check such output before you share it. `just modal-target-cold-start` takes headers from the variable only, and prints none. The base URL is not hidden: leave it out of anything you publish where it says whose target it is.
 
 ## Options
 

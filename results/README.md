@@ -79,11 +79,11 @@ results/cold-start/<app>/<YYYY-MM-DD>-<id>.json    one run each, by the day of i
 | `schema_version` | `1.0.0` |
 | `kind` | `engine`, the start of an engine ([milestone 4 breakdown](../plans/milestone-04-inference-on-modal.md), C60), or `end-to-end`, from submitting a job to receiving its result ([milestone 6 breakdown](../plans/milestone-06-modal-target.md), C182) |
 | `id` | The run's identifier |
-| `commit` | This repository's commit that ran |
+| `commit` | This repository's commit that ran, read from the checkout that the recording command runs in, which therefore has to be the one that is deployed |
 | `command` | The command line, with no URL |
 | `app` | The Modal app's name |
 | `engine` | Its name, such as `vllm-glm-ocr`, and its version |
-| `images` | The digest of `engine`'s image, and of the `base` and `uv` images of the project's own images where the run used them |
+| `images` | The digest of `engine`'s image, and of the `base` and `uv` images that the project's own images are made of: both are required in an `end-to-end` file, whose application runs in them |
 | `gpu` | The GPU as Modal reports it |
 | `client` | The architecture, processor and operating system of the machine that sent the request, never its name |
 | `compile_cache` | `empty` or `filled`: the engine's compile cache as the engine started |
@@ -104,7 +104,15 @@ results/cold-start/<app>/<YYYY-MM-DD>-<id>.json    one run each, by the day of i
 
 A point is never estimated: one that is not known is absent. The models refuse a file whose points are out of order, which a schema cannot say. Points of one clock never go backwards; two clocks, each NTP-synchronised, may differ by up to one second. The 202 and the job's start are not ordered, as a job may start before the client has its answer.
 
-**The engine container's points.** A wrapper in the engine's container hands them to the client through a `modal.Dict`: each under its name above, as an RFC 3339 time in UTC ending in `Z`, written anew at every start. The client takes only those after its `request_sent`, so a point left by an earlier run is not recorded again.
+**The engine container's points.** A wrapper in the engine's container hands them to the client through the `modal.Dict` `slm-ocr-cold-start`, one entry for each engine:
+
+```
+key:    the engine's name, such as vllm-glm-ocr
+value:  {"container": <the Modal task ID of the container that wrote it>,
+         "points": {<point name>: <time>, ...}}
+```
+
+The point names are those of the engine container's clock in the table above, and each time is an RFC 3339 time in UTC ending in `Z`. The wrapper puts the whole entry again each time it has a new point, so a reader never sees the points of two containers together; an entry may not hold every point yet. A reader refuses an entry of any other layout. The client takes only the points after its `request_sent`, so one left by an earlier run is not recorded again. The container's ID goes into no file.
 
 **What a file never holds.** No URL or address, no header and no home directory's path: the schema and the models refuse each in any text of a file. The writer also takes the run's secrets, the engine's or the target's URL and every header's name and value, and writes nothing if one of them, or the machine's name, is anywhere in the file.
 

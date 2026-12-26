@@ -15,7 +15,11 @@ def _document(kind: str, points: dict[str, str]) -> dict[str, Any]:
         "command": f"just modal-target-cold-start '<base-url>' --run-of {kind}",
         "app": "slm-ocr-target",
         "engine": {"name": "vllm-glm-ocr", "version": "0.35.0"},
-        "images": {"engine": DIGEST, "base": "sha256:" + "b" * 64},
+        "images": {
+            "engine": DIGEST,
+            "base": "sha256:" + "b" * 64,
+            "uv": "sha256:" + "c" * 64,
+        },
         "gpu": "NVIDIA L4",
         "client": {
             "architecture": "arm64",

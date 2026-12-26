@@ -118,17 +118,17 @@ It first counts the containers of every function of the app, and refuses to star
 ```console
 $ just modal-target-cold-start <base-url> --engine vllm-glm-ocr --engine-version <version> \
     --image engine=sha256:<digest> --image base=sha256:<digest> --image uv=sha256:<digest> \
-    "--gpu 'NVIDIA L4'" --compile-cache filled --timeline-dict <dict>
+    "--gpu 'NVIDIA L4'" --compile-cache filled --timeline-dict slm-ocr-cold-start
 ```
 
 | Option | What it gives |
 | --- | --- |
 | `--engine`, `--engine-version` | The engine the app was built with, and its version |
-| `--image NAME=sha256:…` | The digest of each image: `engine`, and `base` and `uv` of the project's own images; repeatable |
+| `--image NAME=sha256:…` | The digest of each image, all three required: `engine`, and `base` and `uv` of the project's own images |
 | `--gpu` | The GPU as Modal reports it |
 | `--compile-cache {empty,filled}` | The state of the engine's compile cache as the engine started |
-| `--timeline-dict NAME` | The Modal Dict that the wrapper in the engine's container writes its [points](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/results/README.md#cold-start-files) to. Without it, the file has none of them |
+| `--timeline-dict NAME` | The Modal Dict that the wrapper in the engine's container writes its [points](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/results/README.md#cold-start-files) to, `slm-ocr-cold-start`; the entry of `--engine` is read. Without it, the file has none of them |
 | `--app NAME` | The app, `slm-ocr-target` if not given |
 | `--poll-timeout SECONDS` | How long the job may take, 1,200 if not given |
 
-The headers that Modal's proxy asks for are read from [`SLM_OCR_CONTRACT_HEADERS`](contract.md#headers). Before anything is sent, the command refuses a checkout with uncommitted changes, other than new files under `results/`, and a fact that a file cannot hold. It prints no URL and no header. A run that ends in a result but whose file would be refused, as with points out of order, prints its points, so that a paid run is not lost with its file.
+The headers that Modal's proxy asks for are read from [`SLM_OCR_CONTRACT_HEADERS`](contract.md#headers). Before anything is sent, the command refuses a checkout with uncommitted changes, other than new files under `results/`, and a fact that a file cannot hold. It prints no URL and no header, and takes headers from the variable only. It also refuses an entry of the Dict that is not laid out as [the format says](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/results/README.md#cold-start-files). A run that ends in a result but whose file would be refused, as with points out of order, prints its points, so that a paid run is not lost with its file.

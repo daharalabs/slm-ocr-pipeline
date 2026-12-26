@@ -1,6 +1,6 @@
 """Schemathesis run as ``just schemathesis`` runs it: the headers of
 ``SLM_OCR_CONTRACT_HEADERS`` are sent with every request, and no header's value
-is in what it prints."""
+is in the requests it prints. A response is printed as the target sent it."""
 
 import os
 import subprocess

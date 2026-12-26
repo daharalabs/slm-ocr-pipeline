@@ -5,17 +5,20 @@ It counts the containers of the app and starts only if none runs. Then it submit
 ``two-page-text.pdf``, polls the job every 0.5 s, reads the result, and writes a
 cold-start file of kind ``end-to-end`` under ``results/cold-start/``. The points
 of the engine's container, where the wrapper in it gives them (C60), are read from
-the Dict named with ``--timeline-dict``.
+the engine's entry in the Dict named with ``--timeline-dict``
+(results/README.md).
 
 The headers the target's proxy asks for come from ``SLM_OCR_CONTRACT_HEADERS``,
 as for the contract suite, so that no token is on a command line. Nothing it
-prints or writes holds the target's URL or a header.
+prints or writes holds the target's URL or a header, and an argument it does not
+take is not printed back, as it may be one.
 """
 
 import argparse
 import json
 import os
 import platform
+import re
 import sys
 import time
 import uuid
@@ -56,8 +59,11 @@ DOCUMENT = REPOSITORY / "contracts/examples/documents/two-page-text.pdf"
 _CONTAINER_POINTS = ("container_started", "weights_loaded", "engine_ready")
 _UNFINISHED = ("queued", "running")
 
-Timeline = Callable[[], Mapping[str, str]]
-"""Reads the points the engine's container has written, each an RFC 3339 time."""
+# A word that is an option's name and nothing else, so that it can be repeated.
+_OPTION_NAME = re.compile(r"--[a-z]+(-[a-z]+)*")
+
+Timeline = Callable[[], Mapping[str, datetime]]
+"""Reads the points the engine's container has written."""
 
 
 class RecorderError(Exception):
@@ -101,18 +107,22 @@ class ModalContainers:
 
 
 def modal_dict_timeline(
-    name: str, *, from_name: Callable[[str], Any] | None = None
+    name: str, engine: str, *, from_name: Callable[[str], Any] | None = None
 ) -> Timeline:
-    """The points in the Modal Dict ``name``, each under its name."""
+    """The points of ``engine``'s entry in the Modal Dict ``name``; none where it
+    has no entry. An entry of another layout raises ``RecorderError``."""
     open_dict = from_name or cast("Callable[[str], Any]", modal.Dict.from_name)
 
-    def read() -> Mapping[str, str]:
-        held = open_dict(name)
-        return {
-            point: value
-            for point in _CONTAINER_POINTS
-            if isinstance(value := held.get(point), str)
-        }
+    def read() -> Mapping[str, datetime]:
+        entry = open_dict(name).get(engine)
+        if entry is None:
+            return {}
+        try:
+            return cold_start.timeline_points(entry)
+        except ValueError as error:
+            raise RecorderError(
+                f"the Dict's entry for {engine} cannot be used: {error}"
+            ) from None
 
     return read
 
@@ -139,11 +149,13 @@ def _check_containers(containers: Containers) -> None:
         )
 
 
-def _read_timeline(timeline: Timeline | None) -> Mapping[str, str]:
+def _read_timeline(timeline: Timeline | None) -> Mapping[str, datetime]:
     if timeline is None:
         return {}
     try:
         return timeline()
+    except RecorderError:
+        raise
     except Exception as error:
         raise RecorderError(
             f"the Dict could not be read ({type(error).__name__})"
@@ -154,7 +166,7 @@ def _container_points(
     timeline: Timeline | None, since: datetime
 ) -> dict[str, datetime]:
     """The container's points of this run. One left by an earlier run, or that
-    cannot be read, is left out and said, and costs no other point."""
+    cannot be read, is left out and said, and costs no point of another clock."""
     if timeline is None:
         return {}
     try:
@@ -164,17 +176,11 @@ def _container_points(
         return {}
     points: dict[str, datetime] = {}
     for name in _CONTAINER_POINTS:
-        try:
-            at = datetime.fromisoformat(held[name])
-        except (KeyError, ValueError):
-            at = None
-        # In UTC, and of this run.
-        if at is not None and at.utcoffset() is not None:
-            at = at.astimezone(UTC)
-            if at >= since - cold_start.CLOCK_TOLERANCE:
-                points[name] = at
-                continue
-        _say(f"{name} is not recorded: the Dict holds no time of this run for it")
+        at = held.get(name)
+        if at is not None and at >= since - cold_start.CLOCK_TOLERANCE:
+            points[name] = at
+        else:
+            _say(f"{name} is not recorded: the Dict holds no time of this run for it")
     return points
 
 
@@ -303,7 +309,11 @@ def _points(points: Mapping[str, str], since: datetime) -> str:
 
 
 def _positive(text: str) -> float:
-    value = float(text)
+    try:
+        value = float(text)
+    except ValueError:
+        # argparse would print back what it could not read.
+        value = 0.0
     if not 0 < value < float("inf"):
         raise argparse.ArgumentTypeError("a number of seconds above 0")
     return value
@@ -321,6 +331,8 @@ def _parser() -> argparse.ArgumentParser:
         prog="just modal-target-cold-start",
         description="Record one cold start of the Modal target, end to end, "
         "starting only if no container of the app runs.",
+        # An abbreviation that could be two options would be printed back.
+        allow_abbrev=False,
     )
     parser.add_argument("base_url", metavar="base-url", help="where the target is")
     parser.add_argument("--app", default=APP, help="the app (default: %(default)s)")
@@ -332,13 +344,15 @@ def _parser() -> argparse.ArgumentParser:
         required=True,
         type=_image,
         metavar="NAME=DIGEST",
-        help="the digest of an image: engine, and base and uv where used; repeatable",
+        help="the digest of an image: engine, base and uv, each given",
     )
     parser.add_argument("--gpu", required=True, help="as Modal reports it")
     parser.add_argument(
         "--compile-cache",
         required=True,
-        choices=["empty", "filled"],
+        # Checked with the other facts: argparse's own choices print back a value
+        # that is none of them.
+        metavar="{empty,filled}",
         help="the engine's compile cache as the engine starts",
     )
     parser.add_argument(
@@ -378,7 +392,7 @@ def _facts(options: argparse.Namespace, command: str, commit: str) -> dict[str, 
         "client": client().model_dump(mode="json"),
         "compile_cache": options.compile_cache,
     }
-    cold_start.Facts.model_validate_json(json.dumps(facts))
+    cold_start.EndToEndFacts.model_validate_json(json.dumps(facts))
     return facts
 
 
@@ -390,17 +404,33 @@ def _why(error: ValidationError) -> str:
     )
 
 
+def _options(
+    parser: argparse.ArgumentParser, arguments: Sequence[str]
+) -> argparse.Namespace:
+    """The options of ``arguments``. What is left over is not repeated, as
+    argparse would, but for the names of options: it can be a header."""
+    options, rest = parser.parse_known_args(arguments)
+    if rest:
+        names = [word.partition("=")[0] for word in rest]
+        named = " ".join(name for name in names if _OPTION_NAME.fullmatch(name))
+        parser.error(
+            f"arguments it does not take{f', among them {named}' if named else ''} "
+            f"(not repeated in full; headers are read from {HEADERS_VARIABLE} only)"
+        )
+    return options
+
+
 def main(
     arguments: list[str] | None = None,
     *,
     containers: Callable[[str], Containers] = ModalContainers,
-    timeline: Callable[[str], Timeline] = modal_dict_timeline,
+    timeline: Callable[[str, str], Timeline] = modal_dict_timeline,
     repository: Path = REPOSITORY,
     poll_interval: float = POLL_INTERVAL,
 ) -> int:
     arguments = sys.argv[1:] if arguments is None else arguments
     parser = _parser()
-    options = parser.parse_args(arguments)
+    options = _options(parser, arguments)
     try:
         headers = {
             name: value.get_secret_value()
@@ -420,7 +450,11 @@ def main(
         except ValidationError as error:
             parser.error(f"a fact cannot be written: {_why(error)}")
         refuse(cast("JsonValue", facts), secrets, machine)
-        dict_read = timeline(options.timeline_dict) if options.timeline_dict else None
+        dict_read = (
+            timeline(options.timeline_dict, options.engine)
+            if options.timeline_dict
+            else None
+        )
         _read_timeline(dict_read)
         _check_containers(containers(options.app))
         with httpx.Client(

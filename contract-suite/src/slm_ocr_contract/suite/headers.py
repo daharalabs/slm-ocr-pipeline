@@ -34,10 +34,17 @@ _SHORTEST_HIDDEN = 4
 
 def hidden(text: str, headers: Sequence[tuple[str, str]]) -> str:
     """``text`` without the value of any of ``headers``, or the token a value
-    such as ``Bearer <token>`` ends with."""
+    such as ``Bearer <token>`` ends with, or what a shortened representation
+    keeps of either: its start before ``...``, or its end after."""
     values = {part for _, value in headers for part in (value, *value.split()[-1:])}
     # Longest first, so that a whole value goes before the token inside it.
     for value in sorted(values, key=len, reverse=True):
-        if len(value) >= _SHORTEST_HIDDEN:
-            text = text.replace(value, "<hidden>")
+        if len(value) < _SHORTEST_HIDDEN:
+            continue
+        text = text.replace(value, "<hidden>")
+        # pytest shortens a long value by cutting out its middle, and the cut can
+        # fall inside a header's.
+        for kept in range(len(value) - 1, _SHORTEST_HIDDEN - 1, -1):
+            text = text.replace(f"{value[:kept]}...", "<hidden>...")
+            text = text.replace(f"...{value[-kept:]}", "...<hidden>")
     return text
