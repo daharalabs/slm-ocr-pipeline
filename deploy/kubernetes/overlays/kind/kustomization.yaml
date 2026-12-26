@@ -6,6 +6,39 @@ namespace: slm-ocr
 resources:
   - namespace.yaml
   - ../../base
+# The order kubectl applies the objects in: Kustomize's own, but with the network
+# policies ahead of every workload, so that no pod starts without them. Listing
+# any kind replaces its lists, so they are written out.
+sortOptions:
+  order: legacy
+  legacySortOptions:
+    orderFirst:
+      - Namespace
+      - ResourceQuota
+      - StorageClass
+      - CustomResourceDefinition
+      - ServiceAccount
+      - PodSecurityPolicy
+      - Role
+      - ClusterRole
+      - RoleBinding
+      - ClusterRoleBinding
+      - ConfigMap
+      - Secret
+      - Endpoints
+      - Service
+      - LimitRange
+      - PriorityClass
+      - PersistentVolume
+      - PersistentVolumeClaim
+      - NetworkPolicy
+      - Deployment
+      - StatefulSet
+      - CronJob
+      - PodDisruptionBudget
+    orderLast:
+      - MutatingWebhookConfiguration
+      - ValidatingWebhookConfiguration
 # The tags of the project's images, which `just kind-deploy` writes (C93), in a
 # file git ignores.
 components:

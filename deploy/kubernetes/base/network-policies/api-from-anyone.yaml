@@ -1,0 +1,14 @@
+# Anyone reaches the API's port, from any namespace: this pair of policies, the
+# API's side and the clients', is what milestone 12 narrows to its gateway.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-from-anyone
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: 8080

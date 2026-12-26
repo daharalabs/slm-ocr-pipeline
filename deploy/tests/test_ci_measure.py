@@ -57,9 +57,11 @@ def test_the_job_is_required_and_the_tests_job_does_not_measure() -> None:
 
 def test_the_watched_files_are_the_configuration_and_the_measurement() -> None:
     watched = _decision()["env"]["MEASURED"].split()
-    assert [path for path in watched if not (ROOT / path).is_file()] == []
+    assert [path for path in watched if not (ROOT / path).exists()] == []
     assert {
         CONFIGURATION,
+        # A policy can keep the benchmark from the job store.
+        "deploy/kubernetes/base/network-policies",
         "deploy/kubernetes/base/valkey.yaml",
         "deploy/kubernetes/overlays/kind/size.conf",
         "deploy/kubernetes/overlays/kind/valkey-size.yaml",

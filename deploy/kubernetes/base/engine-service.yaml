@@ -1,5 +1,6 @@
 # The engine's Service, which the workers reach as SLM_OCR_ENGINE_URL. Its
-# /admin/config takes no credentials, which task 9.7's policies answer.
+# /admin/config takes no credentials: the network policies let only the workers
+# and Prometheus reach it.
 apiVersion: v1
 kind: Service
 metadata:

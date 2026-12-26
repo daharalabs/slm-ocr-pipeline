@@ -1,10 +1,10 @@
 # The Kubernetes target
 
-The Kubernetes **target** is the Rust [API](api.md), the [worker](worker.md), an **engine** and the [job store](job-store.md), deployed with Kustomize from [`deploy/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/): on a [kind](https://kind.sigs.k8s.io) cluster here and in CI, with a **simulator** as its engine and fake GPUs, and in a production shape that is checked but not applied. The [milestone 9 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-09-kubernetes.md) sets out how it is deployed and scaled. In place are [the two images](#the-images) the project builds, the cluster, its platform, the [job store](#the-job-store) on it, [the API, the worker and the engine](#the-workloads), [their autoscaling](#scaling) from zero, [the scraping of their metrics](#scraping) and [the dashboards](#dashboards); default-deny network policies follow in that milestone. Terms in **bold** are defined in [`GLOSSARY.md`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/GLOSSARY.md).
+The Kubernetes **target** is the Rust [API](api.md), the [worker](worker.md), an **engine** and the [job store](job-store.md), deployed with Kustomize from [`deploy/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/): on a [kind](https://kind.sigs.k8s.io) cluster here and in CI, with a **simulator** as its engine and fake GPUs, and in a production shape that is checked but not applied. The [milestone 9 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-09-kubernetes.md) sets out how it is deployed and scaled. In place are [the two images](#the-images) the project builds, the cluster, its platform, the [job store](#the-job-store) on it, [the API, the worker and the engine](#the-workloads), [their autoscaling](#scaling) from zero, [default-deny network policies](#network-policies), [the scraping of their metrics](#scraping) and [the dashboards](#dashboards). Terms in **bold** are defined in [`GLOSSARY.md`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/GLOSSARY.md).
 
 | Path | What it holds |
 |---|---|
-| [`deploy/kubernetes/base/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/base/) | What every cluster gets: the API, the worker, the engine and the job store, their Services and configuration, their [ScaledObjects](#scaling), their [monitors](#scraping) and the job store's [users](#users). No namespace, no Secrets' values and no sizes that differ by cluster. |
+| [`deploy/kubernetes/base/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/base/) | What every cluster gets: the API, the worker, the engine and the job store, their Services and configuration, their [ScaledObjects](#scaling), their [monitors](#scraping), the [network policies](#network-policies) and the job store's [users](#users). No namespace, no Secrets' values and no sizes that differ by cluster. |
 | [`deploy/kubernetes/overlays/kind/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/overlays/kind/) | The namespace `slm-ocr`, sizes that fit a laptop's Docker, the images built here named by their tag, and Secrets generated from files that git ignores. |
 | [`deploy/kubernetes/overlays/production/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/overlays/production/) | Production sizes, a storage class and image registry to fill in, and Secrets named but made by the operator. |
 | [`deploy/kubernetes/platform/kind/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/platform/kind/) | What the kind cluster runs beneath the stack: KEDA, the Prometheus Operator, one Prometheus and Grafana. |
@@ -13,7 +13,7 @@ The Kubernetes **target** is the Rust [API](api.md), the [worker](worker.md), an
 | [`deploy/slm_kube/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/slm_kube/) | The code behind the recipes. |
 | [`deploy/tests/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/tests/) | Tests of the rendered manifests, which need no cluster, and tests on kind, marked `kubernetes`. |
 
-The namespace enforces Pod Security's `restricted` profile and warns about it, so that the server refuses a pod that runs as root, keeps a capability or lacks a seccomp profile, and warns about a Deployment or StatefulSet whose pods it would refuse. Every container also runs with a read-only root file system and no service account token, and every third-party image is pinned by digest. [Security](#security) sets out each program's.
+The namespace enforces Pod Security's `restricted` profile and warns about it, so that the server refuses a pod that runs as root, keeps a capability or lacks a seccomp profile, and warns about a Deployment or StatefulSet whose pods it would refuse. Every container also runs with a read-only root file system and no service account token, and every third-party image is pinned by digest. [Security](#security) sets out each program's, and [network policies](#network-policies) what may connect to what.
 
 ## The images
 
@@ -151,9 +151,34 @@ Memory is limited, from [measurements](worker.md#what-a-parse-takes), and CPU is
 |---|---|---|---|---|
 | UID and GID | 10001 | 10001 | 65532 | 999 |
 
-Each runs as its image's user, never root, with every capability dropped, no privilege escalation, the `RuntimeDefault` seccomp profile, a read-only root file system and no service account token; none needs a writable `/tmp`. The programs have their [job store users](#users) alone, from Secrets, and the parse process and the checker are never given the job store's URL. Nothing yet stops another pod from reaching the engine, whose `/admin/config` takes no credentials, the programs' other ports, or Prometheus and Grafana: the network policies follow in this milestone.
+Each runs as its image's user, never root, with every capability dropped, no privilege escalation, the `RuntimeDefault` seccomp profile, a read-only root file system and no service account token; none needs a writable `/tmp`. The programs have their [job store users](#users) alone, from Secrets, and the parse process and the checker are never given the job store's URL.
 
-Grafana runs in the kind platform alone, as UID 472 with the same restrictions. Whoever can reach it may read every dashboard and query Prometheus, and there is no account to sign in to: it is a contributor's view of a cluster on their own machine, not for a shared one.
+Grafana runs in the kind platform alone, as UID 472 with the same restrictions. Whoever can reach it may read every dashboard and query Prometheus, and there is no account to sign in to: it is a contributor's view of a cluster on their own machine, not for a shared one. Neither it nor Prometheus is behind a [network policy](#network-policies): any pod of the cluster reaches them.
+
+### Network policies
+
+Everything in the namespace is closed by default: a policy denies all ingress and egress, and the others of [`base/network-policies/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/base/network-policies/) open each flow the programs need, and no other.
+
+| From | To | Port | Why |
+|---|---|---|---|
+| Anyone, inside or outside the cluster | `api` | 8080 | Clients submit documents and read jobs; the gateway of milestone 12 narrows this to itself |
+| `api` | `valkey` | 6379 | Jobs and their results |
+| `worker` | `valkey` | 6379 | The job stream |
+| `worker` | `engine` | 8000 | Recognition requests |
+| KEDA's operator, in `keda` | `valkey` | 6379 | [Scaling](#scaling) reads the job stream's length |
+| Prometheus, in `monitoring` | `api` | 8082 | [The API's metrics](api.md#metrics) |
+| Prometheus, in `monitoring` | `worker` | 8081 | [The worker's metrics](worker.md#metrics) |
+| Prometheus, in `monitoring` | `engine` | 8000 | The engine's metrics |
+| Every pod of the namespace | the cluster's DNS | 53, TCP and UDP | The names of the Services |
+
+- **The engine has one port**, which serves `/metrics` and `/admin/config` alike, and a network policy cannot tell paths apart: admitting Prometheus to scrape it admits it to `/admin/config`, which takes no credentials. That is accepted for the simulator, whose image has no second port.
+- **The namespaces and labels** of KEDA and Prometheus are those their publishers give them: the namespace `keda` and the label `app: keda-operator`; the namespace `monitoring` and the label `app.kubernetes.io/name: prometheus`. The cluster's DNS is the pods of `kube-system` labelled `k8s-app: kube-dns`. A cluster that runs any of them elsewhere, or a DNS cache on each node, patches the policies in its overlay. Those namespaces get no default-deny policy of their own, so KEDA reaches Prometheus and Grafana would reach it without any rule here.
+- **A pod of your own** in the namespace reaches the API and the DNS, and nothing else: give it a policy of its own for what it needs, on both ends, as [`just kind-measure`](#measurements) does for its benchmark pod.
+- **Not restricted:** a node reaches its own pods, so the kubelet's probes pass; and `kubectl port-forward` and `kubectl exec` reach a pod from inside it.
+- **The API server's proxy is restricted** (`kubectl proxy`, `…/pods/NAME:PORT/proxy/…`): it connects from the control-plane node, so what it sends to a pod on another node is dropped unless a rule admits that source, as only `api`'s 8080 does here. Use `kubectl port-forward` instead.
+- **The cluster must enforce them.** kind's own CNI does; a CNI that does not ignores them without a word. A connection made before a policy is applied survives it, so the overlays render the policies before every workload, and `kubectl apply` makes them first. On a cluster that already ran the stack without them, restart its pods to end the connections made before.
+
+[The tests on kind](#in-ci) open each connection from a fresh pod or from the program's own and check that it is let through or dropped.
 
 ## Scaling
 
@@ -362,7 +387,7 @@ Every digest is that of the multi-platform index, so it names the same image on 
 
 ## In CI
 
-The `kubernetes` job of [`ci.yml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/.github/workflows/ci.yml), which `ci-ok` requires, runs `just kind-up`, builds the two images from the Actions cache, then runs `just kind-secrets`, `just kind-deploy` and `just kind-test` on GitHub's runner, and prints every pod's state and logs when one fails. The tests of the rendered manifests, the dashboards' structure among them, run in the Python job.
+The `kubernetes` job of [`ci.yml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/.github/workflows/ci.yml), which `ci-ok` requires, runs `just kind-up`, builds the two images from the Actions cache, then runs `just kind-secrets`, `just kind-deploy` and `just kind-test` on GitHub's runner, and prints every pod's state and logs when one fails. It runs as two shards side by side, each on a cluster of its own: `scaling` runs the tests of [scaling](#scaling) and of [scraping and the dashboards](#scraping), and `workloads` all the others, among them any new module's. The tests of the rendered manifests, the dashboards' structure among them, run in the Python job.
 
 Most tests on kind run with [KEDA paused](#scaling), one API, one worker and one engine unless a test scales them:
 
@@ -373,6 +398,7 @@ Most tests on kind run with [KEDA paused](#scaling), one API, one worker and one
 - a worker is unready while its engine has no replica, and the API while the job store is down;
 - a worker pod and an API pod patched to less memory than a parse or a check takes lose the parse process or the checker alone, not their own process;
 - applying the overlay again leaves the replicas scaled by hand;
+- [the network policies](#network-policies): from the API, the worker, the job store, Prometheus and fresh pods in the stack's, another, `monitoring` and `keda` namespaces, each connection to the stack's ports and to a server outside it is open or dropped as the table says, the DNS answers, and the policies were made before any workload;
 - [the job store's own checks](#the-job-store), for which the workers are stopped.
 
 The [scaling](#scaling) tests run with KEDA scaling:
@@ -385,6 +411,8 @@ The [scaling](#scaling) tests run with KEDA scaling:
 - requests waiting at the engine take the engines from 1 to 2, and back to 1 once nothing waits, with the jobs still unfinished (the workers paused at none, so that they hand their jobs back);
 - with the trigger pointed at a Service with no endpoints, a job still starts one engine and no more, and the engine goes back to none within the cool-down and 5 polling intervals of the job's end.
 
+Each ends by checking that the job store refused no program's user (`ACL LOG`), `keda` among them in the scaling tests, and that no container in the namespace has restarted, but for the worker that a test kills; the job's log shows each test's restart counts.
+
 With KEDA paused again, an engine removed while both engines have requests waiting finishes its requests before its server stops, and every job ends `succeeded` ([the drain](#scaling-on-the-engines-queue)).
 
 [Scraping and the dashboards](#scraping) are tested on kind too:
@@ -392,7 +420,5 @@ With KEDA paused again, an engine removed while both engines have requests waiti
 - Prometheus reports every API, worker and engine pod as a target that is up, with `namespace="slm-ocr"`, and KEDA's operator;
 - over a load of four jobs, scaled by KEDA, every query of every dashboard returns series with values (asked without its `or vector(0)`, so that a missing series cannot pass);
 - Grafana loads each dashboard, answers every panel's queries through its data source and logs no provisioning error.
-
-Each ends by checking that the job store refused no program's user (`ACL LOG`), `keda` among them in the scaling tests, and that no container in the namespace has restarted, but for the worker that a test kills; the job's log shows each test's restart counts.
 
 The measurements take minutes and their figures are [recorded here](#measurements), so they are a job of their own, `kubernetes-measure`, on a cluster of its own, which `ci-ok` requires too. It runs `just kind-measure`, which pauses the scaling and stops the workers while it measures, only when the job store's configuration or the code that measures it changes against the base (the files listed in the workflow's `MEASURED`), or when the workflow is started by hand (`workflow_dispatch`); otherwise it ends once it has decided.

@@ -1,0 +1,28 @@
+# The workers send the engine their requests. Its one port serves its metrics
+# and /admin/config alike, which a policy cannot tell apart, so Prometheus,
+# admitted to scrape it, is admitted to /admin/config too (C96).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: engine
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: engine
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: worker
+      ports:
+        - port: 8000
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: 8000
