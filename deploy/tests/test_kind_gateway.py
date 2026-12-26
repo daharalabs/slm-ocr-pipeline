@@ -118,8 +118,13 @@ _NOWHERE = "/v1/jobs/no-such-job"
 
 
 def _status(gate: httpx.Client, key: str | None) -> int:
+    """The status of a call of a job that is not there, with ``key``; 0 for the
+    gateway's own 404, which is empty, as of a route it has lost."""
     headers = _bearer(key) if key else {}
-    return gate.get(_NOWHERE, headers=headers).status_code
+    answer = gate.get(_NOWHERE, headers=headers)
+    if answer.status_code == 404 and not answer.content:
+        return 0
+    return answer.status_code
 
 
 def _seconds_until(
