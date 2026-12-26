@@ -1,5 +1,5 @@
-# The Prometheus Operator v0.96.0 from its release bundle, in `monitoring`, and
-# one Prometheus (C106), every image by digest.
+# The Prometheus Operator v0.96.0 from its release bundle, in `monitoring`, one
+# Prometheus (C106) and Grafana (C107), every image by digest.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: monitoring
@@ -10,6 +10,10 @@ resources:
   - prometheus-account.yaml
   - prometheus-role.yaml
   - prometheus-binding.yaml
+  - keda-monitor.yaml
+  - grafana.yaml
+  - grafana-service.yaml
+  - grafana-provisioning.yaml
 images:
   - name: quay.io/prometheus-operator/prometheus-operator
     newTag: v0.96.0

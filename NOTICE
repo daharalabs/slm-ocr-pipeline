@@ -188,6 +188,16 @@ the project; they are allowed by the amendment of 2026-12-25 to docs/adr/0005.
 
         sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438
 
+  - Grafana, the GNU Affero General Public License, version 3, in the kind
+    platform only: docker.io/grafana/grafana:13.4.1-distroless:
+
+        sha256:f7c88e29d25c4fa73c4fdce494830fa7141a7ade75d1afcb03df277590eddf4c
+
+    Grafana's program, statically linked, and its bundled data source
+    plugins, the Prometheus one among them, on a distroless Debian 13 base,
+    which holds base-files, ca-certificates, media-types, netbase, tzdata and
+    tzdata-legacy.
+
   - CNCF Distribution's registry, Apache License, Version 2.0: registry:3:
 
         sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586

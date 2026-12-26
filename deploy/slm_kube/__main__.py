@@ -4,7 +4,7 @@
 import argparse
 import sys
 
-from slm_kube import cluster, kind_secrets, measure
+from slm_kube import cluster, dashboards, kind_secrets, measure
 
 
 def _secrets(_: argparse.Namespace) -> int:
@@ -33,6 +33,11 @@ def _measure(_: argparse.Namespace) -> int:
     return 0
 
 
+def _dashboards(_: argparse.Namespace) -> int:
+    dashboards.write()
+    return 0
+
+
 def _down(args: argparse.Namespace) -> int:
     cluster.down(everything=args.all)
     return 0
@@ -45,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("secrets", help="write the job store's ignored Secret files")
     commands.add_parser("deploy", help="apply the kind overlay to the kind cluster")
     commands.add_parser("measure", help="measure the job store on the cluster")
+    commands.add_parser("dashboards", help="write deploy/dashboards/ from its source")
     down = commands.add_parser("down", help="delete the kind cluster")
     down.add_argument(
         "--all", action="store_true", help="and the local registries and network"
@@ -55,6 +61,7 @@ def main(argv: list[str] | None = None) -> int:
         "secrets": _secrets,
         "deploy": _deploy,
         "measure": _measure,
+        "dashboards": _dashboards,
         "down": _down,
     }
     return handlers[args.command](args)
