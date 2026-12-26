@@ -249,13 +249,27 @@ def _converted[T](source: str, value: str, convert: Callable[[str], T]) -> T:
 def _headers(
     environ: Mapping[str, str], lines: Sequence[str] | None
 ) -> dict[str, SecretStr]:
-    """The engine's headers: those of the flags, or else of the variable. No
-    value is quoted in an error, as it can be a secret."""
-    source = HEADER_FLAG
+    """The engine's headers: those of the flags, or else of the variable."""
     if lines is None:
-        source = HEADERS_VARIABLE
-        written = environ.get(HEADERS_VARIABLE, "")
-        lines = [line for line in written.splitlines() if line.strip()]
+        return read_header_variable(environ, HEADERS_VARIABLE)
+    return _checked_headers(HEADER_FLAG, lines)
+
+
+def read_header_variable(
+    environ: Mapping[str, str], variable: str
+) -> dict[str, SecretStr]:
+    """The headers of ``variable``, written as ``SLM_OCR_ENGINE_HEADERS`` is: one
+    ``Name: value`` a line, blank lines left out; none where it is not set. A
+    value that cannot be used raises ``SettingsError``, which quotes no value."""
+    written = environ.get(variable, "")
+    return _checked_headers(
+        variable, [line for line in written.splitlines() if line.strip()]
+    )
+
+
+def _checked_headers(source: str, lines: Sequence[str]) -> dict[str, SecretStr]:
+    """The headers of ``lines``, each ``Name: value``. No value is quoted in an
+    error, as it can be a secret."""
     headers: dict[str, str] = {}
     for line in lines:
         name, colon, value = line.partition(":")
