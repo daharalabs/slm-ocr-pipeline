@@ -923,13 +923,25 @@ jobs:
   # cluster and its platform, the kind overlay, the tests on it and, when they
   # have something new to say, the measurements of its job store. Nothing leaves
   # the runner.
+  # The tests on kind, in two jobs side by side, each on a cluster of its own:
+  # the scaling and the scraping in one, everything else in the other.
   kubernetes:
+    name: kubernetes (${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    # About twice what the job takes on this runner (docs/kubernetes.md, "In CI").
-    timeout-minutes: 45
+    # About twice what each takes on this runner (docs/kubernetes.md, "In CI").
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: workloads
+            select: not (test_kind_scaling or test_kind_monitoring)
+          - shard: scaling
+            select: test_kind_scaling or test_kind_monitoring
     env:
-      # List every test, and show what the passing ones print.
-      PYTEST_ADDOPTS: --verbose -rP
+      # List every test, show what the passing ones print, and run this shard's.
+      PYTEST_ADDOPTS: >-
+        --verbose -rP -k "${{ matrix.select }}"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
