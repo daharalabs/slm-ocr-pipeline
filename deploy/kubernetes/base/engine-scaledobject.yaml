@@ -1,5 +1,6 @@
-# KEDA wakes the engine from zero on the job stream (C101). The overlays set the
-# maximum, the polling and the cool-down, and put their namespace in the address.
+# KEDA wakes the engine from zero on the job stream and adds engines when
+# requests wait at them (C101). The overlays set the maximum, the polling and the
+# cool-down, and put their namespace in the store's address and in the query.
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
@@ -12,15 +13,20 @@ spec:
     scalingModifiers:
       # One engine while any job is unfinished, however many are: XLEN can pass
       # the API's limit by the submissions in progress, so a plain target would
-      # ask for two. `?? 1` covers a read that fails on a scaler already built:
-      # after the fallback, jobs is nil and one engine is asked for.
-      formula: "(jobs ?? 1) > 0 ? 1 : 0"
+      # ask for two. One more for every 2 requests waiting at the engines, or
+      # part of 2, the simulator's --max-num-seqs; with no job the formula is 0,
+      # whatever waits. `?? 1` covers a read of the store that fails on a scaler
+      # already built: after the fallback, jobs is nil and one engine is asked
+      # for; `?? 0` the same for the queue.
+      formula: "(jobs ?? 1) > 0 ? 1 + ceil((queue ?? 0) / 2) : 0"
       target: "1"
   # After three failures a trigger is nil to the formula, instead of an error
   # that would hold the ScaledObject; until then the replicas stay as they are.
   # With the store down KEDA cannot build the scaler: the formula is not
   # evaluated, this never engages and the replicas stay. KEDA builds a
-  # ScaledObject's scalers all or none, so no other trigger is read then either.
+  # ScaledObject's scalers all or none, so the queue is not read then either.
+  # With Prometheus unreachable the jobs still decide, and the engines return to
+  # zero with them.
   fallback:
     failureThreshold: 3
     replicas: 1
@@ -34,3 +40,15 @@ spec:
         streamLength: "1"
       authenticationRef:
         name: keda-redis
+    # The requests waiting at every engine, as Prometheus last scraped them. The
+    # address is the service that the Prometheus Operator makes in `monitoring`:
+    # a cluster whose Prometheus is elsewhere sets its own.
+    - type: prometheus
+      name: queue
+      metadata:
+        serverAddress: http://prometheus-operated.monitoring.svc.cluster.local:9090
+        query: sum(vllm:num_requests_waiting{namespace="namespace"})
+        # Required by the scaler and not used: the formula's target is.
+        threshold: "1"
+        # With no engine there is no series, which reads 0 and is no error.
+        ignoreNullValues: "true"

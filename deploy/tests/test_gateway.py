@@ -265,21 +265,35 @@ def _jobs() -> dict[str, Any]:
     return yaml.safe_load(text)["jobs"]
 
 
-@pytest.mark.parametrize(
-    ("job", "selected"),
-    [
-        ("kubernetes", '-k "not test_kind_gateway"'),
-        ("kubernetes-gateway", "-k test_kind_gateway"),
-    ],
-)
-def test_each_kind_job_runs_its_own_tests(job: str, selected: str) -> None:
-    found = _jobs()[job]
-    assert found["env"]["PYTEST_ADDOPTS"].endswith(selected)
-    assert "just kind-test" in [step.get("run") for step in found["steps"]]
+def _selections() -> dict[str, str]:
+    """What ``-k`` each run of ``just kind-test`` in CI is given, by its job, or
+    by its job and shard."""
+    found: dict[str, str] = {}
+    for name, job in _jobs().items():
+        if "just kind-test" not in [step.get("run") for step in job["steps"]]:
+            continue
+        given = job["env"]["PYTEST_ADDOPTS"].partition(" -k ")[2]
+        if shards := job.get("strategy", {}).get("matrix", {}).get("include"):
+            assert given == '"${{ matrix.select }}"', name
+            found |= {f"{name} ({s['shard']})": s["select"] for s in shards}
+        else:
+            found[name] = given
+    return found
 
 
-def test_ci_ok_needs_the_gateways_job() -> None:
-    assert {"kubernetes", "kubernetes-gateway"} <= set(_jobs()["ci-ok"]["needs"])
+def test_each_kind_job_runs_its_own_tests() -> None:
+    assert _selections() == {
+        "kubernetes (workloads)": (
+            "not (test_kind_scaling or test_kind_monitoring) and not test_kind_gateway"
+        ),
+        "kubernetes (scaling)": "test_kind_scaling or test_kind_monitoring",
+        "kubernetes-gateway": "test_kind_gateway",
+    }
+
+
+def test_ci_ok_needs_every_kind_job() -> None:
+    needed = set(_jobs()["ci-ok"]["needs"])
+    assert {"kubernetes", "kubernetes-gateway", "kubernetes-measure"} <= needed
 
 
 def test_a_jobs_selection_of_tests_does_not_reach_the_contract_suite(

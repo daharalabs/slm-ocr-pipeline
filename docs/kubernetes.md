@@ -1,13 +1,14 @@
 # The Kubernetes target
 
-The Kubernetes **target** is the Rust [API](api.md), the [worker](worker.md), an **engine** and the [job store](job-store.md), deployed with Kustomize from [`deploy/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/): on a [kind](https://kind.sigs.k8s.io) cluster here and in CI, with a **simulator** as its engine and fake GPUs, and in a production shape that is checked but not applied. The [milestone 9 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-09-kubernetes.md) sets out how it is deployed and scaled. In place are [the two images](#the-images) the project builds, the cluster, its platform, the [job store](#the-job-store) on it, [the API, the worker and the engine](#the-workloads), [their autoscaling](#scaling) from zero, [default-deny network policies](#network-policies) and, in front of the API, [the gateway](#the-gateway) with TLS; scraping and more than one engine follow in that milestone. Terms in **bold** are defined in [`GLOSSARY.md`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/GLOSSARY.md).
+The Kubernetes **target** is the Rust [API](api.md), the [worker](worker.md), an **engine** and the [job store](job-store.md), deployed with Kustomize from [`deploy/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/): on a [kind](https://kind.sigs.k8s.io) cluster here and in CI, with a **simulator** as its engine and fake GPUs, and in a production shape that is checked but not applied. The [milestone 9 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-09-kubernetes.md) sets out how it is deployed and scaled. In place are [the two images](#the-images) the project builds, the cluster, its platform, the [job store](#the-job-store) on it, [the API, the worker and the engine](#the-workloads), [their autoscaling](#scaling) from zero, [default-deny network policies](#network-policies), [the scraping of their metrics](#scraping), [the dashboards](#dashboards) and, in front of the API, [the gateway](#the-gateway) with TLS. Terms in **bold** are defined in [`GLOSSARY.md`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/GLOSSARY.md).
 
 | Path | What it holds |
 |---|---|
-| [`deploy/kubernetes/base/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/base/) | What every cluster gets: the API, the worker, the engine and the job store, their Services and configuration, their [ScaledObjects](#scaling), the [network policies](#network-policies), the [gateway](#the-gateway) and the job store's [users](#users). No namespace, no Secrets' values and no sizes that differ by cluster. |
+| [`deploy/kubernetes/base/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/base/) | What every cluster gets: the API, the worker, the engine and the job store, their Services and configuration, their [ScaledObjects](#scaling), their [monitors](#scraping), the [network policies](#network-policies), the [gateway](#the-gateway) and the job store's [users](#users). No namespace, no Secrets' values and no sizes that differ by cluster. |
 | [`deploy/kubernetes/overlays/kind/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/overlays/kind/) | The namespace `slm-ocr`, sizes that fit a laptop's Docker, the images built here named by their tag, and Secrets generated from files that git ignores. |
 | [`deploy/kubernetes/overlays/production/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/overlays/production/) | Production sizes, a storage class and image registry to fill in, and Secrets named but made by the operator. |
-| [`deploy/kubernetes/platform/kind/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/platform/kind/) | What the kind cluster runs beneath the stack: KEDA, the Prometheus Operator, one Prometheus and [Envoy Gateway](#the-gateway). |
+| [`deploy/kubernetes/platform/kind/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/platform/kind/) | What the kind cluster runs beneath the stack: KEDA, the Prometheus Operator, one Prometheus, Grafana and [Envoy Gateway](#the-gateway). |
+| [`deploy/dashboards/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/dashboards/) | The [Grafana dashboards](#dashboards), as JSON. |
 | [`deploy/kind/cluster.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kind/cluster.yaml) | The kind cluster. |
 | [`deploy/slm_kube/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/slm_kube/) | The code behind the recipes. |
 | [`deploy/tests/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/tests/) | Tests of the rendered manifests, which need no cluster, and tests on kind, marked `kubernetes`. |
@@ -81,13 +82,19 @@ curl --cacert deploy/kubernetes/overlays/kind/secrets/gateway-ca.crt \
   -F document=@contracts/examples/documents/two-page-text.pdf https://localhost:8443/v1/jobs
 ```
 
+[The dashboards](#dashboards) are at `http://127.0.0.1:3000` while a port is forwarded to Grafana:
+
+```sh
+kubectl port-forward --namespace monitoring service/grafana 3000:3000
+```
+
 ### The cluster
 
 [Three nodes](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kind/cluster.yaml) from kind's node image for Kubernetes v1.37.0: a control plane, a node labelled `slm-ocr.dev/pool=cpu` and one labelled `slm-ocr.dev/pool=gpu`. After creating them, `just kind-up` advertises 2 `nvidia.com/gpu` on the GPU node by patching its status, and taints it `nvidia.com/gpu=present:NoSchedule`, so that the scheduler places pods on it as on a real GPU pool: the engine will request a GPU and tolerate the taint, and nothing else does.
 
 The kubelets run with `singleProcessOOMKill: true`. Without it, a container that reaches its memory limit has every process killed; with it, the kernel kills one process, the one with the highest score ([Out of memory](#out-of-memory)), so a parse that needs too much memory is killed alone and its worker goes on. It is a requirement of any cluster that runs this stack, set in the kubelet's configuration, which a managed cluster may not let its operator change.
 
-The platform, from [`platform/kind/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/platform/kind/): KEDA 2.21.2 in `keda`, the Prometheus Operator v0.96.0 with one Prometheus v3.17.0 in `monitoring`, and [Envoy Gateway](#the-gateway) v1.10.1 in `envoy-gateway-system`. Their release manifests are downloaded by version, checked against SHA-256s in the repository and applied with every image overridden to a digest.
+The platform, from [`platform/kind/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/platform/kind/): KEDA 2.21.2 in `keda`; in `monitoring`, the Prometheus Operator v0.96.0 with one Prometheus v3.17.0, and Grafana 13.4.1; and [Envoy Gateway](#the-gateway) v1.10.1 in `envoy-gateway-system`. The release manifests of KEDA, the operator and Envoy Gateway are downloaded by version, checked against SHA-256s in the repository and applied with every image overridden to a digest.
 
 ### The local registry
 
@@ -101,7 +108,7 @@ The registries keep what they hold in volumes, so that a machine fetches each im
 |---|---|---|---|---|
 | `api` | [`slm-ocr-api`](#the-images) | Fixed by the overlay: kind 1, production 2 | CPU pool | Service `api:8080`, and `api-metrics:8082` for [its metrics](api.md#metrics) |
 | `worker` | [`slm-ocr-worker`](#the-images) | No `replicas` field: [KEDA's](#scaling), from 0 to kind 2, production 20 | CPU pool | No Service: it reads the job stream |
-| `engine` | The [simulator](simulator.md), as [`compose.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/compose.yaml) pins it | No `replicas` field: [KEDA's](#scaling), 0 or 1 until scaling on its queue | GPU pool, one `nvidia.com/gpu` each | Service `engine:8000` |
+| `engine` | The [simulator](simulator.md), as [`compose.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/compose.yaml) pins it | No `replicas` field: [KEDA's](#scaling), from 0 to kind 2, production 4 | GPU pool, one `nvidia.com/gpu` each | Service `engine:8000` |
 | `valkey` | Valkey ([the job store](#the-job-store)) | 1 | CPU pool | Service `valkey:6379` |
 
 Applying the manifests again leaves the replicas of the worker and the engine as they are, so that a deployment does not undo what scales them.
@@ -155,6 +162,8 @@ Memory is limited, from [measurements](worker.md#what-a-parse-takes), and CPU is
 
 Each runs as its image's user, never root, with every capability dropped, no privilege escalation, the `RuntimeDefault` seccomp profile, a read-only root file system and no service account token; none needs a writable `/tmp`. The programs have their [job store users](#users) alone, from Secrets, and the parse process and the checker are never given the job store's URL.
 
+Grafana runs in the kind platform alone, as UID 472 with the same restrictions. Whoever can reach it may read every dashboard and query Prometheus, and there is no account to sign in to: it is a contributor's view of a cluster on their own machine, not for a shared one. No ingress policy restricts it or Prometheus, so any pod outside the namespace reaches them; the stack's own pods do not, since their egress is [closed to them](#network-policies).
+
 ### Network policies
 
 Everything in the namespace is closed by default: a policy denies all ingress and egress, and the others of [`base/network-policies/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/base/network-policies/) open each flow the programs need, and no other.
@@ -172,7 +181,7 @@ Everything in the namespace is closed by default: a policy denies all ingress an
 | Every pod of the namespace | the cluster's DNS | 53, TCP and UDP | The names of the Services |
 
 - **The engine has one port**, which serves `/metrics` and `/admin/config` alike, and a network policy cannot tell paths apart: admitting Prometheus to scrape it admits it to `/admin/config`, which takes no credentials. That is accepted for the simulator, whose image has no second port.
-- **The namespaces and labels** of KEDA and Prometheus are those their publishers give them: the namespace `keda` and the label `app: keda-operator`; the namespace `monitoring` and the label `app.kubernetes.io/name: prometheus`. The cluster's DNS is the pods of `kube-system` labelled `k8s-app: kube-dns`. A cluster that runs any of them elsewhere, or a DNS cache on each node, patches the policies in its overlay. Those namespaces get no default-deny policy of their own, so KEDA reaches Prometheus and Grafana would reach it without any rule here.
+- **The namespaces and labels** of KEDA and Prometheus are those their publishers give them: the namespace `keda` and the label `app: keda-operator`; the namespace `monitoring` and the label `app.kubernetes.io/name: prometheus`. The cluster's DNS is the pods of `kube-system` labelled `k8s-app: kube-dns`. A cluster that runs any of them elsewhere, or a DNS cache on each node, patches the policies in its overlay. Those namespaces get no default-deny policy of their own, so KEDA reaches Prometheus, and so does Grafana, without any rule here.
 - **A pod of your own** in the namespace reaches the API and the DNS, and nothing else: give it a policy of its own for what it needs, on both ends, as [`just kind-measure`](#measurements) does for its benchmark pod.
 - **Not restricted:** a node reaches its own pods, so the kubelet's probes pass; and `kubectl port-forward` and `kubectl exec` reach a pod from inside it.
 - **The API server's proxy is restricted** (`kubectl proxy`, `…/pods/NAME:PORT/proxy/…`): it connects from the control-plane node, so what it sends to a pod on another node is dropped unless a rule admits that source, as only `api`'s 8080 does here. Use `kubectl port-forward` instead.
@@ -229,7 +238,7 @@ Both read `XLEN` of `slm-ocr:jobs`, the number of jobs unfinished: an entry is d
 
 | | `worker` | `engine` |
 |---|---|---|
-| Replicas wanted | One for each job, up to the maximum (`streamLength` is `WORKER_MAX_JOBS`, 1) | 1 while any job is unfinished (formula `(jobs ?? 1) > 0 ? 1 : 0`) |
+| Replicas wanted | One for each job, up to the maximum (`streamLength` is `WORKER_MAX_JOBS`, 1) | 1 while any job is unfinished, and [one more for every 2 requests waiting](#scaling-on-the-engines-queue) at the engines |
 | Minimum | 0 | 0 |
 | Maximum, kind and production | 2 and 20 | 2 and 4, the GPUs of the cluster's pool |
 | Polling, kind and production | 5 s and 30 s | the same |
@@ -239,17 +248,32 @@ Both read `XLEN` of `slm-ocr:jobs`, the number of jobs unfinished: an entry is d
 
 **Production's 4 engines** is a sizing assumption, not a measured figure: a pool of 4 GPUs, one engine on each, which covers the 20 workers at about six busy workers to an engine. Set the engine's `maxReplicaCount` to the GPUs of your pool.
 
-**Up.** KEDA polls the stream, and on the first job it takes a Deployment from none to one replica. Beyond one, the HorizontalPodAutoscaler that KEDA makes (`keda-hpa-worker`, `keda-hpa-engine`) asks for one worker for each unfinished job, at the controller manager's interval, 15 s by default. A job submitted to an idle cluster waits for the engine and a worker to start: a worker whose engine is not ready takes nothing, so the job waits in the stream rather than failing.
+**Up.** KEDA polls the stream, and on the first job it takes a Deployment from none to one replica. Beyond one, the HorizontalPodAutoscaler that KEDA makes (`keda-hpa-worker`, `keda-hpa-engine`) asks for one worker for each unfinished job, and for the engines the formula's value, at the controller manager's interval, 15 s by default. A job submitted to an idle cluster waits for the engine and a worker to start: a worker whose engine is not ready takes nothing, so the job waits in the stream rather than failing.
 
-**Down.** The HPA lowers the workers as the jobs end, down to one; KEDA takes the last one, and the engine, to none once the stream has been empty for the cool-down. A scale-down may remove a worker that has a job running, since Kubernetes does not know which one is busy. It lets the attempt run for up to `WORKER_SHUTDOWN_TIMEOUT` and then hands the job back, not counted, to another worker: nothing is lost, but a job longer than that is run again from the start. An operator can choose which pod goes first with the annotation `controller.kubernetes.io/pod-deletion-cost`.
+**Down.** The HPA lowers the workers as the jobs end, down to one, and the engines as their queue empties, down to one; KEDA takes the last of each to none once the stream has been empty for the cool-down. A scale-down may remove a worker that has a job running, since Kubernetes does not know which one is busy. It lets the attempt run for up to `WORKER_SHUTDOWN_TIMEOUT` and then hands the job back, not counted, to another worker: nothing is lost, but a job longer than that is run again from the start. An operator can choose which pod goes first with the annotation `controller.kubernetes.io/pod-deletion-cost`.
 
-**One engine for now.** The engine's formula asks for one engine however long the stream is; `XLEN` can pass the API's limit on unfinished jobs by the submissions in progress, so a plain target of that limit would ask for two. A second trigger, on the requests waiting at the engine, adds engines later in this milestone.
+### Scaling on the engine's queue
 
-**When the job store cannot be read**, the replicas stay as they are, a busy worker and its engine among them, a Deployment at none is not started, and scaling goes on once the store is back. While the store is down KEDA cannot rebuild the scaler (the `redis-streams` scaler connects as it is built, and KEDA 2.21.2 discards it after a failed read), so it makes no scaling decision and the fallback never engages: in [the test](#in-ci) the `ScaledObject`s reported no fallback and no counted failure.
+The engine's `ScaledObject` has two triggers, combined by the formula `(jobs ?? 1) > 0 ? 1 + ceil((queue ?? 0) / 2) : 0`, whose value is the number of engines wanted:
+
+- `jobs`, the job stream's length, as the worker's. One engine for any unfinished job: `XLEN` can pass the API's limit on unfinished jobs by the submissions in progress, so a plain target of that limit would ask for two. It exists when no engine does, so it is what wakes the engine from none.
+- `queue`, Prometheus's answer to `sum(vllm:num_requests_waiting{namespace="slm-ocr"})`, the requests waiting at every engine as it last [scraped](#scraping) them. One engine more for every 2, or part of 2, which is the simulator's `--max-num-seqs`, the requests it takes at once; a test keeps the two equal. With no engine there is no series, which reads 0 and is no error (`ignoreNullValues`). With no job the formula is 0 whatever waits.
+
+One job can be enough to ask for a second engine: the pipeline keeps up to 32 recognition requests in flight for a parse, and the simulator takes 2. The queue is read as late as Prometheus's last scrape, and the HPA acts at its own interval, so an engine is added some seconds after requests begin to wait. The address is the Service the Prometheus Operator makes in `monitoring`, `prometheus-operated`; a cluster whose Prometheus is elsewhere sets its own `serverAddress` in its overlay.
+
+**A removed engine drains.** A scale-down, a rollout or a node's drain can remove an engine that has requests. Its `preStop` sleeps 5 s, so that the Service drops it first; then, on SIGTERM, the simulator finishes what it has, for up to 30 s, and answers new requests with 503, which the pipeline sends again. In [the test](#in-ci), an engine removed while both had requests running was drained and stopped within its 30 s, and every job ended `succeeded`.
+
+**The drain must end within the client's resends.** The simulator's 503 keeps the connection open, and the pipeline's client may send the request again over the same one, to the same draining engine: four sends, over about 3.5 to 7 s. Where the drain outlasts them, the element fails and its job ends `partial`. The drain's length is set by everything the engine has waiting or running when it is told to stop, which it answers two at a time, and not by the time of one answer: at 1.5 s an answer, a dozen open requests take about 9 s (calculated). On kind the [test](#in-ci) removes an engine with a shallow queue, and every job ends `succeeded`; in a [run of it](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51884392618) with both engines slowed to 3 s an answer, one job of four ended `partial`. An engine with slower answers or a deeper queue is in that case. [Task 9.10](https://github.com/daharalabs/slm-ocr-pipeline/issues/207) is to have a resend reach another engine.
+
+**When Prometheus cannot be read**, the jobs still decide. Until the trigger has failed more than 3 polls in a row, the `ScaledObject` is in error and the replicas stay as they are, so a job that arrives then waits up to three polling intervals; after that the formula reads the queue as nothing, so there is one engine while a job is unfinished and none once the stream is empty. A scale-to-zero needs no Prometheus.
+
+**A change to the object can wake one engine.** KEDA 2.21.2 discards a read made while it rebuilds a `ScaledObject`'s scalers, as it does after a change to the object, with neither a value nor an error. The formula then sees no `jobs`, which `?? 1` answers with one engine, though the stream is empty; the engine goes again after the cool-down. Seen on kind when the queue trigger's address was changed, and read from KEDA's source.
+
+**When the job store cannot be read**, the replicas stay as they are, a busy worker and every engine among them, since KEDA builds a `ScaledObject`'s scalers all or none, so the queue is not read either; a Deployment at none is not started, and scaling goes on once the store is back. While the store is down KEDA cannot rebuild the scaler (the `redis-streams` scaler connects as it is built, and KEDA 2.21.2 discards it after a failed read), so it makes no scaling decision and the fallback never engages: in [the test](#in-ci) the `ScaledObject`s reported no fallback and no counted failure.
 
 Each `ScaledObject` still sets a `fallback`, for a server that answers `PING` while `XLEN` fails, as with a mistake in the ACL or a key of the wrong type. There the scaler is built and the failures are counted: after three, the workers are held as they are and the engine's formula reads the jobs as nil, which asks for one engine, and a target at none is started. Its `replicas` is 1 because with 0, KEDA would take a target whose trigger fails to none once the cool-down has passed, before those three failures, busy or not. This case is read from KEDA's source; no test here makes it.
 
-**Measured**, by `just kind-test` on GitHub's `ubuntu-24.04` runner (4 CPUs, 16 GB) with kind v0.33.0, Kubernetes v1.37.0, KEDA 2.21.2 and the kind overlay ([run](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51855934078/job/160319456685)): after a two-page document was submitted to an idle cluster, a worker and an engine were asked for within 3.2 s and the job ended 17.3 s after it was submitted; both were at none 26.0 s after that. A job whose worker was killed with SIGKILL ended 79 s after the kill, `WORKER_CLAIM_IDLE` (60 s) among them. These are times on kind with the simulator, not of a real recogniser.
+**Measured**, by `just kind-test` on GitHub's `ubuntu-24.04` runner (4 CPUs, 16 GB) with kind v0.33.0, Kubernetes v1.37.0, KEDA 2.21.2 and the kind overlay ([run](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51891611080/job/160434124134)): after a two-page document was submitted to an idle cluster, a worker and an engine were asked for within 4.4 s and the job ended 16.4 s after it was submitted; both were at none 27.9 s after that. A job whose worker was killed with SIGKILL ended 79 s after the kill, `WORKER_CLAIM_IDLE` (60 s) among them. Four jobs at once had a second engine 25 s after they were submitted. With Prometheus unreachable, a job had an engine 3.2 s after it was submitted, and the engine was at none 26.3 s after the job ended. These are times on kind with the simulator, not of a real recogniser.
 
 **To scale by hand**, pause KEDA for the object, which removes its HPA and leaves the replicas to you:
 
@@ -260,7 +284,37 @@ kubectl annotate --namespace slm-ocr scaledobject/worker autoscaling.keda.sh/pau
 
 `just kind-measure` pauses both at no replicas while it measures, since the entries it writes count as jobs.
 
-**Namespace.** KEDA runs in a namespace of its own, so each trigger's address names the stack's: each overlay writes its namespace into it. An overlay layered on `production` with a `namespace:` of its own moves the `ScaledObject`s but not their addresses, since `production`'s replacement has run by then, and KEDA would not scale from zero: repeat the [`replacements` block](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/overlays/production/kustomization.yaml) in that overlay, where it works unchanged.
+**Namespace.** KEDA runs in a namespace of its own, so each trigger's address names the stack's, and so does the `queue` trigger's query, `sum(vllm:num_requests_waiting{namespace="slm-ocr"})`: each overlay writes its namespace into both. An overlay layered on `production` with a `namespace:` of its own moves the `ScaledObject`s but changes neither, since `production`'s replacements have run by then: KEDA would not scale from zero, and the queue would read 0 with no error, so no second engine. Repeat the [`replacements` block](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/overlays/production/kustomization.yaml) in that overlay, where it works unchanged and fixes both.
+
+## Scraping
+
+The base declares what is scraped, as the [Prometheus Operator](https://prometheus-operator.dev)'s monitors ([`api-monitor.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/base/api-monitor.yaml), [`worker-monitor.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/base/worker-monitor.yaml) and [`engine-monitor.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/base/engine-monitor.yaml)), and the kind platform adds KEDA's:
+
+| Target | Monitor | Port | `job` | Metrics |
+|---|---|---|---|---|
+| Every API pod, through the Service `api-metrics` | `ServiceMonitor` `api` | 8082 | `api` | [the API's](api.md#metrics) |
+| Every worker pod, to which no Service routes | `PodMonitor` `worker` | 8081 | `worker` | [the worker's](worker.md#metrics) |
+| Every engine pod | `PodMonitor` `engine` | 8000, where requests go too | `engine` | vLLM's queue gauges, `vllm:num_requests_waiting` and `_running` |
+| KEDA's operator, in `keda` | `ServiceMonitor` `keda-operator`, in `monitoring` | 8080 | `keda-operator` | What each trigger read, and errors |
+
+Each series has the target's namespace as `namespace`, which the engine's trigger and the dashboards read, and its pod as `pod`. KEDA names the scaled object's namespace `namespace` too; its monitor sets `honorLabels`, so that `keda_scaler_*{namespace="slm-ocr"}` is the stack's and the operator's own target keeps `namespace="keda"`. No monitor sets an interval: Prometheus's own applies, 5 s on kind.
+
+**The reference's engine is scraped by nothing** and its scaler's query asks for a label that its Prometheus does not write ([A1](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/00-reference-analysis.md)); here a test on kind fails if a target is missing or down.
+
+**Another cluster.** The base's monitors need the operator's definitions: a cluster that runs the operator uses them as they are, if its Prometheus selects them. One without it cannot apply the overlay as it is; delete them in its overlay with a patch (`$patch: delete`) for each and write its own scrape configuration from the table above, with a `namespace` label on every series. Either way, set the `queue` trigger's `serverAddress`.
+
+## Dashboards
+
+Four Grafana dashboards are kept in [`deploy/dashboards/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/dashboards/):
+
+| Dashboard | What it shows |
+|---|---|
+| [Jobs and scaling](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/dashboards/jobs.json) | Jobs unfinished, waiting, pending and dead-lettered; the pods up; what KEDA's triggers read, and its errors |
+| [Pipeline](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/dashboards/pipeline.json) | Attempts by how they ended, seconds in each stage, pages, recognition requests and retries, entries taken back, the engine's readiness |
+| [API](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/dashboards/api.json) | Requests by operation and status, their duration, refusals by reason, checks, the job store's memory against `maxmemory` and the high-water mark, and its errors |
+| [Engine](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/dashboards/engine.json) | The requests waiting and running at each engine, the engines up, and what KEDA reads for them |
+
+The files are written from [`dashboards.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/slm_kube/dashboards.py) by `just dashboards`; change the source, not the JSON, which a test compares. Each chooses its Prometheus by the variable `datasource`, so no file names one, and the namespace by `namespace`, `slm-ocr` unless chosen. On kind, `just kind-up` makes the ConfigMap `grafana-dashboards` from the directory and Grafana loads them into the folder `slm-ocr`, read-only; another Grafana imports the files.
 
 ## The job store
 
@@ -327,7 +381,7 @@ Taken with `just kind-up`, `just kind-secrets`, `just kind-deploy` and `just kin
 - **Mac:** an Apple M6 MacBook with 32 GB (macOS 27.2.1), in Docker Desktop 29.9.3's virtual machine with 12 CPUs and 7.75 GiB (containerd image store).
 - **CI:** GitHub's `ubuntu-24.04` runner with 4 CPUs and 16 GB, Docker 28.0.4 (classic image store), [run of pull request #154](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51787632713/job/160101360903).
 
-A cloud block volume fsyncs and rewrites differently, so these are figures for kind, not for a production disk. `just kind-measure` prints the same tables on any host, and CI's `kubernetes` job prints its runner's in its log when it [measures](#in-ci).
+A cloud block volume fsyncs and rewrites differently, so these are figures for kind, not for a production disk. `just kind-measure` prints the same tables on any host, and CI's `kubernetes-measure` job prints its runner's in its log when it [measures](#in-ci).
 
 **A submission's latency**, as the API's writes: `SET` of the document, then `HSET`, `EXPIRE` and `XADD` in one `MULTI`/`EXEC`, run as the user `api` by `valkey-benchmark` with one client from a pod on the server's node, through the Service. 1,000 submissions for each row, in two rounds: 1,000 `SET`s, or 1,000 transactions, which are 5,000 of `valkey-benchmark`'s requests, and a round fails unless the job stream holds an entry for each. Milliseconds, the mean of the rounds' percentiles (max: the worst).
 
@@ -376,6 +430,7 @@ Dependabot covers none of these: each is raised by hand, in a pull request of it
 | Registry, `registry:3` | `pins.py` | `docker buildx imagetools inspect registry:3` | The same |
 | KEDA's three images | [`platform/kind/keda/`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/platform/kind/keda/kustomization.yaml) | `imagetools inspect` of each tag | The same |
 | Operator, reloader, Prometheus | [`platform/kind/monitoring/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/platform/kind/monitoring/) | `imagetools inspect` of each tag | The same; the reloader is patched into the operator's arguments, and a patch `test` fails on a new tag |
+| Grafana 13.4.1, distroless | [`platform/kind/monitoring/grafana.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/platform/kind/monitoring/grafana.yaml) | `imagetools inspect` of the tag | The same; keep a variant with the bundled plugins, not `-slim`, and read [`NOTICE`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/NOTICE) against its contents |
 | Envoy Gateway's image | [`platform/kind/envoy-gateway/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/deploy/kubernetes/platform/kind/envoy-gateway/) | `imagetools inspect` of the tag | The same; the configuration's references are patched, and a patch `test` fails on a changed configuration |
 | Envoy v1.40.2, distroless | [`base/gateway/envoyproxy.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/base/gateway/envoyproxy.yaml) | Envoy Gateway's own default (`DefaultEnvoyProxyImage`) | Raise it with Envoy Gateway |
 | Valkey 9.2.2 | [`base/valkey.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/base/valkey.yaml) and `compose.yaml` | `imagetools inspect` of the tag | Dependabot, with `compose.yaml` |
@@ -385,7 +440,7 @@ Every digest is that of the multi-platform index, so it names the same image on 
 
 ## In CI
 
-Two jobs of [`ci.yml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/.github/workflows/ci.yml), which `ci-ok` requires, each put the stack on a cluster of their own: `kubernetes-gateway` runs [the gateway](#the-gateway)'s tests, and `kubernetes` the rest. The `kubernetes` job runs `just kind-up`, builds the two images from the Actions cache, then runs `just kind-secrets`, `just kind-deploy` and `just kind-test` on GitHub's runner, and prints every pod's state and logs when one fails. The tests of the rendered manifests run in the Python job. On GitHub's runner the job took 24 min 50 s with [the job store's measurements](#measurements), 6 min 52 s of it, and the tests on kind 14 min 30 s ([run of pull request #193](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51855934078/job/160319456685)). With the gateway's tests in a job of their own, `kubernetes` took 21 min 36 s without measurements and `kubernetes-gateway` 6 min 8 s ([run of pull request #205](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51905084293)).
+The `kubernetes` and `kubernetes-gateway` jobs of [`ci.yml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/.github/workflows/ci.yml), which `ci-ok` requires, put the stack on clusters of their own: `kubernetes-gateway` runs [the gateway](#the-gateway)'s tests, and `kubernetes` the rest. The `kubernetes` job runs `just kind-up`, builds the two images from the Actions cache, then runs `just kind-secrets`, `just kind-deploy` and `just kind-test` on GitHub's runner, and prints every pod's state and logs when one fails. It runs as two shards side by side, each on a cluster of its own: `scaling` runs the tests of [scaling](#scaling) and of [scraping and the dashboards](#scraping), and `workloads` all the others but the gateway's, among them any new module's. The tests of the rendered manifests, the dashboards' structure among them, run in the Python job. On GitHub's runner the `workloads` shard took 15 min 52 s and `scaling` 15 min 3 s, side by side, and `kubernetes-measure`, when it measured, 8 min 42 s ([run of pull request #201](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51891611080)). `kubernetes-gateway` took 6 min 8 s ([run of pull request #205](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51905084293/job/160477368466)).
 
 Most tests on kind run with [KEDA paused](#scaling), one API, one worker and one engine unless a test scales them:
 
@@ -403,10 +458,21 @@ Most tests on kind run with [KEDA paused](#scaling), one API, one worker and one
 The [scaling](#scaling) tests run with KEDA scaling:
 
 - a job submitted to an idle cluster starts a worker and an engine and ends `succeeded`, and both go back to none within the cool-down and two polling intervals;
-- four jobs at once take the workers to their maximum of 2, with one engine throughout, and every job ends `succeeded`, is finished by one worker only and leaves nothing in the stream or the dead-letter stream;
+- four jobs at once take the workers to their maximum of 2, with at least one engine and at most 2, and every job ends `succeeded`, is finished by one worker only and leaves nothing in the stream or the dead-letter stream;
 - a worker killed with SIGKILL while it holds the only job leaves a worker that takes the job back after `WORKER_CLAIM_IDLE`, longer than the cool-down, and finishes it;
-- with the job store stopped for longer than the cool-down, the workers and the engine keep their replicas, and scaling goes on once it is back.
+- with the job store stopped for longer than the cool-down, the workers and the engine keep their replicas, and scaling goes on once it is back;
+- with no engine the `queue` trigger reads 0 and the `ScaledObject` reports no error;
+- requests waiting at the engine take the engines from 1 to 2, and back to 1 once nothing waits, with the jobs still unfinished (the workers paused at none, so that they hand their jobs back);
+- with the trigger pointed at a Service with no endpoints, a job still starts one engine and no more, and the engine goes back to none within the cool-down and 5 polling intervals of the job's end.
 
 Each ends by checking that the job store refused no program's user (`ACL LOG`), `keda` among them in the scaling tests, and that no container in the namespace has restarted, but for the worker that a test kills; the job's log shows each test's restart counts.
 
-The measurements take most of the job's time and their figures are [recorded here](#measurements), so it runs `just kind-measure`, which pauses the scaling and stops the workers while it measures, only when the job store's configuration or the code that measures it changes against the base (the files listed in the workflow's `MEASURED`), or when the workflow is started by hand (`workflow_dispatch`).
+With KEDA paused again, an engine removed while both engines have requests waiting is drained and stops within its 30 s, and every job ends `succeeded` ([the drain](#scaling-on-the-engines-queue)).
+
+[Scraping and the dashboards](#scraping) are tested on kind too:
+
+- Prometheus reports every API, worker and engine pod as a target that is up, with `namespace="slm-ocr"`, and KEDA's operator;
+- over a load of four jobs, scaled by KEDA, every query of every dashboard returns series with values (asked without its `or vector(0)`, so that a missing series cannot pass);
+- Grafana loads each dashboard, answers every panel's queries through its data source and logs no provisioning error.
+
+The measurements take minutes and their figures are [recorded here](#measurements), so they are a job of their own, `kubernetes-measure`, on a cluster of its own, which `ci-ok` requires too. It runs `just kind-measure`, which pauses the scaling and stops the workers while it measures, only when the job store's configuration or the code that measures it changes against the base (the files listed in the workflow's `MEASURED`), or when the workflow is started by hand (`workflow_dispatch`); otherwise it ends once it has decided.

@@ -1,5 +1,5 @@
-# One Prometheus, which selects every monitor in the cluster; the stack's
-# monitors come with task 9.6.
+# One Prometheus, which selects every monitor in the cluster: the stack's, in
+# base/*-monitor.yaml, and KEDA's, in keda-monitor.yaml.
 apiVersion: monitoring.coreos.com/v1
 kind: Prometheus
 metadata:
@@ -9,6 +9,9 @@ spec:
   version: v3.17.0
   replicas: 1
   retention: 2h
+  # So that a test sees a series within seconds and a panel over a job of seconds
+  # has points to draw.
+  scrapeInterval: 5s
   serviceAccountName: prometheus
   serviceMonitorSelector: {}
   serviceMonitorNamespaceSelector: {}

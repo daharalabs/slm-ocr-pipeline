@@ -12,6 +12,7 @@ from pathlib import Path
 from slm_kube import (
     CLUSTER,
     CONTEXT,
+    DASHBOARDS,
     DEPLOY,
     NAMESPACE,
     OVERLAYS,
@@ -240,6 +241,22 @@ def _apply(objects: list[manifests.Object]) -> None:
     )
 
 
+def _dashboards() -> manifests.Object:
+    """The ConfigMap of the dashboards that Grafana reads, as `kubectl create
+    configmap --from-file` makes it from their directory: Kustomize takes no file
+    outside its own (C107)."""
+    made = kubectl(
+        "create",
+        "configmap",
+        "grafana-dashboards",
+        "--namespace=monitoring",
+        f"--from-file={DASHBOARDS}",
+        "--dry-run=client",
+        "--output=json",
+    )
+    return json.loads(made.stdout)
+
+
 def _apply_platform(objects: list[manifests.Object]) -> None:
     """Apply the objects, their definitions first."""
     definitions = [o for o in objects if o["kind"] == "CustomResourceDefinition"]
@@ -268,12 +285,13 @@ def _available(namespace: str) -> None:
 
 def _platform() -> None:
     """Apply the platform and wait until it is ready: KEDA, the Prometheus
-    Operator and Prometheus, and then Envoy Gateway, on its own so that its
-    install is timed."""
+    Operator, Prometheus and Grafana, with its dashboards, and then Envoy
+    Gateway, on its own so that its install is timed."""
     step = time.monotonic()
     objects = platform_objects().objects
     gateways = manifests.render(PLATFORM / "envoy-gateway", str(tools.kubectl()))
-    _apply_platform([o for o in objects if o not in gateways.objects])
+    rest = [o for o in objects if o not in gateways.objects]
+    _apply_platform([*rest, _dashboards()])
     for namespace in ("keda", "monitoring"):
         _available(namespace)
     kubectl(
@@ -289,7 +307,9 @@ def _platform() -> None:
         "--for=condition=Available",
         "--timeout=300s",
     )
-    step = _step("KEDA, the Prometheus Operator and Prometheus are ready", step)
+    step = _step(
+        "KEDA, the Prometheus Operator, Prometheus and Grafana are ready", step
+    )
     _apply_platform(gateways.objects)
     _available(gateway.NAMESPACE)
     _step("Envoy Gateway is ready", step)
