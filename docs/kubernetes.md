@@ -153,7 +153,7 @@ Memory is limited, from [measurements](worker.md#what-a-parse-takes), and CPU is
 
 Each runs as its image's user, never root, with every capability dropped, no privilege escalation, the `RuntimeDefault` seccomp profile, a read-only root file system and no service account token; none needs a writable `/tmp`. The programs have their [job store users](#users) alone, from Secrets, and the parse process and the checker are never given the job store's URL.
 
-Grafana runs in the kind platform alone, as UID 472 with the same restrictions. Whoever can reach it may read every dashboard and query Prometheus, and there is no account to sign in to: it is a contributor's view of a cluster on their own machine, not for a shared one. Neither it nor Prometheus is behind a [network policy](#network-policies): any pod of the cluster reaches them.
+Grafana runs in the kind platform alone, as UID 472 with the same restrictions. Whoever can reach it may read every dashboard and query Prometheus, and there is no account to sign in to: it is a contributor's view of a cluster on their own machine, not for a shared one. No ingress policy restricts it or Prometheus, so any pod outside the namespace reaches them; the stack's own pods do not, since their egress is [closed to them](#network-policies).
 
 ### Network policies
 
@@ -172,7 +172,7 @@ Everything in the namespace is closed by default: a policy denies all ingress an
 | Every pod of the namespace | the cluster's DNS | 53, TCP and UDP | The names of the Services |
 
 - **The engine has one port**, which serves `/metrics` and `/admin/config` alike, and a network policy cannot tell paths apart: admitting Prometheus to scrape it admits it to `/admin/config`, which takes no credentials. That is accepted for the simulator, whose image has no second port.
-- **The namespaces and labels** of KEDA and Prometheus are those their publishers give them: the namespace `keda` and the label `app: keda-operator`; the namespace `monitoring` and the label `app.kubernetes.io/name: prometheus`. The cluster's DNS is the pods of `kube-system` labelled `k8s-app: kube-dns`. A cluster that runs any of them elsewhere, or a DNS cache on each node, patches the policies in its overlay. Those namespaces get no default-deny policy of their own, so KEDA reaches Prometheus and Grafana would reach it without any rule here.
+- **The namespaces and labels** of KEDA and Prometheus are those their publishers give them: the namespace `keda` and the label `app: keda-operator`; the namespace `monitoring` and the label `app.kubernetes.io/name: prometheus`. The cluster's DNS is the pods of `kube-system` labelled `k8s-app: kube-dns`. A cluster that runs any of them elsewhere, or a DNS cache on each node, patches the policies in its overlay. Those namespaces get no default-deny policy of their own, so KEDA reaches Prometheus, and so does Grafana, without any rule here.
 - **A pod of your own** in the namespace reaches the API and the DNS, and nothing else: give it a policy of its own for what it needs, on both ends, as [`just kind-measure`](#measurements) does for its benchmark pod.
 - **Not restricted:** a node reaches its own pods, so the kubelet's probes pass; and `kubectl port-forward` and `kubectl exec` reach a pod from inside it.
 - **The API server's proxy is restricted** (`kubectl proxy`, `…/pods/NAME:PORT/proxy/…`): it connects from the control-plane node, so what it sends to a pod on another node is dropped unless a rule admits that source, as only `api`'s 8080 does here. Use `kubectl port-forward` instead.
@@ -211,9 +211,9 @@ The engine's `ScaledObject` has two triggers, combined by the formula `(jobs ?? 
 
 One job can be enough to ask for a second engine: the pipeline keeps up to 32 recognition requests in flight for a parse, and the simulator takes 2. The queue is read as late as Prometheus's last scrape, and the HPA acts at its own interval, so an engine is added some seconds after requests begin to wait. The address is the Service the Prometheus Operator makes in `monitoring`, `prometheus-operated`; a cluster whose Prometheus is elsewhere sets its own `serverAddress` in its overlay.
 
-**A removed engine drains.** A scale-down, a rollout or a node's drain can remove an engine that has requests. Its `preStop` sleeps 5 s, so that the Service drops it first; then, on SIGTERM, the simulator finishes what it has, for up to 30 s, and answers new requests with 503, which the pipeline sends again. In [the test](#in-ci), an engine removed while both had requests running finished them before its server stopped, and every job ended `succeeded`.
+**A removed engine drains.** A scale-down, a rollout or a node's drain can remove an engine that has requests. Its `preStop` sleeps 5 s, so that the Service drops it first; then, on SIGTERM, the simulator finishes what it has, for up to 30 s, and answers new requests with 503, which the pipeline sends again. In [the test](#in-ci), an engine removed while both had requests running was drained and stopped within its 30 s, and every job ended `succeeded`.
 
-**The drain holds only for short answers.** The simulator's 503 keeps the connection open, and the pipeline's client may send the request again over the same one, to the same draining engine: four sends over about 3.5 to 7 s. Where the drain outlasts them, the element fails and its job ends `partial`. On kind the engine answers after 1.5 s and the drain is over in time; in a [run of the test](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51884392618) with both engines slowed to 3 s an answer, one job of four ended `partial`. A real engine whose answers take some seconds is in that case.
+**The drain must end within the client's resends.** The simulator's 503 keeps the connection open, and the pipeline's client may send the request again over the same one, to the same draining engine: four sends, over about 3.5 to 7 s. Where the drain outlasts them, the element fails and its job ends `partial`. The drain's length is set by everything the engine has waiting or running when it is told to stop, which it answers two at a time, and not by the time of one answer: at 1.5 s an answer, a dozen open requests take about 9 s (calculated). On kind the [test](#in-ci) removes an engine with a shallow queue, and every job ends `succeeded`; in a [run of it](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51884392618) with both engines slowed to 3 s an answer, one job of four ended `partial`. An engine with slower answers or a deeper queue is in that case. [Task 9.10](https://github.com/daharalabs/slm-ocr-pipeline/issues/207) is to have a resend reach another engine.
 
 **When Prometheus cannot be read**, the jobs still decide. Until the trigger has failed more than 3 polls in a row, the `ScaledObject` is in error and the replicas stay as they are, so a job that arrives then waits up to three polling intervals; after that the formula reads the queue as nothing, so there is one engine while a job is unfinished and none once the stream is empty. A scale-to-zero needs no Prometheus.
 
@@ -234,7 +234,7 @@ kubectl annotate --namespace slm-ocr scaledobject/worker autoscaling.keda.sh/pau
 
 `just kind-measure` pauses both at no replicas while it measures, since the entries it writes count as jobs.
 
-**Namespace.** KEDA runs in a namespace of its own, so each trigger's address names the stack's: each overlay writes its namespace into it. An overlay layered on `production` with a `namespace:` of its own moves the `ScaledObject`s but not their addresses, since `production`'s replacement has run by then, and KEDA would not scale from zero: repeat the [`replacements` block](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/overlays/production/kustomization.yaml) in that overlay, where it works unchanged.
+**Namespace.** KEDA runs in a namespace of its own, so each trigger's address names the stack's, and so does the `queue` trigger's query, `sum(vllm:num_requests_waiting{namespace="slm-ocr"})`: each overlay writes its namespace into both. An overlay layered on `production` with a `namespace:` of its own moves the `ScaledObject`s but changes neither, since `production`'s replacements have run by then: KEDA would not scale from zero, and the queue would read 0 with no error, so no second engine. Repeat the [`replacements` block](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kubernetes/overlays/production/kustomization.yaml) in that overlay, where it works unchanged and fixes both.
 
 ## Scraping
 
@@ -413,7 +413,7 @@ The [scaling](#scaling) tests run with KEDA scaling:
 
 Each ends by checking that the job store refused no program's user (`ACL LOG`), `keda` among them in the scaling tests, and that no container in the namespace has restarted, but for the worker that a test kills; the job's log shows each test's restart counts.
 
-With KEDA paused again, an engine removed while both engines have requests waiting finishes its requests before its server stops, and every job ends `succeeded` ([the drain](#scaling-on-the-engines-queue)).
+With KEDA paused again, an engine removed while both engines have requests waiting is drained and stops within its 30 s, and every job ends `succeeded` ([the drain](#scaling-on-the-engines-queue)).
 
 [Scraping and the dashboards](#scraping) are tested on kind too:
 
