@@ -130,23 +130,38 @@ It works one job at a time, so with delays a job also waits behind those submitt
 
 ## The Modal target's application, locally
 
-The Modal **target** serves the contract from a Starlette application in [`targets/modal/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/targets/modal/src/slm_ocr_modal/target/), built in [milestone 6](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-06-modal-target.md). It runs here without Modal: `just serve-modal-local` keeps its jobs in this process's memory, and delivers each to a stand-in delivery, which parses nothing. A document is still checked, by the [checker](api.md#document-checks) that the API runs, in a process of its own and with the same caps, at most two at once; like the API, the application [first checks a PDF built into it](api.md#the-check-at-startup) and does not start if that is not accepted. Each job is `queued` for one delay, then `running` for another, then ends with the outcome given at startup, with one of the [example results](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/contracts/examples/valid/).
+The Modal **target** serves the contract from a Starlette application in [`targets/modal/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/targets/modal/src/slm_ocr_modal/target/), built in [milestone 6](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-06-modal-target.md). It runs here without Modal: `just serve-modal-local` keeps its jobs in this process's memory, and delivers each to a **local delivery**, which runs the body of the target's `parse` function in this process, two jobs at a time. A job is parsed as on Modal, in the worker's [parse process](worker.md) and under its bounds, with the [simulator](simulator.md) as the engine. A document is first checked, by the [checker](api.md#document-checks) that the API runs, in a process of its own and with the same caps, at most two at once; like the API, the application [first checks a PDF built into it](api.md#the-check-at-startup) and does not start if that is not accepted.
 
-With a terminal each:
+Run `just fetch-models` once for the layout model's weights, and then, with Docker, each of these in a terminal of its own:
 
 ```console
-$ just serve-modal-local --delay-before-running 1 --delay-before-end 1
-$ just contract http://127.0.0.1:18040 --require-unfinished --page-limit 500 --poll-interval 0.2
+$ just sim
+$ SLM_OCR_TARGET_PAGE_LIMIT=10 just serve-modal-local
+$ just contract http://127.0.0.1:18040 --require-unfinished --page-limit 10 --poll-interval 0.2
 ```
 
-For the `partial` and `failed` outcomes, start it with `--outcome` and give the suite the same value as `--expect-outcome`.
+The target has one page limit: the application refuses a PDF with more pages, and the parse gets the same as `SLM_OCR_MAX_PAGES`. A low one keeps the suite's PDF of as many blank pages as the limit from taking minutes of layout detection. A parse process takes about a second to start, which keeps the watched job unfinished long enough for a poll of 0.2 s to see it so.
+
+For the `partial` and `failed` outcomes, stop the server, start it again with the variable below, and give the suite the same value as `--expect-outcome`:
+
+| Outcome | The server is started with | Why the job ends so |
+| --- | --- | --- |
+| `partial` | `SLM_OCR_MAX_TOKENS=2500` | As for [the worker](#the-api-and-the-worker): the limit cuts off some of the answers for `two-page-text.pdf` and not the others |
+| `failed` | `SLM_OCR_TARGET_EXTRA_ENGINE_HEADERS='X-Return-Error: 500'` | Every recognition request is answered 500, which the pipeline does not retry |
+
+The jobs are lost with the server. Stopping it, with Ctrl-C, SIGTERM or SIGHUP, ends the parse processes still running.
 
 | Option of `just serve-modal-local` | Default |
 | --- | --- |
-| `--outcome {succeeded,partial,failed}` | `succeeded` |
-| `--delay-before-running SECONDS`, how long a job is `queued` | `0` |
-| `--delay-before-end SECONDS`, how long it is then `running` | `0` |
 | `--host`, `--port` | `127.0.0.1`, `18040` |
+
+The engine is the simulator of `just sim`. `SLM_OCR_ENGINE_URL` has to name this machine, as `127.0.0.1`, `::1` or `localhost`, and the server does not start with any other, so a shell that still names a real engine sends it no document or header. The pipeline's [settings](pipeline.md#configuration) are read from the environment; these three have other defaults here:
+
+| Variable | Default here |
+| --- | --- |
+| `SLM_OCR_ENGINE_URL` | `http://127.0.0.1:18000` |
+| `SLM_OCR_MODEL` | `test/recogniser` |
+| `SLM_OCR_PROFILE` | `glm-ocr` |
 
 The target's own settings are read from the environment, here as on Modal, and one that is empty counts as not set:
 
@@ -154,13 +169,14 @@ The target's own settings are read from the environment, here as on Modal, and o
 | --- | --- | --- |
 | `SLM_OCR_TARGET_PAGE_LIMIT` | 500 | The most pages a PDF may have |
 | `SLM_OCR_TARGET_MAX_UNFINISHED` | 100 | The jobs waiting or running at which a new document is refused with 503 |
-| `SLM_OCR_TARGET_STOP_AT` | none | An RFC 3339 time with its zone, after which every submission is refused with 503 |
+| `SLM_OCR_TARGET_STOP_AT` | none | An RFC 3339 time with its zone, after which every submission is refused with 503, and every job not finished ends `failed` |
+| `SLM_OCR_TARGET_EXTRA_ENGINE_HEADERS` | none | Headers added to the engine's, for tests only: refused unless the engine is the simulator |
 
-CI's `contract-modal-local` job runs the suite for each outcome against it, with the delays above, and then [Schemathesis](#schemathesis) for each with none.
+CI's `contract-modal-local` job runs the suite for each outcome against it, with a page limit of 10, and then [Schemathesis](#schemathesis) against a server started afresh.
 
 ### Where the Modal target differs from the API
 
-The contract permits what each of the two does, so the suite passes against both. These hold on Modal as here, as the application is the same.
+The contract permits what each of the two does, so the suite passes against both. These hold on Modal as here, as the application and the body of `parse` are the same.
 
 | | [The API](api.md#submitting-a-document) | The Modal target |
 | --- | --- | --- |
@@ -171,12 +187,14 @@ The contract permits what each of the two does, so the suite passes against both
 | Submissions in progress at once | `API_MAX_SUBMISSIONS`, with 503 for one that waits too long | no turns |
 | A client that leaves while its document is checked | the checker is killed and nothing is written | the job is still written and spawned |
 | What the checker writes to standard error | goes to the API's | logged as its size, and the frames and exception class of its first traceback, with none of its text |
+| An engine that is not ready | the worker hands the job back and waits for the engine | the job ends `failed` after 20 minutes of waiting in one call, and at most two attempts that the engine may have spoilt are run again uncounted |
+| PDF page limit | `API_PAGE_LIMIT`, and the worker's `SLM_OCR_MAX_PAGES` | one, `SLM_OCR_TARGET_PAGE_LIMIT` |
 
 The two header limits are python-multipart 0.0.37's defaults, which Starlette does not let its caller change.
 
 ## Schemathesis
 
-[Schemathesis](https://schemathesis.readthedocs.io/) generates requests from [`openapi.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contracts/openapi.yaml), valid and not, and checks that none gets a 5xx or an answer the document does not describe. CI runs it against the in-memory implementation, against the [API with the worker](#the-api-and-the-worker) and against the [Modal target's application](#the-modal-targets-application-locally), once for each outcome, with no delays.
+[Schemathesis](https://schemathesis.readthedocs.io/) generates requests from [`openapi.yaml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contracts/openapi.yaml), valid and not, and checks that none gets a 5xx or an answer the document does not describe. CI runs it against the in-memory implementation, against the [API with the worker](#the-api-and-the-worker) and against the [Modal target's application](#the-modal-targets-application-locally), once for each outcome, with no delays added.
 
 ```console
 $ just schemathesis <base-url>
