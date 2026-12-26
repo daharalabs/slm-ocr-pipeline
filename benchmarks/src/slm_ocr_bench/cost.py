@@ -27,6 +27,7 @@ from slm_ocr_bench.results import (
     recorded_command,
     write_atomically,
 )
+from slm_ocr_modal import engines
 from slm_ocr_modal.budget import (
     PRICES,
     CostSummary,
@@ -38,19 +39,11 @@ from slm_ocr_modal.budget import (
     session_ceiling,
 )
 
-# What each engine container of milestone 4 requests and is limited to (C54):
-# (memory=(16384, 24576), cpu=(4, 4)). Constants only until the engine
-# specifications of task 4.3 exist: this module will read them from there, so
-# that the price follows the engine that ran.
-_CPU_CORES = 4.0
-_MEMORY_REQUEST_MIB = 16384
-_MEMORY_LIMIT_MIB = 24576
-
 _SECOND = timedelta(seconds=1)
 
 
-def _usd_per_second(gpu: str, memory_mib: int) -> Decimal:
-    container = FunctionResources("engine", gpu, _CPU_CORES, memory_mib, 1)
+def _usd_per_second(gpu: str, cpu_cores: float, memory_mib: int) -> Decimal:
+    container = FunctionResources("engine", gpu, cpu_cores, memory_mib, 1)
     try:
         # The most a container can cost in a second, at these resources.
         return session_ceiling([container], _SECOND, PRICES)
@@ -65,7 +58,8 @@ def check_priced(gpu: str, max_containers: int) -> None:
             f"engine cost is computed for one engine container, and the engine has "
             f"max_containers {max_containers}"
         )
-    _usd_per_second(gpu, _MEMORY_REQUEST_MIB)
+    # Every engine specification runs in the one container.
+    _usd_per_second(gpu, engines.CONTAINER.cpu[0], engines.CONTAINER.memory_mib[0])
 
 
 def engine_cost(
@@ -73,8 +67,12 @@ def engine_cost(
 ) -> EngineCost:
     """The engine cost of ``window_pages`` pages parsed in ``window_seconds``."""
     check_priced(gpu, max_containers)
-    requests = _usd_per_second(gpu, _MEMORY_REQUEST_MIB)
-    limits = _usd_per_second(gpu, _MEMORY_LIMIT_MIB)
+    # The CPU and memory of the specifications the engines' apps are built from
+    # (C54); the engine file says the GPU that ran.
+    container = engines.CONTAINER
+    requests, limits = (
+        _usd_per_second(gpu, container.cpu[i], container.memory_mib[i]) for i in (0, 1)
+    )
 
     def per_1000_pages(usd_per_second: Decimal) -> float:
         seconds = Decimal(str(window_seconds))

@@ -363,6 +363,62 @@ Version 2.0, as the original does.
 
 ---
 
+The engines of targets/modal (docs/modal.md) run in their publishers' official
+images, pulled by Modal from Docker Hub at the digests below and used
+unmodified: no package in them is installed, replaced, upgraded, removed or
+patched. The project sets environment variables, an empty entrypoint and, in
+vLLM's image, a link, /usr/local/bin/python, to the image's python3, which Modal
+runs. None of either image is included in this repository or redistributed by
+the project; they are allowed by the amendment of 2026-12-23 to docs/adr/0005 on
+third-party engine container images. What follows was read on 2026-12-26 from
+each linux/amd64 image's build history, licence files and file names, and the
+licences of the files inside their Python packages from those packages on PyPI.
+
+  - vLLM, Apache License, Version 2.0:
+    https://github.com/vllm-project/vllm
+
+        vllm/vllm-openai:v0.36.0 at index digest
+        sha256:690e6f539ad5745f0637f6eb0aff180733778e80c3a15fbed66952b131456aa2
+
+    Built on Ubuntu 24.04, with its GNU tools under the GNU General Public
+    License and the GNU C Library under the LGPL-2.1. NVIDIA's CUDA 13.2, as
+    Ubuntu packages and Python wheels (cuDNN among them), under the NVIDIA Deep
+    Learning Container License (/NGC-DL-CONTAINER-LICENSE in the image) and
+    NVIDIA's licences for CUDA. FFmpeg from Ubuntu, a build under the GPL,
+    version 2 or later, with libx264 and libx265. A second FFmpeg in OpenCV's
+    wheel, opencv-python-headless 4.13.0.90 (OpenCV under the Apache License,
+    Version 2.0), under the LGPL-2.1, and FFmpeg's libavformat and libavutil
+    in PyNvVideoCodec 3.0.0. On amd64, CRIU and its CUDA plugin, under the
+    GPL-2.0, with CRIU's source archive; CRIU's licence puts its library under
+    the LGPL-2.1. With them, iproute2, iptables and procps, under the GPL-2.0
+    in whole or in part. Python 3.14 (Python Software Foundation License),
+    PyTorch 2.14 (BSD-style) and the rest of the locked Python packages the
+    image lists, among them certifi under the MPL-2.0.
+
+  - SGLang, Apache License, Version 2.0:
+    https://github.com/sgl-project/sglang
+
+        lmsysorg/sglang:v1.0.1 at index digest
+        sha256:a5e89fd879e37fe08dedf8f764c3a9af54a018350b5e316b73f4dea3942f1850
+
+    Built on Ubuntu 24.04, with its GNU tools under the GNU General Public
+    License and the GNU C Library under the LGPL-2.1, gdb among them (GPL-3.0
+    or later). NVIDIA's CUDA 13.4 and cuDNN 9.26, as Ubuntu packages and Python
+    wheels, with Nsight's tools, under the NVIDIA Deep Learning Container License
+    (/NGC-DL-CONTAINER-LICENSE in the image) and NVIDIA's licences for CUDA and
+    cuDNN. FFmpeg from Ubuntu, a build under the GPL, version 2 or later, with
+    libx264 and libx265. Further FFmpeg builds inside Python packages: PyAV's
+    wheel (av 16.1.0, BSD-3-Clause) bundles one with libx264 and libx265, under
+    the GPL; imageio-ffmpeg 0.5.1 (BSD-2-Clause) holds a static FFmpeg 4.2.2
+    program, a GPL build; OpenCV's wheel, opencv-python-headless 4.10.0.84,
+    ships one under the LGPL-2.1; and PyNvVideoCodec 2.2.3 holds FFmpeg's
+    libavformat. soundfile's wheel carries libsndfile, under the LGPL-2.1.
+    Python 3.12 (Python Software Foundation License), PyTorch 2.15 (BSD-style)
+    and the image's other Python packages, among them certifi under the
+    MPL-2.0.
+
+---
+
 The benchmarks' datasets are not included in this repository. `slm-ocr-bench
 fetch` downloads them, and the manifests in
 benchmarks/src/slm_ocr_bench/manifests/ list each file's name, size and SHA-256
