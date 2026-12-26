@@ -1,7 +1,7 @@
 """Tests of the engine cost of a throughput run (C122)."""
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -11,6 +11,7 @@ import pytest
 
 from slm_ocr_bench import cost, pages, runs
 from slm_ocr_bench.results import ResultFile
+from slm_ocr_modal import engines
 from slm_ocr_modal.budget import CostSummary
 
 
@@ -43,6 +44,23 @@ def test_the_cost_of_a_known_window_is_the_price_table_s_to_the_cent() -> None:
     )
     assert found.layout_priced is False
     assert found.session_metered_usd is None
+
+
+def test_the_priced_resources_are_the_engine_specification_s(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 2 cores, and 8 GiB requested and 32 GiB at most: at the requests $0.000206
+    # + 2 x $0.0000131 + 8 x $0.00000222 = $0.00024996 a second, and at the
+    # limits, with 4 cores and 32 GiB, $0.00032944.
+    container = replace(engines.CONTAINER, cpu=(2.0, 4.0), memory_mib=(8_192, 32_768))
+    monkeypatch.setattr(engines, "CONTAINER", container)
+
+    found = cost.engine_cost(
+        gpu="L4", max_containers=1, window_seconds=600.0, window_pages=200
+    )
+
+    assert found.usd_per_second_at_requests == 0.00024996
+    assert found.usd_per_second_at_limits == 0.00032944
 
 
 @pytest.mark.parametrize(
