@@ -206,6 +206,11 @@ serve-memory *options:
 serve-modal-local *options:
     @uv run --locked python -m slm_ocr_modal.target.local {{options}}
 
+# Record one cold start of the Modal target, end to end, starting only if no
+# container of its app runs (docs/modal.md); the run itself is paid for
+modal-target-cold-start base-url *options:
+    @uv run --locked python -m slm_ocr_modal.target.recorder {{base-url}} {{options}}
+
 # Run the stand-in worker in the foreground (its job store: just valkey)
 standin-worker *options:
     @uv run --locked python -m slm_ocr_contract.standin {{options}}

@@ -172,6 +172,10 @@ _Avoid_: report (the parse report is one parse's), result (what a job returns)
 The time from submitting a job while nothing is running to receiving its result.
 _Avoid_: warm-up, spin-up time
 
+**Cold-start file**:
+The JSON file that records one start from zero, an engine's or a cold start end to end: what ran, on what, and when each point of it was reached (`results/README.md`).
+_Avoid_: result file (a benchmark run's), timeline (the points alone)
+
 **Cost per 1,000 pages**:
 The price of the compute consumed to parse 1,000 pages at a stated hardware, concurrency and warm state.
 _Avoid_: price per page, unit cost
