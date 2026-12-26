@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from slm_kube import cluster, measure
+from slm_kube import cluster, measure, scaling
 from slm_kube.measure import Latency
 
 # As valkey-benchmark 9.2.2 ends a run.
@@ -65,44 +65,76 @@ def test_a_round_that_queued_fewer_jobs_than_the_table_states_fails(
         measure.submission(1024)
 
 
-def test_the_workers_are_stopped_while_it_measures_and_put_back(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A worker would take the measurement's entries, which it counts and
-    keeps."""
+def _fake_cluster(
+    monkeypatch: pytest.MonkeyPatch, *, fails: str | None = None
+) -> list[tuple[str, ...]]:
+    """``kubectl``'s calls, where one that has the argument ``fails`` fails."""
     asked: list[tuple[str, ...]] = []
 
     def kubectl(*arguments: str, **_: object) -> subprocess.CompletedProcess[str]:
         asked.append(arguments)
-        out = "2" if arguments[0] == "get" else ""
-        return subprocess.CompletedProcess(arguments, 0, out, "")
-
-    monkeypatch.setattr(cluster, "kubectl", kubectl)
-
-    def replicas() -> list[str]:
-        return [a for call in asked for a in call if a.startswith("--replicas=")]
-
-    with measure.workers_stopped():
-        assert replicas() == ["--replicas=0"]
-        # Gone, not only told to go.
-        assert any(call[0] == "wait" and "--for=delete" in call for call in asked)
-
-    assert replicas() == ["--replicas=0", "--replicas=2"]
-
-
-def test_the_workers_are_put_back_when_they_are_not_gone_in_time(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    asked: list[tuple[str, ...]] = []
-
-    def kubectl(*arguments: str, **_: object) -> subprocess.CompletedProcess[str]:
-        asked.append(arguments)
-        if arguments[0] == "wait":
+        if fails in arguments:
             raise RuntimeError("timed out waiting for the condition")
-        out = "2" if arguments[0] == "get" else ""
-        return subprocess.CompletedProcess(arguments, 0, out, "")
+        return subprocess.CompletedProcess(arguments, 0, "", "")
 
     monkeypatch.setattr(cluster, "kubectl", kubectl)
+    return asked
+
+
+def _annotations(asked: list[tuple[str, ...]]) -> list[tuple[str, str]]:
+    """The object and the annotation of each ``kubectl annotate``."""
+    return [(call[1], call[-1]) for call in asked if call[0] == "annotate"]
+
+
+PAUSED_AT_NONE = [
+    ("scaledobject/worker", "autoscaling.keda.sh/paused-replicas=0"),
+    ("scaledobject/engine", "autoscaling.keda.sh/paused-replicas=0"),
+]
+RESUMED = [
+    ("scaledobject/worker", "autoscaling.keda.sh/paused-replicas-"),
+    ("scaledobject/engine", "autoscaling.keda.sh/paused-replicas-"),
+]
+
+
+def test_the_scaling_is_paused_at_none_while_it_measures_and_resumed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A worker would take the measurement's entries, which it counts and keeps,
+    and they would have KEDA start the workers again."""
+    asked = _fake_cluster(monkeypatch)
+    with measure.workers_stopped():
+        assert _annotations(asked) == PAUSED_AT_NONE
+        # Gone, not only told to go.
+        [gone] = [call for call in asked if call[:2] == ("wait", "pod")]
+        assert "--for=delete" in gone
+        assert "app.kubernetes.io/name in (worker, engine)" in gone
+    assert _annotations(asked) == PAUSED_AT_NONE + RESUMED
+
+
+def test_the_scaling_is_resumed_when_the_workers_are_not_gone_in_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked = _fake_cluster(monkeypatch, fails="pod")
     with pytest.raises(RuntimeError, match="timed out"), measure.workers_stopped():
         pass
-    assert asked[-1][-1] == "--replicas=2"
+    assert _annotations(asked) == PAUSED_AT_NONE + RESUMED
+
+
+def test_a_pause_waits_for_keda_to_remove_the_autoscaler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Until it has, the autoscaler would still set the replicas, so a test that
+    scales by hand could be undone."""
+    asked = _fake_cluster(monkeypatch)
+    with scaling.paused():
+        waits = [call for call in asked if call[0] == "wait"]
+        assert any(
+            {"hpa/keda-hpa-worker", "hpa/keda-hpa-engine", "--for=delete"} <= set(c)
+            for c in waits
+        )
+    assert _annotations(asked) == [
+        ("scaledobject/worker", "autoscaling.keda.sh/paused=true"),
+        ("scaledobject/engine", "autoscaling.keda.sh/paused=true"),
+        ("scaledobject/worker", "autoscaling.keda.sh/paused-"),
+        ("scaledobject/engine", "autoscaling.keda.sh/paused-"),
+    ]
