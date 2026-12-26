@@ -250,3 +250,29 @@ def test_the_install_manifest_is_pinned_by_version_and_checksum() -> None:
     assert re.fullmatch("[0-9a-f]{64}", pins.ENVOY_GATEWAY.sha256)
     assert pins.ENVOY_GATEWAY.sha256.startswith("fee298f4")
     assert pins.ENVOY_GATEWAY in pins.MANIFESTS
+
+
+# CI: the gateway's tests on kind run in a job of their own, beside `kubernetes`,
+# which ran past milestone 12's 25 minutes with them ("What it costs").
+
+
+def _jobs() -> dict[str, Any]:
+    text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    return yaml.safe_load(text)["jobs"]
+
+
+@pytest.mark.parametrize(
+    ("job", "selected"),
+    [
+        ("kubernetes", '-k "not test_kind_gateway"'),
+        ("kubernetes-gateway", "-k test_kind_gateway"),
+    ],
+)
+def test_each_kind_job_runs_its_own_tests(job: str, selected: str) -> None:
+    found = _jobs()[job]
+    assert found["env"]["PYTEST_ADDOPTS"].endswith(selected)
+    assert "just kind-test" in [step.get("run") for step in found["steps"]]
+
+
+def test_ci_ok_needs_the_gateways_job() -> None:
+    assert {"kubernetes", "kubernetes-gateway"} <= set(_jobs()["ci-ok"]["needs"])

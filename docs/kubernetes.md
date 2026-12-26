@@ -374,7 +374,7 @@ Every digest is that of the multi-platform index, so it names the same image on 
 
 ## In CI
 
-The `kubernetes` job of [`ci.yml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/.github/workflows/ci.yml), which `ci-ok` requires, runs `just kind-up`, builds the two images from the Actions cache, then runs `just kind-secrets`, `just kind-deploy` and `just kind-test` on GitHub's runner, and prints every pod's state and logs when one fails. The tests of the rendered manifests run in the Python job. On GitHub's runner the job took 24 min 50 s with [the job store's measurements](#measurements), 6 min 52 s of it, and the tests on kind 14 min 30 s ([run of pull request #193](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51855934078/job/160319456685)).
+Two jobs of [`ci.yml`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/.github/workflows/ci.yml), which `ci-ok` requires, each put the stack on a cluster of their own: `kubernetes-gateway` runs [the gateway](#the-gateway)'s tests, and `kubernetes` the rest. The `kubernetes` job runs `just kind-up`, builds the two images from the Actions cache, then runs `just kind-secrets`, `just kind-deploy` and `just kind-test` on GitHub's runner, and prints every pod's state and logs when one fails. The tests of the rendered manifests run in the Python job. On GitHub's runner the job took 24 min 50 s with [the job store's measurements](#measurements), 6 min 52 s of it, and the tests on kind 14 min 30 s ([run of pull request #193](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51855934078/job/160319456685)).
 
 Most tests on kind run with [KEDA paused](#scaling), one API, one worker and one engine unless a test scales them:
 
