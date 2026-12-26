@@ -434,7 +434,12 @@ def test_with_prometheus_unreachable_a_job_still_starts_an_engine_and_ends_it() 
             return True if failures > threshold else None
 
         wait_until("the trigger to have failed past its threshold", failing, 120)
-        assert _replicas() == IDLE
+        # The change to the ScaledObject itself can wake an engine: KEDA discards
+        # a read made while it rebuilds the scalers, so that the formula sees no
+        # jobs, which `?? 1` answers with one engine (docs/kubernetes.md,
+        # "Scaling on the engine's queue"). It goes again after the cool-down.
+        print(f"once the trigger had failed past its threshold: {_replicas()}")
+        wait_until("no worker and no engine again", _idle, 2 * bound)
         with api_client() as client, sampling(_replicas) as samples:
             began = time.monotonic()
             job_id = submit(client, two_pages())

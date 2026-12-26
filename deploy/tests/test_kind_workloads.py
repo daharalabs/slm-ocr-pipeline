@@ -711,8 +711,10 @@ def test_an_engine_removed_while_requests_run_on_both_drains_and_no_job_is_lost(
             jobs = [submit(client, four_pages()) for _ in range(4)]
 
             def both_busy() -> bool | None:
-                # A request waits only while the engine runs its two.
-                return True if all(engine_waiting(n) > 0 for n in engines) else None
+                # A request waits only while the engine runs its two. More wait
+                # than it takes in the 5 s of its preStop, at 2 every 1.5 s, so
+                # that it still has some when it is told to stop.
+                return True if all(engine_waiting(n) >= 10 for n in engines) else None
 
             wait_until("requests waiting at both engines", both_busy, 90, 0.5)
             kubectl("scale", "deployment/engine", IN, "--replicas=1")
