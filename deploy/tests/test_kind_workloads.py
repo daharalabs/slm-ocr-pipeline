@@ -32,6 +32,7 @@ from kind_jobs import (
     logged,
     one_pod,
     pod_of,
+    repeated_pages,
     seconds,
     submit,
     two_pages,
@@ -708,10 +709,19 @@ def _queue_at_sigterm(
 
 @pytest.mark.usefixtures("two_workers")
 def test_an_engine_removed_with_a_deep_queue_drains_and_no_job_is_lost() -> None:
-    # A worker keeps fewer requests in flight than a job of four pages has, so it
-    # goes on sending while the removed engine drains, over the connections that
-    # engine's answers have just left idle.
-    with _patched("worker", environment={"SLM_OCR_CONCURRENCY": "12"}):
+    # A worker keeps fewer requests in flight than its job has, so it goes on
+    # sending while the removed engine drains, over the connections that engine's
+    # answers have just left idle. Each attempt has connections of its own, so only
+    # the two jobs running when the engine is removed can send to it: each is of 60
+    # requests, and at 1.6 answers a second neither runs out of them for about a
+    # minute (calculated). With 10 in flight each, at most 20 wait or run at the
+    # removed engine, which answers them in at most 25 s, inside its 30 s drain.
+    environment = {
+        "SLM_OCR_CONCURRENCY": "10",
+        # A result of these jobs is about 4.8 MiB, over the overlay's 2 MiB.
+        "WORKER_MAX_RESULT_BYTES": str(8 * 1024 * 1024),
+    }
+    with _patched("worker", environment=environment):
         try:
             scale("deployment/engine", 2)
             engines = [p["metadata"]["name"] for p in pods("engine")]
@@ -727,7 +737,7 @@ def test_an_engine_removed_with_a_deep_queue_drains_and_no_job_is_lost() -> None
                 for forward in forwards.values():
                     # So that the drain takes many times the resends' own waits.
                     slow_engine(forward, "2500ms")
-                jobs = [submit(client, four_pages()) for _ in range(4)]
+                jobs = [submit(client, repeated_pages(6)) for _ in range(2)]
 
                 def deepest() -> str | None:
                     queues = {n: engine_requests(f) for n, f in forwards.items()}
@@ -743,22 +753,33 @@ def test_an_engine_removed_with_a_deep_queue_drains_and_no_job_is_lost() -> None
                 kubectl("annotate", "pod", removed, IN, cost)
                 kubectl("scale", "deployment/engine", IN, "--replicas=1")
                 waiting, running = _queue_at_sigterm(forwards[removed], logs[removed])
+                print(f"told to stop with {waiting:g} waiting and {running:g} running")
                 wait_until(
                     "the removed engine to be gone", lambda: _is_gone(removed), 90
                 )
                 logs[removed].to_its_end()
+                # The drain is over, so the rest of the jobs need not be slow.
+                [kept] = [f for name, f in forwards.items() if name != removed]
+                slow_engine(kept, "0s")
                 ended = [finished_job(client, job_id, 400) for job_id in jobs]
 
-            print(f"told to stop with {waiting:g} waiting and {running:g} running")
-            # Far more than one answer's time covers: two at once, and more than
-            # four waiting, take over 7 s, longer than the resends' usual waits.
-            # The gauge of those running can be wrong (docs/simulator.md).
-            assert waiting > 4
-            assert [job["status"] for job in ended] == ["succeeded"] * len(jobs), ended
+            outcomes = [job["status"] for job in ended]
+            print(f"the jobs ended {outcomes}")
             log = logs[removed]()
             for line in log.splitlines():
                 if any(w in line for w in (_SIGTERM, _DRAINING, _DRAINED, "Drain")):
                     print(line)
+            # The jobs first: one that did not succeed is a defect, however deep
+            # the queue was.
+            assert outcomes == ["succeeded"] * len(jobs), ended
+            # Far more than one answer's time covers: two at once, and more than
+            # four waiting, take over 7 s, longer than the resends' usual waits.
+            # The gauge of those running can be wrong (docs/simulator.md).
+            assert waiting > 4, (
+                f"precondition not reached: {waiting:g} requests waited at the removed "
+                "engine when it was told to stop, and more than 4 are needed. Every "
+                "job succeeded, but this run shows nothing about a deep queue."
+            )
             # Told to stop, it waited for its requests and then closed its server,
             # within its 30 s.
             for line in (_SIGTERM, _DRAINING, _DRAINED):
