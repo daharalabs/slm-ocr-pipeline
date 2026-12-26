@@ -696,6 +696,17 @@ def _klog_seconds(log: str, message: str) -> float:
     return int(found[1]) * 3600 + int(found[2]) * 60 + float(found[3])
 
 
+def _answer_after(pod_name: str, duration: str) -> None:
+    """Have one engine answer each request after ``duration``."""
+    with port_forward(f"pod/{pod_name}", 8000) as url:
+        response = httpx.post(
+            f"{url}/admin/config",
+            json={"latencies": {"time-to-first-token": duration}},
+            timeout=30,
+        )
+    assert response.status_code == 200, response.text
+
+
 @pytest.mark.usefixtures("two_workers")
 def test_an_engine_removed_while_requests_run_on_both_drains_and_no_job_is_lost() -> (
     None
@@ -703,6 +714,10 @@ def test_an_engine_removed_while_requests_run_on_both_drains_and_no_job_is_lost(
     scale("deployment/engine", 2)
     try:
         engines = [p["metadata"]["name"] for p in pods("engine")]
+        # 3 s an answer, so that work is left after the 5 s of the preStop, and
+        # not more than the 30 s of the drain.
+        for name in engines:
+            _answer_after(name, "3s")
         with api_client() as client, contextlib.ExitStack() as follows:
             logs = {
                 name: follows.enter_context(following("logs", "--follow", name, IN))
@@ -711,12 +726,11 @@ def test_an_engine_removed_while_requests_run_on_both_drains_and_no_job_is_lost(
             jobs = [submit(client, four_pages()) for _ in range(4)]
 
             def both_busy() -> bool | None:
-                # A request waits only while the engine runs its two. More wait
-                # than it takes in the 5 s of its preStop, at 2 every 1.5 s, so
-                # that it still has some when it is told to stop.
-                return True if all(engine_waiting(n) >= 10 for n in engines) else None
+                # A request waits only while the engine runs its two: with three
+                # waiting, some are still to run when the engine is told to stop.
+                return True if all(engine_waiting(n) >= 3 for n in engines) else None
 
-            wait_until("requests waiting at both engines", both_busy, 90, 0.5)
+            wait_until("requests waiting at both engines", both_busy, 120, 0.5)
             kubectl("scale", "deployment/engine", IN, "--replicas=1")
 
             def removed_one() -> str | None:
@@ -745,3 +759,6 @@ def test_an_engine_removed_while_requests_run_on_both_drains_and_no_job_is_lost(
         assert draining >= 1
     finally:
         scale("deployment/engine", 1)
+        # A new engine, without the delay set here.
+        kubectl("rollout", "restart", "deployment/engine", IN)
+        _rolled_out("engine")
