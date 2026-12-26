@@ -2,9 +2,9 @@
 that hold what each test expects pass them all, and the driver's figures are the
 ones the scorer's own command prints.
 
-No test of the fixture is a math test, so only the test here that adds one needs
-the browser (``just bench-chromium``). Without it that test is skipped, or fails
-with ``SLM_OCR_REQUIRE_SCORERS=1``, as in CI.
+No test of the fixture is a math test, so only the tests here that add one need
+the browser (``just bench-chromium``). Without it those tests are skipped, or
+fail with ``SLM_OCR_REQUIRE_SCORERS=1``, as in CI.
 """
 
 import json
@@ -23,6 +23,8 @@ from make_olmocrbench_fixture import COLUMNS, HEADER, RUNNING_HEAD, STEPS
 from olmocrbench_support import CATEGORIES, FIXTURE, PDFS, PERFECT, bench_with
 from runner_support import MODEL, SIMULATOR_ENGINE, committed_tree
 from simulator_support import Simulator
+from slm_ocr.pipeline.markdown import to_markdown
+from slm_ocr.result import Element, ElementStatus, ElementType
 from slm_ocr_bench import olmocrbench
 from slm_ocr_bench.olmocrbench_scorer import COMMIT, Answer, EnvironmentScorer
 from slm_ocr_bench.results import ResultFile
@@ -238,29 +240,70 @@ def test_a_run_against_the_simulator_writes_a_valid_result_file_and_resumes(
     assert any("0 of 0 pages recorded, 3 kept" in line for line in said)
 
 
-def test_a_math_test_is_checked_and_scored(
-    tmp_path: Path, olmocrbench_environment: Path
-) -> None:
-    # Through the real scorer, which prints as its process exits once it has
-    # started its browser.
-    predictions = PERFECT | {COLUMNS: f"{PERFECT[COLUMNS]}\n$x$\n"}
-    bench = bench_with(tmp_path / "bench", predictions)
-    math = {"pdf": COLUMNS, "page": 1, "id": "math", "type": "math", "math": "x"}
-    (bench / "math.jsonl").write_text(json.dumps(math) + "\n", encoding="utf-8")
-    scorer = EnvironmentScorer(REPOSITORY, os.environ)
+def _with_math(directory: Path, text: str, math: dict[str, str]) -> Path:
+    """The fixture with a math test for each entry of ``math``, and ``text`` added
+    to the prediction they read."""
+    predictions = PERFECT | {COLUMNS: f"{PERFECT[COLUMNS]}\n{text}\n"}
+    bench = bench_with(directory, predictions)
+    lines = "".join(
+        json.dumps({"pdf": COLUMNS, "page": 1, "id": name, "type": "math", "math": of})
+        + "\n"
+        for name, of in math.items()
+    )
+    (bench / "math.jsonl").write_text(lines, encoding="utf-8")
+    return bench
 
+
+def _scored_in_the_browser(bench: Path, work: Path) -> Answer:
+    """``bench``, which holds math tests, checked and scored; the test is skipped
+    without their browser, unless the scorers are required."""
     try:
-        scorer.check(bench, tmp_path / "check")
+        return _scored(bench, work)
     except ScoringError:
-        log = (tmp_path / "check" / "scorer.log").read_text("utf-8")
+        log = (work / "check" / "scorer.log").read_text("utf-8")
         if "Executable doesn't exist" not in log:
             raise
         if os.environ.get(REQUIRE_SCORERS_VARIABLE) == "1":
             raise
         pytest.skip("the math tests' browser is not installed: just bench-chromium")
-    answer = scorer.score(bench, "slm-ocr", tmp_path / "score")
+
+
+def test_a_math_test_is_checked_and_scored(
+    tmp_path: Path, olmocrbench_environment: Path
+) -> None:
+    # Through the real scorer, which prints as its process exits once it has
+    # started its browser.
+    bench = _with_math(tmp_path / "bench", "$x$", {"math": "x"})
+
+    answer = _scored_in_the_browser(bench, tmp_path)
 
     assert _counts(answer)["math"] == (1, 1)
+
+
+def test_math_tests_pass_on_the_pipelines_spaced_inline_spans(
+    tmp_path: Path, olmocrbench_environment: Path
+) -> None:
+    paragraph = Element(
+        id="p1-1",
+        type=ElementType.PARAGRAPH,
+        page=1,
+        bounding_box=(0, 0, 1, 1),
+        reading_order=0,
+        status=ElementStatus.SUCCEEDED,
+        text="Here $ a < b $ and $ f(x) = [x] $ hold.",
+    )
+    # Each test's math is written without the spaces of the span, so it is the
+    # two renderings that the scorer compares, not the two strings.
+    bench = _with_math(
+        tmp_path / "bench",
+        to_markdown([paragraph]),
+        {"less-than": "a<b", "bracket": "f(x)=[x]"},
+    )
+
+    answer = _scored_in_the_browser(bench, tmp_path)
+
+    judged = {test.id: test.passed for test in answer.tests if test.type == "math"}
+    assert judged == {"less-than": True, "bracket": True}
 
 
 def test_math_tests_without_their_browser_are_refused_before_anything_is_scored(

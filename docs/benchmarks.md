@@ -247,7 +247,7 @@ The scorer's package bundles KaTeX (MIT). Playwright carries a Node.js runtime (
 
 ### The fixtures of olmOCR-bench
 
-[`benchmarks/tests/fixtures/olmocrbench/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/benchmarks/tests/fixtures/olmocrbench) holds three single-page PDFs and tests in the benchmark's JSONL format, in three categories of four, three and two tests, made by [`make_olmocrbench_fixture.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/scripts/make_olmocrbench_fixture.py) from the project's own pages; nothing is copied from the dataset. CI's `benchmarks` job runs them through the official scorer. None of them is a math test, so one test there adds a math test to a copy of the fixture and checks and scores it in the browser, which the job installs with `just bench-chromium`.
+[`benchmarks/tests/fixtures/olmocrbench/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/benchmarks/tests/fixtures/olmocrbench) holds three single-page PDFs and tests in the benchmark's JSONL format, in three categories of four, three and two tests, made by [`make_olmocrbench_fixture.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/benchmarks/scripts/make_olmocrbench_fixture.py) from the project's own pages; nothing is copied from the dataset. CI's `benchmarks` job runs them through the official scorer. None of them is a math test, so two tests there each add math tests to a copy of the fixture and check and score it in the browser, which the job installs with `just bench-chromium`.
 
 ## The GLM-OCR SDK baseline
 
