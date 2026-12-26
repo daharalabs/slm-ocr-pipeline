@@ -7,8 +7,10 @@ hand (``test_kind_scaling.py`` tests the scaling).
 Every test ends by checking that the job store refused no program's user (C98).
 """
 
+import contextlib
 import functools
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -39,6 +41,7 @@ from kind_support import (
     IN,
     apply,
     assert_no_program_was_refused,
+    engine_waiting,
     following,
     get,
     in_pod,
@@ -674,3 +677,69 @@ def test_over_its_memory_limit_the_api_loses_its_checker_alone() -> None:
             30,
         )
     assert unfinished() == (0, 0)
+
+
+# The engine's drain (C101), which a scale-down, a rollout and a node's drain all
+# need: a removed engine finishes what it has.
+
+_SIGTERM = "Shutdown signal received"
+_DRAINING = "Waiting for all in-flight requests to finish"
+_DRAINED = "HTTP server stopped"
+
+
+def _klog_seconds(log: str, message: str) -> float:
+    """The time of day, in seconds, of the line of ``message`` in a log that klog
+    wrote."""
+    [line] = [line for line in log.splitlines() if message in line]
+    found = re.match(r"[IWE]\d{4} (\d\d):(\d\d):(\d\d\.\d+)", line)
+    assert found, line
+    return int(found[1]) * 3600 + int(found[2]) * 60 + float(found[3])
+
+
+@pytest.mark.usefixtures("two_workers")
+def test_an_engine_removed_while_requests_run_on_both_drains_and_no_job_is_lost() -> (
+    None
+):
+    scale("deployment/engine", 2)
+    try:
+        engines = [p["metadata"]["name"] for p in pods("engine")]
+        with api_client() as client, contextlib.ExitStack() as follows:
+            logs = {
+                name: follows.enter_context(following("logs", "--follow", name, IN))
+                for name in engines
+            }
+            jobs = [submit(client, four_pages()) for _ in range(4)]
+
+            def both_busy() -> bool | None:
+                # A request waits only while the engine runs its two.
+                return True if all(engine_waiting(n) > 0 for n in engines) else None
+
+            wait_until("requests waiting at both engines", both_busy, 90, 0.5)
+            kubectl("scale", "deployment/engine", IN, "--replicas=1")
+
+            def removed_one() -> str | None:
+                left = [p["metadata"]["name"] for p in pods("engine")]
+                gone = [name for name in engines if name not in left]
+                return gone[0] if gone else None
+
+            removed = wait_until("one engine to be removed", removed_one, 60, 0.5)
+            wait_until("the removed engine to be gone", lambda: _is_gone(removed), 90)
+            logs[removed].to_its_end()
+            ended = [finished_job(client, job_id, 400) for job_id in jobs]
+
+        assert [job["status"] for job in ended] == ["succeeded"] * len(jobs), ended
+        log = logs[removed]()
+        for line in log.splitlines():
+            if any(said in line for said in (_SIGTERM, _DRAINING, _DRAINED, "Drain")):
+                print(line)
+        assert "Drain timed out" not in log
+        # It had requests to finish when it was told to stop, and finished them
+        # before its server stopped.
+        draining = _klog_seconds(log, _DRAINED) - _klog_seconds(log, _DRAINING)
+        # Across midnight, too.
+        draining %= 24 * 3600
+        print(f"{removed} finished its requests for {draining:.1f} s after SIGTERM")
+        assert _SIGTERM in log
+        assert draining >= 1
+    finally:
+        scale("deployment/engine", 1)

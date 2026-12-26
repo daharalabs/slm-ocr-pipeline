@@ -1,5 +1,6 @@
-"""When CI's ``kubernetes`` job measures the job store: on demand, or when the
-job store's configuration or the code that measures it changed."""
+"""When CI's ``kubernetes-measure`` job measures the job store: on demand, or
+when the job store's configuration or the code that measures it changed. A job of
+its own, so that its minutes are not the tests'."""
 
 import os
 import shutil
@@ -14,11 +15,15 @@ ROOT = Path(__file__).resolve().parents[2]
 CONFIGURATION = "deploy/kubernetes/base/valkey.conf"
 
 
-def _steps() -> list[dict[str, Any]]:
+def _jobs() -> dict[str, Any]:
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     )
-    return workflow["jobs"]["kubernetes"]["steps"]
+    return workflow["jobs"]
+
+
+def _steps() -> list[dict[str, Any]]:
+    return _jobs()["kubernetes-measure"]["steps"]
 
 
 def _decision() -> dict[str, Any]:
@@ -29,9 +34,25 @@ def _decision() -> dict[str, Any]:
 def test_the_measurements_wait_for_the_decision() -> None:
     [step] = [s for s in _steps() if s.get("run") == "just kind-measure"]
     assert step["if"] == "steps.measure.outputs.run == 'true'"
+    # And so does everything the job would do for it: with nothing to measure it
+    # ends after the decision.
+    after = _steps()[_steps().index(_decision()) + 1 :]
+    assert after
+    for later in after:
+        assert "steps.measure.outputs.run == 'true'" in later["if"], later
     [checkout] = [s for s in _steps() if "actions/checkout" in s.get("uses", "")]
     # The first parent, which the decision compares with.
     assert checkout["with"]["fetch-depth"] == 2
+
+
+def test_the_job_is_required_and_the_tests_job_does_not_measure() -> None:
+    jobs = _jobs()
+    assert "kubernetes-measure" in jobs["ci-ok"]["needs"]
+    # ci-ok fails a skipped job, so this one has no condition of its own.
+    assert "if" not in jobs["kubernetes-measure"]
+    runs = [s.get("run") for s in jobs["kubernetes"]["steps"]]
+    assert "just kind-test" in runs
+    assert "just kind-measure" not in runs
 
 
 def test_the_watched_files_are_the_configuration_and_the_measurement() -> None:
