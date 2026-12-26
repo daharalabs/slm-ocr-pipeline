@@ -167,6 +167,19 @@ class Figures:
     """What to say once the result file is written."""
 
 
+class Benchmarked(Protocol):
+    """A benchmark's dataset, open."""
+
+    @property
+    def described(self) -> DescribedDataset: ...
+
+    @property
+    def pinned(self) -> bool:
+        """Whether the dataset is the pinned one, checked against its
+        manifest."""
+        ...
+
+
 class AccuracyBenchmark(Protocol):
     """A benchmark whose dataset is open."""
 
@@ -294,7 +307,7 @@ def engine_of(path: Path, model: str) -> Engine:
 def results_directory(
     results: Path | None,
     engine: Engine,
-    benchmark: AccuracyBenchmark,
+    benchmark: Benchmarked,
     repository: Path,
     run: pages.RunDirectory,
 ) -> Path:
@@ -431,9 +444,10 @@ def keep_parsed(run: pages.RunDirectory, parsed: Parsed, hidden: Secrets) -> Non
     write_atomically(path, text)
 
 
-def _system(
+def pipeline_system(
     config: PipelineConfig, commit: str, configuration_sha256: str
 ) -> PipelineSystem:
+    """What a result file says of the pipeline ``config`` configures."""
     # Without the engine's URL and headers, which the run directory must not hold.
     configuration = cast("dict[str, Any]", without_secret_keys(described(config)))
     configuration.pop("models_dir", None)
@@ -449,6 +463,24 @@ def _system(
         max_document_bytes=config.documents.max_document_bytes,
         configuration=configuration,
         configuration_sha256=configuration_sha256,
+    )
+
+
+def failures_of(
+    records: Sequence[pages.Record],
+) -> tuple[dict[str, int], dict[str, int]]:
+    """The final and the retried failures of ``records``, by kind."""
+    terminal = Counter(record.kind for record in records if record.kind)
+    retried = Counter(kind for record in records for kind in record.retried)
+    return dict(sorted(terminal.items())), dict(sorted(retried.items()))
+
+
+def large_pages(selected: Sequence[pages.Page]) -> tuple[LargePage, ...]:
+    """The pages larger than the pipeline's document limit."""
+    return tuple(
+        LargePage(name=page.name, bytes=size)
+        for page in selected
+        if (size := page.path.stat().st_size) > MAX_DOCUMENT_BYTES
     )
 
 
@@ -481,8 +513,9 @@ def _result(
     if parsed.system.kind == "baseline":
         failed_requests = run.failed_requests(parsed.configuration_sha256)
         unfinished_pages = sum(record.outcome == "failed" for record in ran)
+    terminal, retried = failures_of(ran)
     return ResultFile(
-        schema_version="1.0.0",
+        schema_version="1.1.0",
         run=RunInfo(
             id=run.path.name,
             kind="accuracy",
@@ -523,8 +556,8 @@ def _result(
             for record in ran
         ),
         failures=Failures(
-            terminal=dict(sorted(Counter(r.kind for r in ran if r.kind).items())),
-            retried=dict(sorted(Counter(k for r in ran for k in r.retried).items())),
+            terminal=terminal,
+            retried=retried,
             failed_requests=failed_requests,
             unfinished_pages=unfinished_pages,
             formula_renders=figures.formula_renders,
@@ -532,11 +565,7 @@ def _result(
             if figures.scorer_fallbacks is None
             else dict(figures.scorer_fallbacks),
         ),
-        pages_over_10_mib=tuple(
-            LargePage(name=page.name, bytes=size)
-            for page in selected.pages
-            if (size := page.path.stat().st_size) > MAX_DOCUMENT_BYTES
-        ),
+        pages_over_10_mib=large_pages(selected.pages),
         predictions_sha256=pages.predictions_sha256(run, selected.pages),
     )
 
@@ -647,7 +676,7 @@ def make(
 
     parsed = Parsed(
         dataset=benchmark.described,
-        system=_system(config, commit, configuration_sha256),
+        system=pipeline_system(config, commit, configuration_sha256),
         configuration_sha256=configuration_sha256,
         engine=engine,
         client=pages.client(),

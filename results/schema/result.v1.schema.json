@@ -18,7 +18,7 @@
   "properties": {
     "schema_version": {
       "description": "The version of this schema that the writer followed.",
-      "enum": ["1.0.0"]
+      "enum": ["1.1.0"]
     },
     "run": { "$ref": "#/$defs/run" },
     "benchmark": { "$ref": "#/$defs/benchmark" },
@@ -362,7 +362,14 @@
           "description": "succeeded; cut_off, where the token limit ended a region's answer; refused, where the document was refused; failed, where it could not be read.",
           "enum": ["succeeded", "cut_off", "refused", "failed"]
         },
-        "seconds": { "$ref": "#/$defs/amount" },
+        "seconds": {
+          "description": "The time the page took: from its submission to its result. Absent where the system does not show it.",
+          "$ref": "#/$defs/amount"
+        },
+        "completed_seconds": {
+          "description": "In a throughput run, when the page's result was there, in seconds after the run started sending pages. The window is counted in this order.",
+          "$ref": "#/$defs/amount"
+        },
         "metrics": {
           "description": "The page's metrics, under the scorer's names. No recognised text.",
           "type": "object",
@@ -456,9 +463,28 @@
       "description": "The engine's running and waiting requests, sampled over the window.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["samples", "max_num_seqs", "share_saturated", "saturated", "running", "waiting"],
+      "required": [
+        "samples",
+        "expected_samples",
+        "share_at_stated_concurrency",
+        "max_num_seqs",
+        "share_saturated",
+        "saturated",
+        "running",
+        "waiting"
+      ],
       "properties": {
         "samples": { "$ref": "#/$defs/positive_count" },
+        "expected_samples": {
+          "description": "What one sample every interval would have given over the window. Fewer in samples means that reads were slow.",
+          "$ref": "#/$defs/count"
+        },
+        "share_at_stated_concurrency": {
+          "description": "The share of the samples in which as many requests were at the engine, running and waiting, as the system keeps in flight at most: the concurrency or max_workers.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
         "max_num_seqs": { "$ref": "#/$defs/positive_count" },
         "share_saturated": {
           "description": "The share of the samples in which a request was waiting or the running count was at max_num_seqs.",
@@ -503,7 +529,7 @@
           "$ref": "#/$defs/percentiles"
         },
         "layout_seconds": {
-          "description": "The time layout detection took on the client. It is not priced.",
+          "description": "The seconds of the window during which the client's layout detector was running, on one page or more; at most the window's seconds. It is not priced.",
           "$ref": "#/$defs/amount"
         },
         "saturation": { "$ref": "#/$defs/saturation" }
@@ -521,7 +547,8 @@
         "usd_per_second_at_requests",
         "usd_per_second_at_limits",
         "usd_per_1000_pages_at_requests",
-        "usd_per_1000_pages_at_limits"
+        "usd_per_1000_pages_at_limits",
+        "layout_priced"
       ],
       "properties": {
         "gpu": { "$ref": "#/$defs/text" },
@@ -531,9 +558,17 @@
         "usd_per_second_at_limits": { "$ref": "#/$defs/amount" },
         "usd_per_1000_pages_at_requests": { "$ref": "#/$defs/amount" },
         "usd_per_1000_pages_at_limits": { "$ref": "#/$defs/amount" },
+        "layout_priced": {
+          "description": "Whether layout detection on the client is in the price. It is not.",
+          "const": false
+        },
         "session_metered_usd": {
-          "description": "What Modal's billing summary says the session cost, as a check beside the computed figure.",
+          "description": "What Modal's billing summary says the session cost, as a check beside the computed figure. It is the difference of two readings of the month's metered cost, which are the account's and are not in the file.",
           "$ref": "#/$defs/amount"
+        },
+        "session_metered_before_given": {
+          "description": "Whether the reading before was given with --metered-before, rather than read when the run started.",
+          "type": "boolean"
         }
       }
     }

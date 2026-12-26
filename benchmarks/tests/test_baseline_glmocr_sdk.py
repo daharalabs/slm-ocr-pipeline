@@ -43,8 +43,10 @@ from simulator_support import MODEL, Simulator, send
 from slm_ocr_bench import (
     baseline_glmocr,
     glmocr_sdk,
+    measures,
     olmocrbench_scorer,
     omnidocbench,
+    throughput,
 )
 from slm_ocr_bench.omnidocbench_scorer import EnvironmentScorer
 from slm_ocr_bench.pages import RunDirectory
@@ -750,3 +752,68 @@ def test_layout_detection_is_timed_on_the_cpu(
     timed = json.loads(done.stdout.strip().rpartition("\n")[2])
     assert sorted(timed["seconds"]) == sorted(page_names())
     assert all(seconds > 0 for seconds in timed["seconds"].values())
+
+
+def test_a_throughput_run_times_each_page_from_when_the_sdk_wrote_it(
+    tmp_path: Path,
+    simulator: Simulator,
+    glmocr_bench_environment: Path,
+    glmocr_layout_weights: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The SDK's batch command says nothing of when a page is done: the window
+    rests on its writing each page as it completes, which only the SDK itself
+    shows."""
+    # 38 pages with 32 in flight, instead of 300, to keep it short.
+    monkeypatch.setattr(measures, "WARM_UP_PAGES", 2)
+    monkeypatch.setattr(measures, "MIN_WINDOW_PAGES", 4)
+    text_page, math_page = page_names()
+    copies = {
+        f"page{number:02d}.png": (text_page, math_page)[number % 2]
+        for number in range(38)
+    }
+    repository = _repository(tmp_path)
+    engine = tmp_path / "engine.json"
+    engine.write_text(json.dumps(ENGINE))
+    baseline = Baseline(tmp_path, _dataset(tmp_path, copies), repository)
+    said: list[str] = []
+
+    def get(asked: Asked) -> Answer:
+        answered = send(f"{simulator.url}{asked.path}")
+        return (answered.status, {}, answered.body.decode())
+
+    # The simulator's health and metrics, and a short answer to each page: its
+    # echo, the image as text, would take the SDK minutes to format.
+    with engine_server(lambda number, asked: reads("Text."), get=get) as proxy:
+        code = throughput.run(
+            throughput.Arguments(
+                engine=engine,
+                command="slm-ocr-bench throughput --system glmocr",
+                max_num_seqs=2,
+                system="glmocr",
+                dataset=baseline.dataset,
+                run_id="sdk",
+                runs=tmp_path / "runs",
+            ),
+            environ=baseline.environ(proxy.base_url),
+            repository=repository,
+            say=said.append,
+            sample_seconds=0.1,
+        )
+
+    assert code == 0, said
+    (path,) = baseline.run.path.glob("results/omnidocbench/glmocr/*.json")
+    result = ResultFile.model_validate_json(path.read_bytes())
+    assert result.throughput is not None
+    assert result.throughput.max_workers == 32
+    assert result.throughput.window.pages == 38 - 32 - 2
+    completed = sorted(
+        page.completed_seconds
+        for page in result.pages
+        if page.completed_seconds is not None
+    )
+    assert len(completed) == 38
+    # Written as each page completed, not all at the end: layout detection takes
+    # the pages one at a time, so they are apart.
+    assert completed[-1] - completed[0] > 1
+    assert completed[20] - completed[0] > 0.25 * (completed[-1] - completed[0])

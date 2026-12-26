@@ -45,18 +45,12 @@ def _page_name(entry: Mapping[str, Any]) -> str:
     return PurePosixPath(str(entry["page_info"]["image_path"])).name
 
 
-class OmniDocBench:
-    """The benchmark's dataset, open, and its official scorer."""
+class OmniDocBenchDataset:
+    """The benchmark's dataset, open."""
 
     name = NAME
-    command = NAME
 
-    def __init__(
-        self,
-        directory: Path | None,
-        scorer: Callable[[pages.RunDirectory], Scorer],
-        workers: int | None,
-    ) -> None:
+    def __init__(self, directory: Path | None) -> None:
         pinned_directory = datasets.dataset_dir(NAME)
         self.directory = directory or pinned_directory
         ground_truth = self.directory / _GROUND_TRUTH
@@ -87,9 +81,6 @@ class OmniDocBench:
                 )
         self._ground_truth = cast("list[dict[str, Any]]", json.loads(data))
         self._ground_truth_bytes = data
-        self._scorer = scorer
-        self._workers = workers
-        self._scoring: Scorer | None = None
 
     def select(
         self,
@@ -122,6 +113,23 @@ class OmniDocBench:
             # The scorer takes the name without its four last characters.
             selected.append(pages.Page(name, path, f"{name[:-4]}.md"))
         return runs.Selected(selected, len(selected) < len(self._ground_truth))
+
+
+class OmniDocBench(OmniDocBenchDataset):
+    """The benchmark's dataset, open, and its official scorer."""
+
+    command = NAME
+
+    def __init__(
+        self,
+        directory: Path | None,
+        scorer: Callable[[pages.RunDirectory], Scorer],
+        workers: int | None,
+    ) -> None:
+        super().__init__(directory)
+        self._scorer = scorer
+        self._workers = workers
+        self._scoring: Scorer | None = None
 
     def check_scorer(self, run: pages.RunDirectory, selected: runs.Selected) -> None:
         self._scoring = self._scorer(run)
