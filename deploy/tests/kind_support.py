@@ -349,12 +349,24 @@ def prometheus() -> Generator[Prometheus]:
         yield Prometheus(client)
 
 
-def engine_waiting(pod_name: str) -> float:
+@contextmanager
+def engine_client(pod_name: str) -> Generator[httpx.Client]:
+    """A client of one engine, through a port forwarded to its pod. Not the API
+    server's proxy: that connects from the control plane's node, which the
+    network policies do not admit to a pod on another node."""
+    with (
+        port_forward(f"pod/{pod_name}", 8000) as url,
+        httpx.Client(base_url=url, timeout=30) as client,
+    ):
+        yield client
+
+
+def engine_waiting(engine: httpx.Client) -> float:
     """The requests waiting at one engine, read from the pod itself."""
-    path = f"/api/v1/namespaces/{NAMESPACE}/pods/{pod_name}:8000/proxy/metrics"
-    metrics = kubectl("get", "--raw", path).stdout
+    response = engine.get("/metrics")
+    assert response.status_code == 200, response.text
     return sum(
         float(line.rsplit(" ", 1)[1])
-        for line in metrics.splitlines()
+        for line in response.text.splitlines()
         if line.startswith("vllm:num_requests_waiting{")
     )
