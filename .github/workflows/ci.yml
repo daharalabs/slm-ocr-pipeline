@@ -842,9 +842,8 @@ jobs:
   # the runner.
   kubernetes:
     runs-on: ubuntu-24.04
-    # About two and a half times what the job took on this runner with the
-    # measurements, 18 min 12 s when it was set, 6 min 23 s of it measuring (pull
-    # request #161).
+    # Nearly twice what the job took on this runner with the measurements, 24 min
+    # 50 s, 6 min 52 s of it measuring (pull request #193).
     timeout-minutes: 45
     env:
       # List every test, and show what the passing ones print.
@@ -923,6 +922,7 @@ jobs:
             deploy/kubernetes/overlays/kind/size.conf
             deploy/kubernetes/overlays/kind/valkey-size.yaml
             deploy/slm_kube/measure.py
+            deploy/slm_kube/scaling.py
         run: |
           read -ra watched <<< "$MEASURED"
           if [ "$EVENT" = workflow_dispatch ] ||
@@ -941,6 +941,8 @@ jobs:
           kubectl="$(ls "$HOME"/.cache/slm-ocr/tools/kubectl-*)"
           "$kubectl" get nodes -o wide
           "$kubectl" get pods --all-namespaces -o wide
+          "$kubectl" get scaledobjects,hpa --namespace slm-ocr -o wide
+          "$kubectl" describe scaledobjects --namespace slm-ocr
           "$kubectl" get events --all-namespaces --sort-by=.lastTimestamp
           for pod in $("$kubectl" get pods --all-namespaces \
             -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {end}'); do

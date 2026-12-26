@@ -1,0 +1,16 @@
+# Production's scaler (C100): 20 workers at most, each of 2 CPUs and 3 GiB, so
+# the CPU pool that holds them has 40 CPUs and 60 GiB for them.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker
+spec:
+  maxReplicaCount: 20
+  # KEDA's default.
+  pollingInterval: 30
+  cooldownPeriod: 300
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 300
