@@ -23,11 +23,13 @@ import httpx
 import pytest
 
 from kind_jobs import (
+    HEAR_ENDINGS,
     api_client,
     drained,
     finished_job,
     four_pages,
     holder,
+    is_gone,
     log_lines,
     logged,
     one_pod,
@@ -89,11 +91,6 @@ def refused_nothing() -> Iterator[None]:
 
 def _read_pod(name: str) -> Any:
     return get("pod", name, IN)
-
-
-def _is_gone(name: str) -> bool | None:
-    found = kubectl("get", "pod", name, IN, "--ignore-not-found", "--output=name")
-    return True if not found.stdout.strip() else None
 
 
 def _restarts(name: str) -> int:
@@ -391,37 +388,6 @@ def test_readiness_follows_the_engine_and_the_job_store() -> None:
 
 # What a worker does when its pod is deleted while its job runs.
 
-# Run in a worker's pod: it asks for the metrics as fast as it can, and prints
-# each count of how the worker let go of an entry that it has not seen yet, so
-# that what the worker counts as it shuts down is heard before it is gone.
-_HEAR_ENDINGS = """
-import socket
-import threading
-
-heard = set()
-
-
-def ask():
-    while True:
-        try:
-            with socket.create_connection(("127.0.0.1", 8081), timeout=1) as server:
-                server.sendall(b"GET /metrics HTTP/1.1\\r\\n\\r\\n")
-                answer = b""
-                while chunk := server.recv(65536):
-                    answer += chunk
-        except OSError:
-            continue
-        for line in answer.decode().splitlines():
-            if line.startswith("slm_ocr_worker_attempts_ended_total{"):
-                if line not in heard:
-                    heard.add(line)
-                    print(line, flush=True)
-
-
-for _ in range(8):
-    threading.Thread(target=ask).start()
-"""
-
 
 @contextmanager
 def _workers(replicas: int) -> Generator[None]:
@@ -461,7 +427,7 @@ def test_a_deleted_worker_hands_a_long_job_back_and_the_other_finishes_it() -> N
         with (
             sampling(pending_entries) as samples,
             following("logs", "--follow", busy, IN) as log,
-            following("exec", IN, busy, "--", "python", "-c", _HEAR_ENDINGS) as heard,
+            following("exec", IN, busy, "--", "python", "-c", HEAR_ENDINGS) as heard,
         ):
             wait_until("the metrics to be read", lambda: heard() or None, 30)
             # The deleted pod's replacement is started at once and could take
@@ -470,7 +436,7 @@ def test_a_deleted_worker_hands_a_long_job_back_and_the_other_finishes_it() -> N
             try:
                 deleted = time.monotonic()
                 kubectl("delete", "pod", busy, IN, "--wait=false")
-                wait_until("the deleted pod to be gone", lambda: _is_gone(busy), 60)
+                wait_until("the deleted pod to be gone", lambda: is_gone(busy), 60)
                 gone = time.monotonic() - deleted
                 finished = finished_job(client, job_id)
             finally:
@@ -520,7 +486,7 @@ def test_a_deleted_worker_finishes_a_job_shorter_than_its_shutdown() -> None:
             busy = pod_of(holder().consumer)
             kubectl("delete", "pod", busy, IN, "--wait=false")
             finished = finished_job(client, job_id)
-            wait_until("the deleted pod to be gone", lambda: _is_gone(busy), 60)
+            wait_until("the deleted pod to be gone", lambda: is_gone(busy), 60)
             followed = {first: first_log, second: second_log}[busy]
             followed.to_its_end()
 
@@ -577,7 +543,7 @@ def test_deleting_the_api_lets_a_submission_in_flight_finish() -> None:
         kubectl("delete", "pod", api, IN, "--wait=false")
         submission.join(timeout=90)
         took = time.monotonic() - deleted
-        wait_until("the deleted pod to be gone", lambda: _is_gone(api), 60)
+        wait_until("the deleted pod to be gone", lambda: is_gone(api), 60)
         log.to_its_end()
 
     [answer] = answers
@@ -723,7 +689,7 @@ def test_an_engine_removed_while_requests_run_on_both_drains_and_no_job_is_lost(
                 return gone[0] if gone else None
 
             removed = wait_until("one engine to be removed", removed_one, 60, 0.5)
-            wait_until("the removed engine to be gone", lambda: _is_gone(removed), 90)
+            wait_until("the removed engine to be gone", lambda: is_gone(removed), 90)
             logs[removed].to_its_end()
             ended = [finished_job(client, job_id, 400) for job_id in jobs]
 

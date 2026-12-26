@@ -32,15 +32,16 @@ def get(*arguments: str) -> Any:
 
 
 @contextmanager
-def sampling[T](read: Callable[[], T]) -> Generator[list[T]]:
-    """What ``read`` answers, every second while the block runs."""
+def sampling[T](read: Callable[[], T], every: float = 1) -> Generator[list[T]]:
+    """What ``read`` answers, every second while the block runs, or every
+    ``every`` seconds."""
     samples: list[T] = []
     stop = threading.Event()
 
     def sample() -> None:
         while not stop.is_set():
             samples.append(read())
-            stop.wait(1)
+            stop.wait(every)
 
     sampler = threading.Thread(target=sample)
     sampler.start()
