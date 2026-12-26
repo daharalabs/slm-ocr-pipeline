@@ -203,7 +203,9 @@ def _strings(value: JsonValue) -> list[str]:
     return [str(value)]
 
 
-class _ColdStart(Part):
+class Facts(Part):
+    """What a file says of a run besides its kind and its points."""
+
     schema_version: Literal["1.0.0"]
     id: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
     """With the day of the run, the file's name."""
@@ -227,12 +229,12 @@ class _ColdStart(Part):
         return self
 
 
-class EngineColdStart(_ColdStart):
+class EngineColdStart(Facts):
     kind: Literal["engine"]
     points: EnginePoints
 
 
-class EndToEndColdStart(_ColdStart):
+class EndToEndColdStart(Facts):
     kind: Literal["end-to-end"]
     points: EndToEndPoints
 
