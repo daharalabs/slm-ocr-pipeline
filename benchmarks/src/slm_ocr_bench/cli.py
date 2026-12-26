@@ -1,25 +1,24 @@
-"""``slm-ocr-bench``, the harness's one command.
-
-Each subcommand is filled by the task that builds what it runs; until then it
-says which task that is and fails.
-"""
+"""``slm-ocr-bench``, the harness's one command."""
 
 import argparse
 import os
 import shlex
 import sys
 from collections.abc import Callable, Sequence
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import cast
 
 from slm_ocr_bench import (
     baseline_glmocr,
     charts,
+    cost,
     datasets,
     glmocr_sdk,
     olmocrbench,
     omnidocbench,
     runs,
+    throughput,
 )
 
 _PROGRAM = "slm-ocr-bench"
@@ -29,14 +28,6 @@ _REPOSITORY = Path(__file__).resolve().parents[3]
 
 # What ``fetch`` downloads besides the benchmarks' datasets.
 _LAYOUT = "glmocr-layout"
-
-# Each subcommand that is not built yet, what it is for, and the milestone 5 task
-# that builds it.
-_SUBCOMMANDS = (
-    ("throughput", "measure pages per second and latency", "5.6"),
-    ("cost", "compute the engine cost of a throughput run", "5.6"),
-    ("charts", "draw the charts and the benchmark page", "5.7"),
-)
 
 
 def _count(value: str) -> int:
@@ -51,6 +42,56 @@ def _seconds(value: str) -> float:
     if not 0 < seconds < float("inf"):
         raise argparse.ArgumentTypeError("not a number of seconds above 0")
     return seconds
+
+
+def _dollars(value: str) -> Decimal:
+    try:
+        amount = Decimal(value)
+    except InvalidOperation:
+        raise argparse.ArgumentTypeError("not an amount of dollars") from None
+    if not (amount.is_finite() and amount >= 0):
+        raise argparse.ArgumentTypeError("not an amount of dollars")
+    return amount
+
+
+def _add_throughput(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--system",
+        choices=throughput.SYSTEMS,
+        default=runs.SYSTEM,
+        help="what sends the pages: this project's pipeline (slm-ocr, the "
+        "default) or the GLM-OCR SDK baseline as shipped (glmocr)",
+    )
+    parser.add_argument(
+        "--engine",
+        type=Path,
+        required=True,
+        metavar="FILE",
+        help="a JSON file describing the engine, as a result file's `engine` does",
+    )
+    parser.add_argument(
+        "--max-num-seqs",
+        type=_count,
+        required=True,
+        metavar="N",
+        help="the most requests the engine runs at once, as it was started with, "
+        "by which it counts as saturated",
+    )
+    parser.add_argument(
+        "--concurrency",
+        type=_count,
+        help="the pipeline's recognition requests in flight, and its documents at "
+        "once (default: SLM_OCR_CONCURRENCY, or 32)",
+    )
+    parser.add_argument("--run-id", help="name the run")
+    parser.add_argument(
+        "--wait-ready",
+        type=_seconds,
+        metavar="SECONDS",
+        help="how long to wait for the engine before the first page (default: "
+        "SLM_OCR_WAIT_READY, or 900)",
+    )
+    _add_scoring(parser)
 
 
 def _add_pipeline(parser: argparse.ArgumentParser) -> None:
@@ -273,6 +314,35 @@ def _score(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
     )
 
 
+def _throughput(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
+    return throughput.run(
+        throughput.Arguments(
+            engine=cast(Path, arguments.engine),
+            command=shlex.join([_PROGRAM, *argv]),
+            max_num_seqs=cast(int, arguments.max_num_seqs),
+            system=cast(str, arguments.system),
+            concurrency=cast("int | None", arguments.concurrency),
+            dataset=cast("Path | None", arguments.dataset),
+            run_id=cast("str | None", arguments.run_id),
+            wait_ready=cast("float | None", arguments.wait_ready),
+            results=cast("Path | None", arguments.results),
+            runs=cast("Path | None", arguments.runs),
+        ),
+        environ=os.environ,
+        repository=_REPOSITORY,
+        say=_say("throughput"),
+    )
+
+
+def _cost(arguments: argparse.Namespace) -> int:
+    return cost.record_session(
+        cast(Path, arguments.result),
+        runs_directory=cast("Path | None", arguments.runs),
+        metered_before=cast("Decimal | None", arguments.metered_before),
+        say=_say("cost"),
+    )
+
+
 def _draw_charts(root: Path) -> int:
     try:
         written = charts.write(root)
@@ -326,11 +396,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     _add_scoring(score)
     _add_formula_metric(score)
-    parsers = {
-        name: commands.add_parser(name, help=purpose, description=purpose)
-        for name, purpose, _ in _SUBCOMMANDS
-    }
-    parsers["charts"].add_argument(
+    purpose = "measure a system's pages per second and engine cost on OmniDocBench"
+    measure = commands.add_parser("throughput", help=purpose, description=purpose)
+    _add_throughput(measure)
+    purpose = "record beside a throughput run's engine cost what the session cost"
+    priced = commands.add_parser("cost", help=purpose, description=purpose)
+    priced.add_argument("result", type=Path, help="the throughput run's result file")
+    priced.add_argument(
+        "--metered-before",
+        type=_dollars,
+        metavar="DOLLARS",
+        help="the month's metered cost before the session, as `just modal-spend` "
+        "shows it (default: what was read when the run started). Give it if "
+        "anything ran in the 24 hours before the run",
+    )
+    priced.add_argument(
+        "--runs",
+        type=Path,
+        metavar="DIR",
+        help="where run directories are kept (default: ~/.cache/slm-ocr/runs)",
+    )
+    purpose = "draw the charts and the benchmark page"
+    charted = commands.add_parser("charts", help=purpose, description=purpose)
+    charted.add_argument(
         "--root",
         type=Path,
         default=Path(),
@@ -349,11 +437,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _score(arguments, argv)
     if command == "fetch":
         return _fetch(cast(str, arguments.benchmark))
-    if command == "charts":
-        return _draw_charts(cast(Path, arguments.root))
-    task = next(task for name, _, task in _SUBCOMMANDS if name == command)
-    print(f"{_PROGRAM} {command}: not built yet (task {task})", file=sys.stderr)
-    return 1
+    if command == "throughput":
+        return _throughput(arguments, argv)
+    if command == "cost":
+        return _cost(arguments)
+    return _draw_charts(cast(Path, arguments.root))
 
 
 def _fetch(benchmark: str) -> int:

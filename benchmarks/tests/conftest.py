@@ -198,7 +198,7 @@ def _failures() -> dict[str, Any]:
 def accuracy_run() -> dict[str, Any]:
     """An accuracy run of the pipeline, with every part such a run has."""
     return {
-        "schema_version": "1.0.0",
+        "schema_version": "1.1.0",
         "run": {**_run("accuracy"), "diagnostic": "made up"},
         "benchmark": _benchmark(scorer=True),
         "system": {
@@ -258,7 +258,7 @@ def throughput_run() -> dict[str, Any]:
     """A throughput run of a baseline, with every part such a run has."""
     distribution = {"min": 0.0, "mean": 1.0, "p50": 1.0, "p90": 2.0, "max": 3.0}
     return {
-        "schema_version": "1.0.0",
+        "schema_version": "1.1.0",
         "run": _run("throughput"),
         "benchmark": _benchmark(scorer=False),
         "system": {
@@ -291,6 +291,8 @@ def throughput_run() -> dict[str, Any]:
             "layout_seconds": 4.0,
             "saturation": {
                 "samples": 248,
+                "expected_samples": 248,
+                "share_at_stated_concurrency": 1.0,
                 "max_num_seqs": 64,
                 "share_saturated": 1.0,
                 "saturated": True,
@@ -306,6 +308,7 @@ def throughput_run() -> dict[str, Any]:
             "usd_per_second_at_limits": 2.0,
             "usd_per_1000_pages_at_requests": 1000.0,
             "usd_per_1000_pages_at_limits": 2000.0,
+            "layout_priced": False,
             "session_metered_usd": 3.0,
         },
     }

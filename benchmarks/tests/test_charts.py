@@ -362,6 +362,44 @@ def test_a_point_whose_engine_was_not_saturated_says_so(root: Path) -> None:
     assert "not saturated" not in row(points, "glmocr")
 
 
+def test_a_point_its_concurrency_kept_from_filling_the_engine_says_so(
+    root: Path,
+) -> None:
+    add(root, *EVERY_FILE)
+
+    assert draw(root) == 0
+
+    # 32 in flight, and the engine takes 64.
+    short = "stated concurrency 32 is below max_num_seqs 64"
+    said = (
+        "the stated concurrency, 32, is below the engine's max_num_seqs, 64, so it "
+        "could not be full; that many requests were at the engine in 40% of samples"
+    )
+    drawn = chart(root)
+    assert words(drawn).count(short) == 1
+    # The chart's description, for those who cannot see it, says it in full.
+    assert "it could not be full; that many requests" in drawn
+    points = section(page(root), "### The chart's points")
+    assert said in row(points, "slm-ocr")
+    assert "concurrency" not in row(points, "glmocr")
+    throughput = section(page(root), "### Throughput and engine cost")
+    assert said in row(throughput, "concurrency 32")
+    assert "below the engine's" not in row(throughput, "concurrency 64")
+
+
+def test_an_engine_that_takes_no_more_than_the_concurrency_is_not_put_down_to_it(
+    root: Path,
+) -> None:
+    add(root, *EVERY_FILE)
+    change(root, OURS_32, put("throughput", "saturation", "max_num_seqs", value=32))
+
+    assert draw(root) == 0
+
+    for said in (words(chart(root)), page(root)):
+        assert "below max_num_seqs" not in said
+        assert "below the engine's max_num_seqs" not in said
+
+
 def test_a_points_two_runs_may_differ_in_concurrency(root: Path) -> None:
     add(root, *EVERY_FILE)
     change(root, OURS_ACCURACY, put("system", "configuration", "concurrency", value=64))
