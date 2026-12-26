@@ -8,6 +8,20 @@ namespace: slm-ocr
 resources:
   - namespace.yaml
   - ../../base
+# The order kubectl applies the objects in: the network policies before any
+# workload, so that no pod starts without them. The rest is as Kustomize orders
+# them itself; what is not listed follows the workloads.
+sortOptions:
+  order: legacy
+  legacySortOptions:
+    orderFirst:
+      - Namespace
+      - NetworkPolicy
+      - ConfigMap
+      - Secret
+      - Service
+      - Deployment
+      - StatefulSet
 # The project publishes no image (C93): the operator builds or pulls them, pushes
 # them to a registry of their own and sets the names and digests here.
 images:
