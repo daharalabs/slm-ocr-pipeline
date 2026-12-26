@@ -44,7 +44,10 @@ def paused(
         yield
     finally:
         annotate(f"{key}-")
-        _wait(*objects, "--for=condition=Paused=false")
+        # The autoscalers KEDA makes again are what resuming is. Not the Paused
+        # condition: KEDA's scale loop patches the conditions from its cached
+        # read of the object, so it can write Paused back as true after KEDA has
+        # resumed (seen on kind). KEDA reads the annotation, not the condition.
         # One at a time: a wait for several fails while two are still missing.
         for autoscaler in autoscalers:
             _wait(autoscaler, "--for=create")
