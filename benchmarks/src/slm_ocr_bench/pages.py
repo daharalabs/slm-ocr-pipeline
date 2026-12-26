@@ -585,6 +585,9 @@ class _Driving:
     in_a_row: int = 0
     held: list[_Attempt] = field(default_factory=list[_Attempt])
     """The retried failures, written only if the run does not stop."""
+    completed: Callable[[str, float, float], None] | None = None
+    """Told each page's name and when its parse started and ended, by
+    ``time.perf_counter``."""
 
     def write(self, attempt: _Attempt) -> None:
         """Record ``attempt``, with what earlier runs retried of its page."""
@@ -637,6 +640,13 @@ class _Driving:
             except EngineError as error:
                 raise _StoppedError(_GONE) from error
 
+    def _ended(self, page: Page, started: float) -> float:
+        """The seconds the parse of ``page`` took, which has just ended."""
+        ended = time.perf_counter()
+        if self.completed is not None:
+            self.completed(page.name, started, ended)
+        return ended - started
+
     async def _parse(self, page: Page, input_hash: str) -> _Attempt:
         data = page.path.read_bytes()
         started = time.perf_counter()
@@ -644,9 +654,9 @@ class _Driving:
             parsed = await self.parser.parse(data)
         except Exception as error:
             self.log(f"{page.name}: the pipeline faulted:\n{traceback.format_exc()}")
-            seconds = time.perf_counter() - started
+            seconds = self._ended(page, started)
             return _faulted(page, input_hash, self.configuration_sha256, error, seconds)
-        seconds = time.perf_counter() - started
+        seconds = self._ended(page, started)
         return _attempt(page, input_hash, self.configuration_sha256, parsed, seconds)
 
 
@@ -658,6 +668,7 @@ async def drive(
     configuration_sha256: str,
     limits: Limits,
     log: Callable[[str], None],
+    completed: Callable[[str, float, float], None] | None = None,
 ) -> Progress:
     """Parse every page of ``pages`` without a terminal record in ``run``.
 
@@ -673,7 +684,14 @@ async def drive(
     pending = len(queue)
     held_before = run.held(configuration_sha256)
     driving = _Driving(
-        parser, run, configuration_sha256, limits, log, queue, held_before
+        parser,
+        run,
+        configuration_sha256,
+        limits,
+        log,
+        queue,
+        held_before,
+        completed=completed,
     )
     stopped: str | None = None
     if queue:

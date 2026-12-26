@@ -35,6 +35,7 @@ from urllib.parse import quote
 
 from pydantic import JsonValue, ValidationError
 
+from slm_ocr_bench import measures
 from slm_ocr_bench.results import (
     Recogniser,
     ResultFile,
@@ -433,15 +434,20 @@ def _point_names(points: Sequence[Point]) -> list[str]:
 
 
 def _saturated(saturation: Saturation) -> str:
-    # Rounded down, so that 89.6% of samples does not read as the 90% it takes.
-    share = math.floor(saturation.share_saturated * 100 + 1e-9)
     state = "saturated" if saturation.saturated else "not saturated"
-    return f"{state} ({share}% of samples)"
+    return f"{state} ({measures.percent(saturation.share_saturated)}% of samples)"
 
 
-def _saturation_cell(saturation: Saturation) -> str:
+def _saturation_in_full(saturation: Saturation, in_flight: int) -> str:
+    """With why the engine could not have been full, where it could not."""
+    held = measures.below_capacity(saturation, in_flight=in_flight)
     words = _saturated(saturation)
-    return words.replace("not saturated", "**not saturated**")
+    return f"{words}: {held}" if held else words
+
+
+def _saturation_cell(saturation: Saturation, in_flight: int) -> str:
+    words = _saturation_in_full(saturation, in_flight)
+    return words.replace("not saturated", "**not saturated**", 1)
 
 
 _TITLE = "OmniDocBench overall score against engine cost per 1,000 pages"
@@ -465,7 +471,7 @@ def description(report: Report) -> str:
             f"{name}: overall {_score(point.overall)}, "
             f"{_usd(point.usd_per_1000_pages)} engine cost per 1,000 pages "
             f"({_usd(point.usd_at_limits)} at limits, the upper bound), engine "
-            f"{_saturated(point.saturation)}."
+            f"{_saturation_in_full(point.saturation, _CHARTED_IN_FLIGHT)}."
         )
     for figure in _MARKS:
         said.append(
@@ -688,6 +694,18 @@ def _legend(report: Report, colours: Colours, x: float, y: float) -> list[str]:
                 size=13,
             )
         )
+        if measures.below_capacity(point.saturation, in_flight=_CHARTED_IN_FLIGHT):
+            parts.append(
+                _text(
+                    x + 26,
+                    y + 56,
+                    f"stated concurrency {_CHARTED_IN_FLIGHT} is below max_num_seqs "
+                    f"{point.saturation.max_num_seqs}",
+                    colours.muted,
+                    size=13,
+                )
+            )
+            y += 17
         y += 68
     for figure in _MARKS:
         parts.append(
@@ -865,7 +883,7 @@ def _points_section(report: Report) -> list[str]:
                 _score(point.overall),
                 _usd(point.usd_per_1000_pages),
                 _usd(point.usd_at_limits),
-                _saturation_cell(point.saturation),
+                _saturation_cell(point.saturation, _CHARTED_IN_FLIGHT),
                 _file(point.accuracy),
                 _file(point.throughput),
             )
@@ -1058,7 +1076,7 @@ def _throughput_row(run: Run, label: str) -> tuple[str, ...]:
         f"after {measured.warm_up_pages}",
         _usd(cost.usd_per_1000_pages_at_requests) if cost else "\u2014",
         _usd(cost.usd_per_1000_pages_at_limits) if cost else "\u2014",
-        _saturation_cell(measured.saturation),
+        _saturation_cell(measured.saturation, cast(int, _in_flight(result, measured))),
         " / ".join(map(_figure, (latency.p50, latency.p90, latency.p99)))
         if latency
         else "\u2014",
@@ -1096,7 +1114,7 @@ def _throughput_section(report: Report) -> list[str]:
             "At limits",
             "Engine over the window",
             "Latency p50 / p90 / p99, s",
-            "Layout, s (not priced)",
+            "Layout detector busy in the window, s (not priced)",
             "Served by",
             "Client",
             "Run",

@@ -8,7 +8,7 @@ against the simulator.
 import json
 import os
 import sys
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -333,6 +333,39 @@ def test_the_sdk_gets_no_variable_but_those_the_runner_names(
         assert run.environment["HOME"] == str(made.run.path / "sdk" / "home")
         assert run.environment["HF_HUB_OFFLINE"] == "1"
         assert run.environment["NO_PROXY"] == "*"
+
+
+class GarblingSdk(FakeSdk):
+    """A stand-in that leaves the second page's raw JSON cut short."""
+
+    def __call__(
+        self,
+        command: Sequence[str],
+        environment: Mapping[str, str],
+        directory: Path,
+        stdin: str | None,
+    ) -> Completed:
+        done = super().__call__(command, environment, directory, stdin)
+        if "parse" in command:
+            output = Path(command[command.index("--output") + 1])
+            (output / "0001" / "0001_model.json").write_text("[")
+        return done
+
+
+def test_a_chunks_failed_requests_are_kept_though_a_page_cannot_be_judged(
+    harness: Harness,
+) -> None:
+    harness.sdk = GarblingSdk(
+        pages=lambda name, attempt: Page(
+            failed_requests=2 if name == "page0.png" else 0
+        )
+    )
+
+    with pytest.raises(json.JSONDecodeError):
+        harness.make()
+
+    kept = harness.tmp_path / "runs" / "one" / "failed-requests.json"
+    assert json.loads(kept.read_text("utf-8"))["count"] == 2
 
 
 def test_the_token_is_in_the_runs_configuration_alone_which_its_owner_reads(

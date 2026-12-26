@@ -8,7 +8,7 @@ Every score, speed and cost of ours on this page comes from a **result file** un
 
 - **One point per system**, on one **engine** and **recogniser** revision: its OmniDocBench overall score from its accuracy run, against its engine cost from its throughput run, our **pipeline**'s with 32 recognition requests in flight at most and the GLM-OCR SDK **baseline**'s as shipped.
 - **Engine cost per 1,000 pages** is the price of the engine's container alone, warm, at what it requests and before credits. Layout detection on the client's computer is not priced, so this is not the whole cost of the compute that parses the pages. The price at the container's limits is given beside it as the upper bound, since CPU and memory are billed on the higher of what is requested and what is used.
-- **Saturation.** A point says whether the engine was saturated over the measured window. Where it was not, something else limited the rate, and the engine was partly idle.
+- **Saturation.** A point says whether the engine was saturated over the measured window. Where it was not, something else limited the rate, such as the client or the concurrency itself, and the engine was partly idle.
 - **Published figures** are other people's. They are shown only as reference marks, each with its source, and are never drawn as points.
 
 ## Results
@@ -346,6 +346,74 @@ Both systems detect layout on the client's CPU. The SDK's time can be measured f
 uv run --project benchmarks/envs/glmocr --locked python benchmarks/envs/glmocr/driver.py \
   layout-time --config <run directory>/sdk/config.yaml --env-file <run directory>/sdk/empty.env <images>
 ```
+
+## Measuring throughput and engine cost
+
+`slm-ocr-bench throughput` makes a **throughput** run: it sends the first 300 pages of OmniDocBench's list, in the order of `OmniDocBench.json`, to an engine that is ready, and measures how fast they come back and whether the engine was kept busy. It scores nothing. There are three of them for the chart and its page: this project's pipeline at its default concurrency of 32 and at 64, and the GLM-OCR SDK baseline as shipped.
+
+```
+just bench-throughput slm-ocr --engine engine.json --max-num-seqs <n>
+just bench-throughput slm-ocr --engine engine.json --max-num-seqs <n> --concurrency 64
+just bench-throughput glmocr --engine engine.json --max-num-seqs <n>
+```
+
+`--max-num-seqs` is the most requests the engine runs at once, as it was started with (its own default unless the launcher sets it). The engine file and the `SLM_OCR_*` variables are those of [a run on OmniDocBench](#running-omnidocbench), and the SDK is set up as [in its own runs](#the-glm-ocr-sdk-baseline). `--wait-ready`, `--run-id`, `--dataset`, `--results` and `--runs` are as there. A run takes a clean commit. The chart puts a system's score and cost on one point only if both runs were made at the same commit with the same settings and engine, so make them from [the same checkout](#paid-runs), and start them under `caffeinate -i` on a Mac.
+
+Our pipeline runs with as many documents at once as recognition requests in flight, its concurrency. The SDK runs its own batch command once over all 300 pages, as shipped, with its `max_workers` of 32; [its chunks](#chunks-and-which-pages-are-done) are not used, since a gap between two would be inside the window.
+
+### The window
+
+The pages are counted in the order they complete. The **window** opens at the 20th completion, the first 20 pages being warm-up, and closes at the completion of page 300 − *c*, where *c* is the most pages the system keeps in flight: the pipeline's concurrency, or the SDK's `max_workers`. That leaves out the drain at the end, when fewer pages are in flight. **Pages per second** is the pages completed inside the window, 280 − *c* of them, divided by its wall seconds. A run whose window would hold fewer than 100 pages is refused before anything is sent.
+
+- **Latency** is our pipeline's alone: from a page's submission to its result in the runner, over the pages inside the window, at the 50th, 90th and 99th percentiles (nearest rank: the value at rank ⌈q × n / 100⌉ of the n values in order). The SDK's batch command does not show when it sends a page, so its latency is absent. One of the SDK's pages counts as complete when the last of its files is written.
+- **Layout seconds** are the wall seconds of the window during which our pipeline's layout detector was running, on one page or more. The runner times each call of the detector and counts time that calls share once, so the figure is at most the window's. It is not the parse reports' layout stage, which also holds each page's wait for a thread and for other pages' detection. Detection runs ahead of completions, so this is how busy the detector was during the window, not what the pages completed inside it cost; cropping and the filtering of its regions are not in it. It runs on the client, and is not priced. The SDK reports none.
+
+Each page's completion, in seconds after the run started sending, is in the result file (`completed_seconds`), so the window and its figures can be worked out again from it.
+
+### Saturation
+
+While the pages go, the runner reads the engine's `/metrics` once a second: vLLM's `vllm:num_requests_running` and `vllm:num_requests_waiting`, each summed over its series. The result file holds the distribution of both over the window's samples. The engine counts as **saturated** if in at least 90 % of those samples a request was waiting, or as many were running as `--max-num-seqs`. Where it was not, something else limited the rate, the engine was partly idle, and the figure is said so beside it. The cause may be the client, such as layout detection on its CPU, or the link, or the stated concurrency itself.
+
+- **The concurrency.** Where `--max-num-seqs` is above the most requests the system keeps in flight (32 by default for our pipeline, and the SDK's `max_workers`), the engine cannot have that many running. Unless requests wait at it for another reason, such a run reads as not saturated however fast the client and the link are. The page, the chart and the runner's log say so beside the figure.
+- **Whether the concurrency was reached.** `share_at_stated_concurrency` is the share of the samples in which that many requests were at the engine, running and waiting together. Low, the client or the link did not keep them there.
+- **The samples.** A sample that cannot be read is tried three times, 0.2 s apart. A run is refused if the metrics cannot be read before the first page, if a sample inside the window could not be read, or if the sampling stopped on any other error. `expected_samples` is what one a second would have given over the window; where slow reads gave fewer, the run stands and the log warns.
+
+A redirect is not followed, so the engine's headers go nowhere else.
+
+### Which runs give a figure
+
+A throughput run is made in one go and is never resumed: a window over an interrupted run measures nothing. A run that stops, as [a run on OmniDocBench](#resuming-and-which-outcomes-are-final) stops when the engine is gone, or an SDK that exits early, gives no result file. A run in which a page failed or was refused, or a request of the SDK's failed, is written to its run directory only and exits non-zero: fast failures would pass for speed. Start a new run with another `--run-id`.
+
+The run directory holds the records and predictions of the pages under `pages/`, apart from an accuracy run's. Once pages have been sent it also gets `throughput.json`, with every completion, sample, missed read and call of the layout detector, however the run ends: a run that stops or is refused keeps what it measured. A killed process writes none. A result of a Modal engine over the pinned dataset is written to `results/omnidocbench/<system>/`; any other stays in the run directory.
+
+### Engine cost
+
+**Engine cost per 1,000 pages** is the price of the engine's container alone over the window: its price a second × the window's seconds ÷ the pages in the window × 1,000. It is called engine cost wherever it appears, because the [glossary](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/GLOSSARY.md)'s *cost per 1,000 pages* covers all the compute consumed.
+
+| Price a second | Resources | On an L4, at the prices checked 2026-12-23 |
+|---|---|---|
+| At the requests, the figure | GPU + 4 CPU cores + 16 GiB | $0.000206 + 4 × $0.0000131 + 16 × $0.00000222 = $0.00029392 |
+| At the limits, the upper bound | GPU + 4 CPU cores + 24 GiB | $0.00031168 |
+
+Both are stated, since CPU and memory are billed on the higher of what is requested and what is used. The resources are those of milestone 4's engine containers, constants in `slm_ocr_bench.cost`, which will read the engine's specification from task 4.3 once it exists. The prices are those of the budget guard's table in [`slm_ocr_modal.budget`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/targets/modal/src/slm_ocr_modal/budget.py), from [Modal's pricing page](https://modal.com/pricing), and each result file copies the table's source and date. A run is refused before any page is sent if the engine's GPU has no price there, or if the engine may have more than one container. Only a run on a Modal engine has an engine cost.
+
+It includes the engine's GPU, CPU and memory while warm, before credits. It leaves out layout detection on the client (in seconds beside it, not priced, until the pipeline runs on Modal in milestone 6), the client's other work and the network, and the engine's cold start, idle time and scale-down, which are reported apart.
+
+As a check, the runner reads the month's metered cost from Modal's billing summary when it starts, and once the session has ended and the billing data holds it,
+
+```
+uv run --locked slm-ocr-bench cost results/omnidocbench/<system>/<day>-<run id>.json
+```
+
+reads it again and records the difference in the result file as `session_metered_usd`, with whether the first reading was given by hand and the command. A result file is public and the two readings are totals of the account's month, so they stay in the run directory, in `billing-session.json`, and the recorded command has `DOLLARS` in place of the amount given.
+
+The difference runs from the first reading to the moment `cost` is run, and holds whatever else ran in the workspace between them.
+
+- The automatic first reading is taken when the run starts, so it covers this run and not an earlier one of the same session.
+- `--metered-before DOLLARS` gives what `just modal-spend` showed before the session. It covers the whole session, both runs if it held two.
+- Billing data can be a day late. If anything ran in the 24 hours before the run, give `--metered-before`: the automatic reading may not hold that spend yet, and the difference would count it as this session's. A reading given by hand isolates the session only if it already holds that spend.
+
+It stands beside the computed figure and never takes its place.
 
 ## Known advisories in benchmark environments
 
