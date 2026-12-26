@@ -10,8 +10,8 @@
 # One job builds the API's and the worker's images and checks them
 # (`just images`, `just test-images`), one puts the stack on a kind cluster, and
 # the last measures the job store on a kind cluster of its own, when what it
-# measures changed. On a pull request, the job that puts the stack on kind runs
-# only if the change can affect it, which the job `changes` decides
+# measures changed. On a pull request into main, the job that puts the stack on
+# kind runs only if the change can affect it, which the job `changes` decides
 # (scripts/ci_jobs.py). `ci-ok` stands for every job in this workflow, so it is
 # the one check from this workflow that branch protection needs.
 #
@@ -41,8 +41,9 @@ env:
 
 jobs:
   # Whether a pull request can affect the jobs on kind: whether it changes what
-  # they build, deploy or run (scripts/ci_jobs.py lists it). On main and by hand
-  # they always run. A job of its own, so that those it skips start no runner.
+  # they build, deploy or run (scripts/ci_jobs.py lists it). On main, by hand and
+  # on a pull request into another branch they always run. A job of its own, so
+  # that those it skips start no runner.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -61,6 +62,7 @@ jobs:
         id: decide
         env:
           EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
         run: python3 scripts/ci_jobs.py decide
 
   python:
@@ -1229,6 +1231,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      # Here, and not in the script below, which is the pull request's own copy:
+      # what failed or was cancelled fails this job whatever the script says.
+      - name: Require that no job failed or was cancelled
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS"
+          echo "::error::a job failed or was cancelled"
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

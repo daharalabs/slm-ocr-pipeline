@@ -40,7 +40,10 @@ def _jobs() -> dict[str, Any]:
         "Cargo.lock",
         "Cargo.toml",
         "benchmarks/pyproject.toml",
+        # The MCP tool, which milestone 12's exit evidence starts against the
+        # cluster, as a process that no test imports (task 12.6).
         "clients/mcp/pyproject.toml",
+        "clients/mcp/src/slm_ocr_mcp/server.py",
         "compose.yaml",
         "contract-suite/src/slm_ocr_contract/suite/checks.py",
         "contracts/openapi.yaml",
@@ -62,6 +65,7 @@ def _jobs() -> dict[str, Any]:
         "scripts/pages_gate.py",
         ".github/workflows/new.yml",
         "new-package/src/module.py",
+        "clients/other/src/module.py",
         "new-file",
         # Only the whole name of a file, or what is inside a directory, counts.
         "docs",
@@ -92,7 +96,6 @@ def test_a_path_that_can_affect_the_jobs_on_kind(path: str) -> None:
         "README.md",
         "benchmarks/envs/omnidocbench/uv.lock",
         "benchmarks/src/slm_ocr_bench/cli.py",
-        "clients/mcp/src/slm_ocr_mcp/server.py",
         "cliff.toml",
         "deny.toml",
         "docs/kubernetes.md",
@@ -154,8 +157,9 @@ def _imported(path: Path) -> set[str]:
 
 
 def test_what_the_tests_on_kind_import_is_a_dependency() -> None:
-    directory = ROOT / "deploy" / "tests"
-    names = set[str]().union(*(_imported(path) for path in directory.glob("*.py")))
+    deploy = ROOT / "deploy"
+    sources = [*deploy.glob("tests/*.py"), *deploy.glob("slm_kube/*.py")]
+    names = set[str]().union(*(_imported(path) for path in sources))
     found: set[str] = set()
     for name in names - sys.stdlib_module_names:
         spec = importlib.util.find_spec(name)
@@ -214,14 +218,20 @@ class _Repository:
         self.git("merge", "--quiet", "--no-ff", "--no-verify", "branch")
 
 
-def _decide(directory: Path, event: str, output: Path) -> str:
+def _decide(
+    directory: Path, event: str, output: Path, base: str | None = "main"
+) -> str:
     """The script as the workflow's step runs it, and what it wrote."""
     output.write_text("", encoding="utf-8")
+    env = {**os.environ, "EVENT": event, "GITHUB_OUTPUT": str(output)}
+    env.pop("BASE", None)
+    if base is not None:
+        env["BASE"] = base
     subprocess.run(  # noqa: S603 - this repository's script
         [sys.executable, str(SCRIPT), "decide"],
         cwd=directory,
         check=True,
-        env={**os.environ, "EVENT": event, "GITHUB_OUTPUT": str(output)},
+        env=env,
     )
     return output.read_text(encoding="utf-8")
 
@@ -260,6 +270,19 @@ def test_the_decision(
     repository = _pull_request(tmp_path / "repository", *changed)
     output = tmp_path / "output"
     assert _decide(repository.path, event, output) == f"kind={kind}\n"
+
+
+@pytest.mark.parametrize("base", ["feat/1-lower-branch", "maintenance", "", None])
+def test_a_pull_request_into_another_branch_runs(
+    tmp_path: Path, base: str | None
+) -> None:
+    """A skip holds only against a base that has passed the tests on kind. A
+    branch below this one may not have, and changing the base to main starts no
+    new run."""
+    repository = _pull_request(tmp_path / "repository", "docs/a.md")
+    output = tmp_path / "output"
+    decided = _decide(repository.path, "pull_request", output, base)
+    assert decided == "kind=true\n"
 
 
 def test_a_file_moved_out_of_a_dependency_counts(tmp_path: Path) -> None:
@@ -351,7 +374,10 @@ def test_the_workflow_takes_the_decision_from_the_script() -> None:
     # The merge commit and its parents, which the decision compares.
     assert checkout["with"]["fetch-depth"] == 2
     assert decide["id"] == "decide"
-    assert decide["env"] == {"EVENT": "${{ github.event_name }}"}
+    assert decide["env"] == {
+        "EVENT": "${{ github.event_name }}",
+        "BASE": "${{ github.base_ref }}",
+    }
     assert decide["run"] == "python3 scripts/ci_jobs.py decide"
 
 
@@ -360,7 +386,7 @@ def test_the_workflows_gate_stands_for_every_job() -> None:
     gate = jobs["ci-ok"]
     assert gate["if"] == "always()"
     assert set(gate["needs"]) == set(jobs) - {"ci-ok"}
-    checkout, require = gate["steps"]
+    _, checkout, require = gate["steps"]
     assert "actions/checkout" in checkout["uses"]
     assert require["run"] == "python3 scripts/ci_jobs.py gate"
     assert require["env"]["NEEDS"] == "${{ toJSON(needs) }}"
@@ -376,3 +402,18 @@ def test_the_workflows_gate_stands_for_every_job() -> None:
     for name in conditional:
         assert jobs[name]["if"] == SKIP_CONDITION, name
         assert jobs[name]["needs"] == "changes", name
+
+
+def test_a_failed_or_cancelled_job_fails_the_gate_without_the_script() -> None:
+    """The script is the pull request's own copy, so the workflow fails such a
+    run itself, before it checks anything out."""
+    first, checkout, _ = _jobs()["ci-ok"]["steps"]
+    assert "actions/checkout" in checkout["uses"]
+    assert "uses" not in first
+    assert first["if"] == (
+        "${{ contains(needs.*.result, 'failure')"
+        " || contains(needs.*.result, 'cancelled') }}"
+    )
+    assert first["run"].splitlines()[-1] == "exit 1"
+    assert "scripts/" not in first["run"]
+    assert "continue-on-error" not in first
