@@ -10,6 +10,8 @@ requires-python = "==3.12.*"
 dependencies = [
     # The lock every writer of the budget guard's ledger takes.
     "filelock>=4.2.0",
+    # Reads the engine's URL as the client that connects to it does.
+    "httpx>=0.29.0",
     # Pinned to 1.7.x (C51); `uv.lock` holds the exact version.
     "modal>=1.7.1,<1.8",
     # The ledger's format.

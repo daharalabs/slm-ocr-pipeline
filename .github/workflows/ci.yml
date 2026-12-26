@@ -878,7 +878,9 @@ jobs:
 
       - name: Show the logs of the application
         if: always()
-        run: tail --lines=200 "$RUNNER_TEMP"/*-modal-local-*.log
+        run: |
+          tail --lines=200 "$RUNNER_TEMP"/*-modal-local-*.log
+          docker compose logs --tail=50 simulator
 
   # The two container images, built for linux/amd64 and checked: each runs as
   # UID 10001 with a read-only root file system and no capability, the API

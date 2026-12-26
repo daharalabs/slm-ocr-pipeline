@@ -19,6 +19,7 @@ from slm_ocr.engine import EngineClient, EngineError
 from slm_ocr.pipeline.report import ParseReport
 from slm_ocr.pipeline.settings import HEADERS_VARIABLE, VARIABLES, SettingsError
 from slm_ocr_modal.target.jobs import JobRecord, JobStatus
+from slm_ocr_modal.target.settings import Settings
 from slm_ocr_modal.target.store import Store
 from slm_ocr_worker.config import Config, load_config
 from slm_ocr_worker.loop import DOCUMENT_EXPIRED
@@ -427,8 +428,10 @@ def parse_settings(
 
 def parse_environment(environ: Mapping[str, str], *, simulator: bool) -> dict[str, str]:
     """The environment of the parse process: what of ``environ`` it gets, with
-    the engine's headers composed (C176, C179)."""
+    the engine's headers composed (C176, C179) and the target's page limit, so
+    that the parse reads what the application accepts (C183)."""
     environment = {name: environ[name] for name in _PASSED_ON if name in environ}
+    environment["SLM_OCR_MAX_PAGES"] = str(Settings.from_env(environ).page_limit)
     if headers := _engine_headers(environ, simulator=simulator):
         environment[HEADERS_VARIABLE] = headers
     return environment

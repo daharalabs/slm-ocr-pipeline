@@ -155,7 +155,7 @@ The jobs are lost with the server. Stopping it, with Ctrl-C, SIGTERM or SIGHUP, 
 | --- | --- |
 | `--host`, `--port` | `127.0.0.1`, `18040` |
 
-The engine is the simulator of `just sim`. The pipeline's [settings](pipeline.md#configuration) are read from the environment; these three have other defaults here:
+The engine is the simulator of `just sim`. `SLM_OCR_ENGINE_URL` has to name this machine, as `127.0.0.1`, `::1` or `localhost`, and the server does not start with any other, so a shell that still names a real engine sends it no document or header. The pipeline's [settings](pipeline.md#configuration) are read from the environment; these three have other defaults here:
 
 | Variable | Default here |
 | --- | --- |

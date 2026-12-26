@@ -135,6 +135,42 @@ def test_a_setting_that_cannot_be_used_is_refused_before_any_job() -> None:
         )
 
 
+def engine_at(url: str) -> dict[str, str]:
+    return {
+        "SLM_OCR_ENGINE_URL": url,
+        "SLM_OCR_MODEL": "test/recogniser",
+        "SLM_OCR_PROFILE": "glm-ocr",
+    }
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://planted.example.invalid",
+        "http://10.0.0.1:8000",
+        "http://127.0.0.1@planted.example.invalid",
+        "http://localhost.planted.example.invalid",
+        "http://0.0.0.0:8000",
+    ],
+)
+def test_an_engine_that_is_not_on_this_machine_is_refused(url: str) -> None:
+    with pytest.raises(SettingsError) as refused:
+        local_delivery(engine_at(url), Store(MemoryDictionary()))
+
+    assert str(refused.value).startswith("SLM_OCR_ENGINE_URL: ")
+    # The URL can name a workspace, or hold a password.
+    assert "planted" not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://127.0.0.1:18000", "http://[::1]:18000", "http://LocalHost:18000"],
+)
+def test_an_engine_on_this_machine_is_taken(url: str) -> None:
+    with local_delivery(engine_at(url), Store(MemoryDictionary())) as delivery:
+        assert delivery.unfinished() == 0
+
+
 def test_a_spawned_job_is_parsed_to_its_ending(tmp_path: Path) -> None:
     store = Store(MemoryDictionary())
     assert store.create("job")

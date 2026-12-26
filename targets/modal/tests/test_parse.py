@@ -857,6 +857,24 @@ def test_the_headers_are_the_secret_s_then_the_extra_ones(
     assert composed.get("SLM_OCR_ENGINE_HEADERS") == headers
 
 
+@pytest.mark.parametrize(
+    ("environ", "pages"),
+    [
+        ({}, "500"),
+        ({"SLM_OCR_TARGET_PAGE_LIMIT": "10"}, "10"),
+        ({"SLM_OCR_TARGET_PAGE_LIMIT": "10", "SLM_OCR_MAX_PAGES": "7"}, "10"),
+        # The application reads none of it, so neither does the parse.
+        ({"SLM_OCR_MAX_PAGES": "7"}, "500"),
+    ],
+)
+def test_the_parse_has_the_target_s_one_page_limit(
+    environ: dict[str, str], pages: str
+) -> None:
+    composed = parse_environment(environ, simulator=False)
+
+    assert composed["SLM_OCR_MAX_PAGES"] == pages
+
+
 def test_a_parse_command_that_is_not_there_fails_the_job(
     target: Target, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from types import FrameType
 
+import httpx
 import uvicorn
 
 from slm_ocr.pipeline.settings import SettingsError as ParseSettingsError
@@ -32,6 +33,8 @@ _SIMULATOR = {
     "SLM_OCR_MODEL": "test/recogniser",
     "SLM_OCR_PROFILE": "glm-ocr",
 }
+# The hosts an engine may be at here: this machine.
+_LOOPBACK = ("127.0.0.1", "::1", "localhost")
 # Besides Ctrl-C, what asks the server to stop: ``kill``, a supervisor, and a
 # closed terminal (SIGHUP, which Windows lacks).
 _STOP_SIGNALS = tuple(
@@ -48,8 +51,18 @@ def local_delivery(
 ) -> LocalDelivery:
     """The local delivery of the body of ``parse``, in the environment
     ``environ``, whose engine is the simulator. A setting that cannot be used
-    raises here."""
-    parse_settings(environ, simulator=True)
+    raises here.
+
+    An engine that is not on this machine is refused: a shell that still names a
+    real one would otherwise have documents and its headers sent there.
+    """
+    _, config = parse_settings(environ, simulator=True)
+    if httpx.URL(config.pipeline.engine.base_url).host not in _LOOPBACK:
+        # The URL is not quoted: it can name a workspace, or hold a password.
+        raise ParseSettingsError(
+            "SLM_OCR_ENGINE_URL: the engine here is the simulator, on this "
+            "machine: 127.0.0.1, ::1 or localhost"
+        )
 
     async def run(job_id: str) -> None:
         async with parse_body(
@@ -109,8 +122,6 @@ def main(arguments: list[str] | None = None) -> None:
     environ |= {
         name: value for name, value in _SIMULATOR.items() if not environ.get(name)
     }
-    # One page limit: what the application accepts, the parse reads.
-    environ["SLM_OCR_MAX_PAGES"] = str(settings.page_limit)
     try:
         delivery = local_delivery(environ, store, stop_at=settings.stop_at)
     except (ParseSettingsError, ConfigError) as error:
