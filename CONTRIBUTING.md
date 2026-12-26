@@ -100,7 +100,7 @@ actionlint also checks the shell in workflow `run:` steps with shellcheck, but o
 | `just image-check-cost` | Times one check of a document in the API's image, with and without compiled bytecode. |
 | `just sim` | Runs the [engine simulator](docs/simulator.md) in the foreground, on `127.0.0.1:18000`, with a second, strict one on `127.0.0.1:18001`. Needs Docker. |
 | `just valkey` | Runs the job store's server, Valkey, in the foreground, on `127.0.0.1:16379`, for the [API](docs/api.md). Needs Docker. |
-| `just kind-up`, `just kind-secrets`, `just kind-deploy` | Create the [kind cluster](docs/kubernetes.md) with its local registry and platform, write the job store's ignored Secret files, and build the images, load them into the cluster and apply the kind overlay. Need Docker; `kind` and `kubectl` are downloaded, pinned, once. |
+| `just kind-up`, `just kind-secrets`, `just kind-deploy` | Create the [kind cluster](docs/kubernetes.md) with its local registry and platform, Envoy Gateway among it, write the ignored Secret files (the job store's passwords and the gateway's certificate), and build the images, load them into the cluster and apply the kind overlay. Need Docker; `kind` and `kubectl` are downloaded, pinned, once. |
 | `just kind-test`, `just kind-measure` | Run the tests on the kind cluster, and measure its job store. Both change it; the measurement stops the workers while it runs. |
 | `just kind-down` | Deletes the kind cluster; `--all` deletes the local registry and the cluster's Docker network too. |
 | `just serve-api` | Builds and runs the [API](docs/api.md) in the foreground, on `127.0.0.1:8080`, with the checker on `PATH`. It needs the job store, as `just valkey` runs it. |

@@ -17,6 +17,7 @@ from slm_kube import (
     OVERLAYS,
     PLATFORM,
     SCALED,
+    gateway,
     kind_secrets,
     manifests,
     project_images,
@@ -126,9 +127,9 @@ def platform_objects() -> manifests.Manifests:
 
 
 def referenced_images(objects: manifests.Manifests) -> set[str]:
-    """Every image the objects name: their containers', Prometheus' and the
-    reloader's that the operator adds."""
-    found = {c["image"] for c in objects.containers()}
+    """Every image the objects name: their containers', Prometheus', the
+    reloader's that the operator adds, and those of the gateway's settings."""
+    found = {c["image"] for c in objects.containers()} | set(gateway.images(objects))
     for object_ in objects.objects:
         if object_["kind"] == "Prometheus":
             found.add(object_["spec"]["image"])
@@ -239,9 +240,8 @@ def _apply(objects: list[manifests.Object]) -> None:
     )
 
 
-def _platform() -> None:
-    """Apply the platform, the definitions first, and wait until it is ready."""
-    objects = platform_objects().objects
+def _apply_platform(objects: list[manifests.Object]) -> None:
+    """Apply the objects, their definitions first."""
     definitions = [o for o in objects if o["kind"] == "CustomResourceDefinition"]
     _apply(definitions)
     for definition in definitions:
@@ -252,16 +252,30 @@ def _platform() -> None:
             "--timeout=120s",
         )
     _apply([o for o in objects if o["kind"] != "CustomResourceDefinition"])
+
+
+def _available(namespace: str) -> None:
+    kubectl(
+        "wait",
+        "deployment",
+        "--all",
+        "--namespace",
+        namespace,
+        "--for=condition=Available",
+        "--timeout=600s",
+    )
+
+
+def _platform() -> None:
+    """Apply the platform and wait until it is ready: KEDA, the Prometheus
+    Operator and Prometheus, and then Envoy Gateway, on its own so that its
+    install is timed."""
+    step = time.monotonic()
+    objects = platform_objects().objects
+    gateways = manifests.render(PLATFORM / "envoy-gateway", str(tools.kubectl()))
+    _apply_platform([o for o in objects if o not in gateways.objects])
     for namespace in ("keda", "monitoring"):
-        kubectl(
-            "wait",
-            "deployment",
-            "--all",
-            "--namespace",
-            namespace,
-            "--for=condition=Available",
-            "--timeout=600s",
-        )
+        _available(namespace)
     kubectl(
         "wait",
         "prometheus/slm-ocr",
@@ -275,6 +289,10 @@ def _platform() -> None:
         "--for=condition=Available",
         "--timeout=300s",
     )
+    step = _step("KEDA, the Prometheus Operator and Prometheus are ready", step)
+    _apply_platform(gateways.objects)
+    _available(gateway.NAMESPACE)
+    _step("Envoy Gateway is ready", step)
 
 
 def up() -> None:
@@ -298,11 +316,10 @@ def up() -> None:
             "--wait",
             "300s",
         )
-    step = _step("the cluster is created", step)
+    _step("the cluster is created", step)
     _mirror_registries()
     _fake_gpus()
     _platform()
-    _step("KEDA, the Prometheus Operator and Prometheus are ready", step)
     _step(f"the cluster {CLUSTER} is up", began)
     print(f"export KUBECONFIG={KUBECONFIG}")
 
@@ -348,6 +365,14 @@ def deploy() -> None:
     # cluster it then takes the worker and the engine to none.
     scaled = [f"scaledobject/{name}" for name in SCALED]
     kubectl("wait", *scaled, IN, "--for=condition=Ready", "--timeout=120s")
+    # Programmed once Envoy Gateway has made its proxies and they are ready.
+    kubectl(
+        "wait",
+        f"gateway/{gateway.NAME}",
+        IN,
+        "--for=condition=Programmed",
+        "--timeout=300s",
+    )
     _step("the stack is ready", step)
 
 

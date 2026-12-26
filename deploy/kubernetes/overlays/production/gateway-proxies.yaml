@@ -1,0 +1,14 @@
+# Two proxies, as the API has two replicas (C103), behind a load balancer. Their
+# resources are Envoy Gateway's defaults: no production load is measured here.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: slm-ocr
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: 2
+      envoyService:
+        type: LoadBalancer

@@ -15,6 +15,7 @@ resources:
   - keda-authentication.yaml
   - worker-scaledobject.yaml
   - engine-scaledobject.yaml
+  - gateway
 configMapGenerator:
   - name: valkey-config
     files:

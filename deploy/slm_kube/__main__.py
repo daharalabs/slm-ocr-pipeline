@@ -9,7 +9,7 @@ from slm_kube import cluster, kind_secrets, measure
 
 def _secrets(_: argparse.Namespace) -> int:
     kind_secrets.write()
-    print(f"the job store's Secrets are in {kind_secrets.DIRECTORY}")
+    print(f"the Secrets are in {kind_secrets.DIRECTORY}")
     return 0
 
 
@@ -42,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m slm_kube", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("up", help="create the kind cluster and its platform")
-    commands.add_parser("secrets", help="write the job store's ignored Secret files")
+    commands.add_parser("secrets", help="write the ignored Secret files of kind")
     commands.add_parser("deploy", help="apply the kind overlay to the kind cluster")
     commands.add_parser("measure", help="measure the job store on the cluster")
     down = commands.add_parser("down", help="delete the kind cluster")
