@@ -10,7 +10,13 @@ import pytest
 
 from slm_ocr.pipeline.config import PipelineConfig
 from slm_ocr.pipeline.report import described
-from slm_ocr_bench.results import ResultFile, SecretFoundError, Secrets, Writer
+from slm_ocr_bench.results import (
+    ResultFile,
+    SecretFoundError,
+    Secrets,
+    Writer,
+    recorded_command,
+)
 
 type Run = dict[str, Any]
 
@@ -355,6 +361,38 @@ def test_the_home_directory_is_written_as_a_tilde(
     }
     logged = (tmp_path / "log").read_text(encoding="utf-8")
     assert logged == "reading ~/data/truth.json\n"
+
+
+def test_a_recorded_command_holds_no_absolute_path_and_is_written(
+    accuracy_run: Run, tmp_path: Path
+) -> None:
+    repository = tmp_path / "repository"
+    command = recorded_command(
+        [
+            "run",
+            "--engine",
+            str(repository / "local" / ".." / "engine.json"),
+            f"--dataset={repository}",
+            "--runs",
+            # Another home directory's, which the writer refuses in a file.
+            "/home/john/.cache/runs",
+            "--results",
+            "results",
+            "--page",
+            "tables/a.pdf",
+        ],
+        repository,
+    )
+
+    accuracy_run["run"]["commands"] = [command]
+    path = writer_on_janes_machine().write_result(
+        result_of(accuracy_run), tmp_path / "results"
+    )
+
+    assert json.loads(path.read_text(encoding="utf-8"))["run"]["commands"] == [
+        "run --engine engine.json --dataset=. --runs '<elsewhere>/runs' "
+        "--results results --page tables/a.pdf"
+    ]
 
 
 @pytest.mark.parametrize(
