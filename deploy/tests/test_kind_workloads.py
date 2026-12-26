@@ -707,8 +707,13 @@ def _queue_at_sigterm(
     return last
 
 
+# Temporary, to take five samples in the pull request's CI: reverted before merge.
+@pytest.mark.parametrize("sample", range(1, 6))
 @pytest.mark.usefixtures("two_workers")
-def test_an_engine_removed_with_a_deep_queue_drains_and_no_job_is_lost() -> None:
+def test_an_engine_removed_with_a_deep_queue_drains_and_no_job_is_lost(
+    sample: int,
+) -> None:
+    print(f"sample {sample}")
     # A worker keeps fewer requests in flight than its job has, so it goes on
     # sending while the removed engine drains, over the connections that engine's
     # answers have just left idle. Each attempt has connections of its own, so only
