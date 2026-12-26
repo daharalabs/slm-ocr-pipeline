@@ -8,10 +8,12 @@ A request is sent again after a connection error or a 429, 502, 503 or 504, as
 ``RetryPolicy`` says, and within ``Timeouts.overall``. Nothing else is retried.
 Every answer and every error says how many times the request was sent.
 
-An engine that is draining, as one being removed is, answers 503 and can keep the
-connection open. So a connection that answered 503 is closed, and a request that
-is sent again goes over a new connection, which an address with several engines
-behind it can give to another.
+The simulator, while it drains as an engine being removed does, answers 503 and
+can keep the connection open. So a connection that answered 503 is closed, and a
+request that is sent again goes over a new connection, which an address with
+several engines behind it can give to another. That leaves a draining engine only
+if it answers 503 or breaks the connection. A real vLLM, read from its source and
+not run, does neither, and its answers are not sent again (issue #212).
 
 One redirect is followed: a 303 whose ``Location`` has the scheme, host and port
 that were asked, so that nothing is sent anywhere else. Modal answers a request

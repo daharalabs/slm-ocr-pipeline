@@ -134,3 +134,22 @@ async def test_a_resend_after_a_broken_connection_goes_over_a_new_one() -> None:
         answer = await read_page(client)
 
     assert answer.attempts == 2
+
+
+async def test_a_connection_a_resend_used_is_not_kept() -> None:
+    async with (
+        engines() as stub,
+        EngineClient(stub.url, "test/recogniser", sleep=no_wait) as client,
+    ):
+        # Eight kept connections drain, so eight resends open eight more.
+        await asyncio.gather(*(read_page(client) for _ in range(8)))
+        stub.draining.update(range(1, stub.opened + 1))
+        await asyncio.gather(*(read_page(client) for _ in range(8)))
+        # A later request opens a connection of its own; then every engine reached
+        # so far drains, those the resends reached among them.
+        await read_page(client)
+        stub.draining.update(range(1, stub.opened + 1))
+
+        answer = await read_page(client)
+
+    assert answer.attempts == 2
