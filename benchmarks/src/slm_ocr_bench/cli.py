@@ -2,7 +2,6 @@
 
 import argparse
 import os
-import shlex
 import sys
 from collections.abc import Callable, Sequence
 from decimal import Decimal, InvalidOperation
@@ -20,6 +19,7 @@ from slm_ocr_bench import (
     runs,
     throughput,
 )
+from slm_ocr_bench.results import recorded_command
 
 _PROGRAM = "slm-ocr-bench"
 
@@ -148,7 +148,25 @@ def _add_run(parser: argparse.ArgumentParser, subset: str) -> None:
     )
 
 
+def _add_category(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--category",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="run only this olmOCR-bench category's PDFs and tests, a subset; "
+        "repeat it for more",
+    )
+
+
 def _add_baseline(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--benchmark",
+        choices=[omnidocbench.OmniDocBench.command, olmocrbench.COMMAND],
+        default=omnidocbench.OmniDocBench.command,
+        help="the benchmark the SDK parses (default: %(default)s)",
+    )
+    _add_category(parser)
     parser.add_argument(
         "--chunk-size",
         type=_count,
@@ -192,6 +210,11 @@ def _add_formula_metric(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _recorded(argv: Sequence[str]) -> str:
+    """The command line of this invocation, as its run records it."""
+    return recorded_command([_PROGRAM, *argv], _REPOSITORY)
+
+
 def _say(command: str) -> Callable[[str], None]:
     def say(line: str) -> None:
         print(f"{_PROGRAM} {command}: {line}", file=sys.stderr, flush=True)
@@ -203,7 +226,7 @@ def _omnidocbench(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
     return omnidocbench.run(
         omnidocbench.Arguments(
             engine=cast(Path, arguments.engine),
-            command=shlex.join([_PROGRAM, *argv]),
+            command=_recorded(argv),
             dataset=cast("Path | None", arguments.dataset),
             run_id=cast("str | None", arguments.run_id),
             page_names=tuple(cast("list[str]", arguments.page)),
@@ -226,7 +249,7 @@ def _olmocrbench(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
     return olmocrbench.run(
         olmocrbench.Arguments(
             engine=cast(Path, arguments.engine),
-            command=shlex.join([_PROGRAM, *argv]),
+            command=_recorded(argv),
             dataset=cast("Path | None", arguments.dataset),
             run_id=cast("str | None", arguments.run_id),
             page_names=tuple(cast("list[str]", arguments.page)),
@@ -248,10 +271,12 @@ def _baseline(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
     return baseline_glmocr.run(
         baseline_glmocr.Arguments(
             engine=cast(Path, arguments.engine),
-            command=shlex.join([_PROGRAM, *argv]),
+            command=_recorded(argv),
+            benchmark=cast(str, arguments.benchmark),
             dataset=cast("Path | None", arguments.dataset),
             run_id=cast("str | None", arguments.run_id),
             page_names=tuple(cast("list[str]", arguments.page)),
+            categories=tuple(cast("list[str]", arguments.category)),
             limit=cast("int | None", arguments.limit),
             chunk_size=cast(int, arguments.chunk_size),
             wait_ready=cast("float | None", arguments.wait_ready),
@@ -271,7 +296,7 @@ def _score(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
     say = _say("score")
     run_id = cast(str, arguments.run_id)
     directory = cast("Path | None", arguments.runs)
-    command = shlex.join([_PROGRAM, *argv])
+    command = _recorded(argv)
     dataset = cast("Path | None", arguments.dataset)
     results = cast("Path | None", arguments.results)
     cdm = cast(bool, arguments.cdm)
@@ -318,7 +343,7 @@ def _throughput(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
     return throughput.run(
         throughput.Arguments(
             engine=cast(Path, arguments.engine),
-            command=shlex.join([_PROGRAM, *argv]),
+            command=_recorded(argv),
             max_num_seqs=cast(int, arguments.max_num_seqs),
             system=cast(str, arguments.system),
             concurrency=cast("int | None", arguments.concurrency),
@@ -337,6 +362,7 @@ def _throughput(arguments: argparse.Namespace, argv: Sequence[str]) -> int:
 def _cost(arguments: argparse.Namespace) -> int:
     return cost.record_session(
         cast(Path, arguments.result),
+        repository=_REPOSITORY,
         runs_directory=cast("Path | None", arguments.runs),
         metered_before=cast("Decimal | None", arguments.metered_before),
         say=_say("cost"),
@@ -372,15 +398,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     olmocr = commands.add_parser(olmocrbench.COMMAND, help=purpose, description=purpose)
     _add_pipeline(olmocr)
     _add_run(olmocr, "PDF (such as tables/a.pdf)")
-    olmocr.add_argument(
-        "--category",
-        action="append",
-        default=[],
-        metavar="NAME",
-        help="run only this category's PDFs and tests, a subset; repeat it for more",
-    )
+    _add_category(olmocr)
     _add_scoring(olmocr)
-    purpose = "run the GLM-OCR SDK baseline on OmniDocBench and score it"
+    purpose = "run the GLM-OCR SDK baseline on a benchmark and score it"
     baseline = commands.add_parser("baseline-glmocr", help=purpose, description=purpose)
     _add_baseline(baseline)
     _add_scoring(baseline)
