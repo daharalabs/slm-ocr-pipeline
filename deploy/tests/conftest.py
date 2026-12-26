@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from kind_support import restart_counts
-from slm_kube import kind_secrets, manifests, project_images, tools
+from slm_kube import kind_secrets, manifests, project_images, scaling, tools
 from slm_kube.manifests import Manifests
 
 OVERLAYS = Path(__file__).resolve().parents[1] / "kubernetes" / "overlays"
@@ -52,6 +52,13 @@ def no_container_restarted(
     new = {name: n for name, n in counts.items() if n > restarts_seen.get(name, 0)}
     restarts_seen.update(new)
     assert not new, f"containers restarted: {new}"
+
+
+@pytest.fixture(scope="module")
+def scaled_by_hand() -> Iterator[None]:
+    """KEDA's scaling paused while a module that sets the replicas itself runs."""
+    with scaling.paused():
+        yield
 
 
 @pytest.fixture(scope="session")

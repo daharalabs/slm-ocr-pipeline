@@ -14,11 +14,18 @@ from kind_support import (
     kubectl,
     pod,
     read_pod,
+    scale,
     wait_until,
 )
 from slm_kube import NAMESPACE, cluster, manifests, registries
 
 pytestmark = pytest.mark.kubernetes
+
+
+@pytest.fixture(scope="module", autouse=True)
+def one_engine(scaled_by_hand: None) -> None:
+    """An engine running, which KEDA would leave at none on an idle cluster."""
+    scale("deployment/engine", 1)
 
 
 def _conditions(object_: Any) -> dict[str, str]:

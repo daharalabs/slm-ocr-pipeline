@@ -14,9 +14,14 @@ dependencies = [
     "modal>=1.7.1,<1.8",
     # The ledger's format.
     "pydantic>=2.14.4",
+    # The multipart parser of a submission.
+    "python-multipart>=0.0.37",
     "slm-ocr",
-    # The parse process and its `Parser` (C178).
+    # The parse process, its `Parser` (C178) and the worker's JSON logs.
     "slm-ocr-worker",
+    # The Modal target's application, and the server it runs under here.
+    "starlette>=1.11.2",
+    "uvicorn>=0.58.0",
 ]
 classifiers = [
   "Private :: Do Not Upload",

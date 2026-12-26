@@ -251,7 +251,7 @@ The scorer's package bundles KaTeX (MIT). Playwright carries a Node.js runtime (
 
 ## The GLM-OCR SDK baseline
 
-The **baseline** is the [GLM-OCR SDK](https://github.com/zai-org/GLM-OCR), self-hosted, with its own defaults, on the same **engine** and **recogniser** as this project's pipeline (C119 in the [breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-05-evaluation-harness.md)). `slm-ocr-bench baseline-glmocr` runs the SDK's own batch command over OmniDocBench's page images, scores what it writes with the same scorer as the pipeline's runs, and writes a result file whose system is the SDK.
+The **baseline** is the [GLM-OCR SDK](https://github.com/zai-org/GLM-OCR), self-hosted, with its own defaults, on the same **engine** and **recogniser** as this project's pipeline (C119 in the [breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-05-evaluation-harness.md)). `slm-ocr-bench baseline-glmocr` runs the SDK's own batch command over a benchmark's pages, OmniDocBench's page images by default or [olmOCR-bench's PDFs](#the-baseline-on-olmocr-bench), scores what it writes with the same scorer as the pipeline's runs, and writes a result file whose system is the SDK.
 
 ```
 just bench-fetch omnidocbench
@@ -261,7 +261,21 @@ export SLM_OCR_ENGINE_URL=... SLM_OCR_MODEL=glm-ocr SLM_OCR_ENGINE_HEADERS=...
 uv run --locked slm-ocr-bench baseline-glmocr --engine engine.json
 ```
 
-It takes where the engine is from `SLM_OCR_ENGINE_URL`, `SLM_OCR_MODEL`, `SLM_OCR_ENGINE_HEADERS` and `SLM_OCR_WAIT_READY`, as the pipeline does; no other `SLM_OCR_*` setting applies to it. `--engine`, `--run-id`, `--reparse`, `--limit`, `--page`, `--wait-ready`, `--no-cdm`, `--workers`, `--dataset`, `--results` and `--runs` are as for [the pipeline's runs](#running-omnidocbench), and `--chunk-size N` (default 50) sets how many pages go to each run of the batch command. `slm-ocr-bench score --run-id ID` scores a baseline run again too. Runs of the baseline on olmOCR-bench are not built yet ([#188](https://github.com/daharalabs/slm-ocr-pipeline/issues/188)).
+It takes where the engine is from `SLM_OCR_ENGINE_URL`, `SLM_OCR_MODEL`, `SLM_OCR_ENGINE_HEADERS` and `SLM_OCR_WAIT_READY`, as the pipeline does; no other `SLM_OCR_*` setting applies to it. `--engine`, `--run-id`, `--reparse`, `--limit`, `--page`, `--wait-ready`, `--no-cdm`, `--workers`, `--dataset`, `--results` and `--runs` are as for [the pipeline's runs](#running-omnidocbench), and `--chunk-size N` (default 50) sets how many pages go to each run of the batch command. `slm-ocr-bench score --run-id ID` scores a baseline run again too.
+
+### The baseline on olmOCR-bench
+
+```
+just bench-fetch olmocrbench
+just bench-fetch glmocr-layout
+just bench-envs
+just bench-chromium
+uv run --locked slm-ocr-bench baseline-glmocr --benchmark olmocrbench --engine engine.json
+```
+
+The SDK is run as on OmniDocBench: the same pins, configuration and read-back, the same [environment with no path to the vendor's cloud](#no-path-to-the-vendors-cloud), and the same [chunks, resuming and failed pages](#chunks-and-which-pages-are-done). The dataset, the scorer, the score and where the result file goes are those of [the pipeline's runs on olmOCR-bench](#running-olmocr-bench): a prediction at `<folder>/<stem>_pg1_repeat1.md`, and a result file under `results/olmocr-bench/glmocr/` only for a Modal engine over the pinned dataset. `--category` and `--page` run a subset as there, and `--no-cdm` and `--workers`, which are OmniDocBench's, are refused.
+
+The SDK renders each PDF itself, at the 200 DPI its configuration ships with (`pipeline.page_loader.pdf_dpi`, C117) and to a long side of at most 3,500 pixels, which are the pipeline's defaults too. A run is refused if what the SDK makes of its configuration says another DPI, and, as the pipeline's run is, if `SLM_OCR_DPI` or `SLM_OCR_MAX_LONG_SIDE` asks for anything else, although the SDK reads neither.
 
 ### The SDK, pinned
 
@@ -322,7 +336,7 @@ The SDK's defaults merge a formula's number into the formula, which the vendor s
 uv run --locked slm-ocr-bench score --run-id <run id> --unmerged-formula-numbers
 ```
 
-It runs the SDK's result formatter again over the run's raw JSON, which the run directory keeps, with merging off, and writes a second result file, `<run id>-unmerged`, that says it is a diagnostic, so that no chart takes it for the baseline. It first formats the raw JSON with the run's own settings and refuses to go on unless that gives the run's predictions exactly, those of pages given up on among them. `baseline-glmocr` refuses a run directory that holds a diagnostic, and the diagnostic replaces no directory but an earlier diagnostic's.
+It runs the SDK's result formatter again over the run's raw JSON, which the run directory keeps, with merging off, and writes a second result file, `<run id>-unmerged`, that says it is a diagnostic, so that no chart takes it for the baseline. It is made of OmniDocBench runs only: it is there to explain a gap to that benchmark's published figure (C120), and a run of olmOCR-bench is refused. It first formats the raw JSON with the run's own settings and refuses to go on unless that gives the run's predictions exactly, those of pages given up on among them. `baseline-glmocr` refuses a run directory that holds a diagnostic, and the diagnostic replaces no directory but an earlier diagnostic's.
 
 ### Licences of the SDK and its dependencies
 
@@ -422,7 +436,7 @@ The environments under `benchmarks/envs/` hold old releases on purpose, so that 
 How the tools are run limits what can reach them:
 
 - **The scorers** read the ground truth of the dataset, each file of which is checked against the size and SHA-256 in a committed manifest, and this project's own predictions, which hold what the engine read off the dataset's pages. Scoring needs no network, and the scorers serve nothing.
-- **The SDK** reads the run's page images, which for a benchmark run are the dataset's, checked the same way, and loads one layout model from a local directory whose files are each checked, with `HF_HUB_OFFLINE=1`. It talks to our engine and nowhere else, which [a test holds](#no-path-to-the-vendors-cloud), and it carries the engine's token, so the packages that carry its requests are all at fixed releases.
+- **The SDK** reads the run's page images or PDFs, which for a benchmark run are the dataset's, checked the same way, and loads one layout model from a local directory whose files are each checked, with `HF_HUB_OFFLINE=1`. It talks to our engine and nowhere else, which [a test holds](#no-path-to-the-vendors-cloud), and it carries the engine's token, so the packages that carry its requests are all at fixed releases.
 - **None of them** is imported by the workspace or shipped in an image.
 
 | Package | Locked | Environments | Advisories | Why it is not bumped | Why it is not reachable as run |
@@ -431,7 +445,7 @@ How the tools are run limits what can reach them:
 | `orjson` | `3.11.7` | `olmocrbench` | 1 critical: GHSA-x24x-6cph-g679. 1 high: GHSA-8w9h-qcf8-jg86. 1 medium: GHSA-xx49-6mph-j9xm | No release fixes them: 3.13.0, the latest, is affected | Scoring does not import it |
 | `opentelemetry-api` | `1.39.1` | `olmocrbench` | 2 medium: GHSA-mf5v-w3w3-f6cg, GHSA-xcq7-p3pf-p88h | `mistralai` 2.1.3, which the scorer's `bench` extra installs, holds it below the fix, and lifting it takes `mistralai` back to 1.9.11 | Scoring does not import it, and serves no request whose headers it would parse |
 | `pillow` | `13.0.0` | `omnidocbench`, `olmocrbench` | 1 medium: GHSA-rr9w-vmjp-9cg9 | No release fixes it: 13.0.0 is the latest | The flaw is in `ImageMath`'s division, which neither scorer calls |
-| `pillow` | `12.2.0` | `glmocr` | 57: 5 critical (GHSA-332p-7hrc-92wf, GHSA-5x8w-8jj5-q52h, GHSA-8g5g-8vmr-9782, GHSA-v9pv-5gc8-w2m6, GHSA-w889-685w-c8fh), 34 high, 18 medium | It decodes and resizes the pages the SDK reads, so another release could change what the baseline reads or detects | Its flaws need a crafted image, font or file, and the SDK is given only the checked page images |
+| `pillow` | `12.2.0` | `glmocr` | 57: 5 critical (GHSA-332p-7hrc-92wf, GHSA-5x8w-8jj5-q52h, GHSA-8g5g-8vmr-9782, GHSA-v9pv-5gc8-w2m6, GHSA-w889-685w-c8fh), 34 high, 18 medium | It decodes and resizes the pages the SDK reads, so another release could change what the baseline reads or detects | Its flaws need a crafted image, font or file, and the SDK is given only the dataset's checked pages |
 | `transformers` | `5.5.0` | `glmocr` | 3 high: GHSA-p9cj-vqc4-6qf6, GHSA-x9r9-c232-4q39, GHSA-xrqw-3rrv-vx5w | It runs the layout model, so another release could change what the baseline detects | The SDK calls neither `save_pretrained` nor the `serve` command, and with `HF_HUB_OFFLINE=1` downloads no code |
 | `torch` | `2.11.0` | `glmocr` | 1 low: GHSA-rrmf-rvhw-rf47 | It computes layout detection, so another release could change what the baseline detects | The flaw is in `torch.jit.script` on crafted code, run locally; no code from a page or the engine is compiled |
 | `accelerate` | `1.13.0` | `glmocr` | 1 medium: GHSA-4j2p-28q2-5m79 | The advisory names no fixed release (it covers releases up to 1.14.0), and `accelerate` takes part in loading the layout model | The flaw is in loading a sharded checkpoint from an untrusted index; only the checked layout model is loaded |

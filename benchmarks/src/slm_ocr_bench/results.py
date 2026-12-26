@@ -9,7 +9,8 @@ configuration, and refuses to write a file in which a secret still appears.
 
 Nothing that says whose machine it was is written either: the home directory
 becomes ``~``, and a file that still holds another home directory's path or a
-machine's name is refused.
+machine's name is refused. A run's command lines are recorded without the
+machine's absolute paths (``recorded_command``).
 """
 
 import base64
@@ -18,8 +19,9 @@ import json
 import os
 import platform
 import re
+import shlex
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Literal, Self, cast
@@ -667,6 +669,30 @@ def _shortened(value: JsonValue, machine: _Machine) -> JsonValue:
     if isinstance(value, list):
         return [_shortened(child, machine) for child in value]
     return value
+
+
+def _recorded_word(word: str, repository: Path) -> str:
+    option, equals, value = word.partition("=")
+    if not (option.startswith("--") and equals):
+        option, equals, value = "", "", word
+    path = Path(value)
+    if not path.is_absolute():
+        return word
+    path, root = path.resolve(), repository.resolve()
+    written = (
+        path.relative_to(root).as_posix()
+        if path.is_relative_to(root)
+        else f"<elsewhere>/{path.name}"
+    )
+    return f"{option}{equals}{written}"
+
+
+def recorded_command(words: Sequence[str], repository: Path) -> str:
+    """The command line ``words`` as a run records it, in a result file that is
+    public. An absolute path, alone or as ``--option=<path>``, is written from
+    ``repository``, or, outside it, as ``<elsewhere>/`` and its last name. A
+    relative path stays as typed."""
+    return shlex.join(_recorded_word(word, repository) for word in words)
 
 
 def write_atomically(path: Path, content: str) -> None:
