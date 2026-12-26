@@ -399,6 +399,9 @@ def test_a_run_of_the_baseline_is_scored_again_by_olmocrbenchs_scorer(
     assert harness.scorer.scored[-1].pdfs == ["tables/c.pdf"]
     (path,) = harness.tmp_path.rglob("results/olmocr-bench/*/*.json")
     assert path.parent.name == "glmocr"
+    scored = ResultFile.model_validate_json(path.read_text("utf-8"))
+    assert scored.benchmark.scorer is not None
+    assert scored.benchmark.scorer.configuration["categories"] == ["tables"]
 
 
 def test_an_unfinished_run_says_the_command_that_finishes_it(
