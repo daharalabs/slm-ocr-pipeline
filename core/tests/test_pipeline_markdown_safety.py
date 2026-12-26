@@ -9,7 +9,7 @@ import itertools
 import pytest
 
 from markdown_support import PARSERS, check_safe, comments, rendered_text
-from slm_ocr.pipeline.markdown import to_markdown
+from slm_ocr.pipeline.markdown import page_markdown, to_markdown
 from slm_ocr.result import (
     Element,
     ElementError,
@@ -69,6 +69,10 @@ ATTACKS = {
     "math-with-html": "\\(<img src=x>\\) and $<b>$",
     "math-that-ends-in-less-than": "$<$@example.com>",
     "display-math-with-a-fence": "$$x\n```\n$$",
+    "spaced-math-with-a-link": "$ [x](javascript:alert(1)) $ and $ [y] $: z",
+    "spaced-math-with-html": "$ </script><script>alert(1)</script> <!-- $ <i>",
+    "spaced-math-with-a-definition": "$ \n\n[x]: javascript:alert(1)\n $ [x]",
+    "spaced-math-that-ends-in-less-than": "$ <$@example.com> $ <$ x@example.com> $",
 }
 
 TYPES = [
@@ -151,6 +155,23 @@ def test_no_three_pieces_of_syntax_get_through(
     [(ElementType.PARAGRAPH, None), (ElementType.OTHER, TextFormat.MARKDOWN)],
     ids=["paragraph", "page-markdown"],
 )
+def test_nothing_gets_through_in_or_after_a_spaced_span(
+    element_type: ElementType, text_format: TextFormat | None
+) -> None:
+    inside = ["<", "[", "]", "(", ")", "\\", "$", ":", "`", "@b.co>", "x", " "]
+    for pieces in itertools.product(inside, repeat=3):
+        span = "".join(pieces)
+        for text in (f"$ {span} $", f"$ x{span}x $({span}", f"[$ {span} $]({span}"):
+            check_safe(
+                to_markdown([element(element_type, text, text_format=text_format)])
+            )
+
+
+@pytest.mark.parametrize(
+    ("element_type", "text_format"),
+    [(ElementType.PARAGRAPH, None), (ElementType.OTHER, TextFormat.MARKDOWN)],
+    ids=["paragraph", "page-markdown"],
+)
 def test_no_link_or_autolink_of_four_pieces_gets_through(
     element_type: ElementType, text_format: TextFormat | None
 ) -> None:
@@ -175,6 +196,79 @@ def test_no_link_or_autolink_of_four_pieces_gets_through(
 def test_the_check_sees_what_it_is_there_to_catch(markdown: str) -> None:
     with pytest.raises(AssertionError):
         check_safe(markdown)
+
+
+# Spans with a space inside each dollar, and what only looks like one.
+@pytest.mark.parametrize(
+    ("text", "markdown"),
+    [
+        ("$\ta<b\t$", "$\ta< b\t$"),
+        ("where $ a<b $, then $c<d$", "where $ a< b $, then $c< d$"),
+        ("$a<b$ and $ c<d $", "$a< b$ and $ c< d $"),
+        # Nor does one that is half of a `$$`.
+        ("$ a<b $$ c<d $", "$ a\\<b $$ c\\<d $"),
+        # A space on one side only: text.
+        ("$ a<b$", "$ a\\<b$"),
+        ("$a<b $", "$a\\<b $"),
+        # Over two lines: text.
+        ("$ a<b\n$", "$ a\\<b\n$"),
+        ("$ \n a<b $", "$ \n a\\<b $"),
+        # Escaped dollars are printed ones.
+        ("\\$ a<b \\$", "\\$ a\\<b \\$"),
+        # Amounts of money.
+        ("Costs $5 and $10, <b>", "Costs $5 and $10, \\<b>"),
+        ("Costs $ 5 and $ 10, <b>", "Costs $ 5 and $ 10, \\<b>"),
+        ("$ 5 [1] $ 10", "$ 5 [1\\] $ 10"),
+        ("From $ 5<x $2", "From $ 5\\<x $2"),
+        # One amount alone does not stop a span.
+        ("$ 2x<3 $ holds", "$ 2x< 3 $ holds"),
+        ("$ x<y $ 2 times", "$ x< y $ 2 times"),
+        # A `$` that opens a tight span does not close a spaced one.
+        ("in $ and then $x<y$", "in $ and then $x< y$"),
+        ("in $ and then $[0]<y$", "in $ and then $[0]< y$"),
+        ("$$ a<b $ c", "$$ a\\<b $ c"),
+        # Dollars pair in the order they are read: a stray one before a span
+        # takes its opening dollar, and the span is then text.
+        ("5 $ each, then $ a<b $", "5 $ each, then $ a\\<b $"),
+    ],
+)
+def test_which_dollars_make_a_spaced_span(text: str, markdown: str) -> None:
+    assert to_markdown([element(ElementType.PARAGRAPH, text)]) == markdown + "\n"
+
+
+@pytest.mark.parametrize(
+    ("element_type", "text_format", "prefix"),
+    [
+        (ElementType.TITLE, None, "# "),
+        (ElementType.SECTION_HEADING, None, "## "),
+        (ElementType.LIST_ITEM, None, "- "),
+        (ElementType.FIGURE, None, ""),
+        (ElementType.TABLE, TextFormat.MARKDOWN, ""),
+        (ElementType.OTHER, TextFormat.MARKDOWN, ""),
+    ],
+    ids=["title", "heading", "list-item", "figure", "table", "page-markdown"],
+)
+def test_a_spaced_span_is_math_wherever_text_is_escaped(
+    element_type: ElementType, text_format: TextFormat | None, prefix: str
+) -> None:
+    text = "| $ a < b $ | $ [x] $ |"
+
+    markdown = to_markdown([element(element_type, text, text_format=text_format)])
+
+    assert markdown == f"{prefix}{text}\n"
+
+
+def test_a_span_does_not_run_from_one_element_or_page_to_another() -> None:
+    first = element(ElementType.PARAGRAPH, "paid in $ <a")
+    second = element(ElementType.PARAGRAPH, "b> $ then c<d", order=1)
+    second = second.model_copy(update={"page": 2, "id": "p2-1"})
+
+    markdown = to_markdown([first, second])
+
+    assert markdown == "paid in $ \\<a\n\nb> $ then c\\<d\n"
+    assert markdown == page_markdown([first, second], 1) + "\n" + page_markdown(
+        [first, second], 2
+    )
 
 
 def test_inline_math_stays_one_math_span() -> None:
@@ -209,6 +303,11 @@ def test_inline_math_stays_one_math_span() -> None:
         ("$a[i][j]$: $x_{[0]}$", "$a[i] [j]$: $x_{[0]}$"),
         ("p $<$ 0.05", "p $\\lt$ 0.05"),
         ("$\\left< x$", "$\\left< x$"),
+        # A span with a space inside each dollar is math too.
+        ("$ a < b $", "$ a < b $"),
+        ("$ a<b $", "$ a< b $"),
+        ("$ f(x) = [x] $", "$ f(x) = [x] $"),
+        ("$ f[x](y) $", "$ f[x] (y) $"),
         # What stays as it was recognised.
         ("x**2 and __init__ > 0 & *a*", "x**2 and __init__ > 0 & *a*"),
         # A line that would open a code block that runs on.

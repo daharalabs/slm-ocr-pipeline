@@ -9,7 +9,9 @@ HTML or a link to it:
 - inside a math span or a formula block, where a backslash would change the
   LaTeX, a space is added after ``<``, and between ``]`` and a following ``(``,
   ``[`` or ``:``. LaTeX ignores it. A ``<`` that ends a ``$…$`` span, where a
-  space would end the span, is written ``\lt``;
+  space would end the span, is written ``\lt``. A math span is ``\(…\)``,
+  ``\[…\]``, ``$$…$$``, ``$…$`` with no space just inside its dollars, or
+  ``$ … $`` with a space just inside each, on one line;
 - a code block's fence is longer than any run of backticks in the code, and no
   other text can open a code block that runs on past it;
 - the only raw HTML is a table of nothing but table tags, every one of them
@@ -50,10 +52,26 @@ _FURNITURE_TYPES = frozenset(
     {ElementType.PAGE_HEADER, ElementType.PAGE_FOOTER, ElementType.PAGE_NUMBER}
 )
 
+# A `$…$` span with no space just inside its dollars, by the rule of pandoc:
+# nor is its closing `$` before a digit, so that amounts of money open none.
+_TIGHT_SPAN = r"""
+    \$ (?![\s$]) (?: \\. | [^\\$\n] | \n(?![ \t]*\n) )+? (?<![\s\\]) \$ (?!\d)
+"""
+
+# A `$ … $` span, with a space just inside each dollar, as some recognisers write
+# inline math. It is on one line, and neither dollar is half of a `$$`. Its
+# closing `$` is not before a digit and does not open a tight span, and it does
+# not run from one amount, as in `$ 5`, to another.
+_SPACED_SPAN = rf"""
+    (?<!\$) \$ [ \t]+ (?: (?P<amount>(?=\d)) | (?!\d) )
+    (?: \\. | [^\\$\s] ) (?: \\. | [^\\$\n] )*?
+    [ \t] (?!{_TIGHT_SPAN}) \$ (?![\d$]) (?(amount) (?![ \t]+\d) )
+"""
+
 # What matters in text, in the order it has to be read in: a backslash escape
 # hides what follows it, so `\\[` is an escaped backslash and then a bracket.
 _PIECE = re.compile(
-    r"""
+    rf"""
     # Math does not nest, so a span ends the search at another opening, which
     # keeps unclosed ones from being searched to the end of the text each time.
     (?P<math>
@@ -63,7 +81,8 @@ _PIECE = re.compile(
     | (?P<escape> \\. )
     | (?P<dollar_math>
         \$\$ (?: \\. | [^\\$] | \$(?!\$) )+? \$\$
-      | \$ (?![\s$]) (?: \\. | [^\\$\n] | \n(?![ \t]*\n) )+? (?<![\s\\]) \$ (?!\d)
+      | {_TIGHT_SPAN}
+      | {_SPACED_SPAN}
     )
     | (?P<special> [<\]] )
     """,
