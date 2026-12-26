@@ -270,6 +270,13 @@ def test_other_types_keep_what_only_headings_and_lists_lose(answer: str) -> None
         ("$$**x**$$", "$$**x**$$"),
         ("**a** where $**b**$ holds", "a where $**b**$ holds"),
         (r"\$**a**\$", r"\$a\$"),
+        # A span with a space inside each dollar is math too.
+        ("$ x^{**} $ and $ y^{**} $", "$ x^{**} $ and $ y^{**} $"),
+        ("$ x^{**} + y^{**} $", "$ x^{**} + y^{**} $"),
+        ("$ a^{**} $ is **significant**", "$ a^{**} $ is significant"),
+        ("$x^{**}$ and $y^{**}$", "$x^{**}$ and $y^{**}$"),
+        # So is what prose between two amounts reads as, which keeps its marks.
+        ("Paid $ 5 and **net** $ (3)", "Paid $ 5 and **net** $ (3)"),
     ],
 )
 def test_emphasis_is_removed_and_printed_characters_are_kept(
@@ -596,6 +603,8 @@ def test_an_other_element_read_as_a_formula_is_latex() -> None:
         "| |\n",
         "` ",
         "$a ",
+        "$ a ",
+        "$ 5 ",
     ],
 )
 @pytest.mark.parametrize(

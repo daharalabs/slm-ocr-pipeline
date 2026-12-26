@@ -194,7 +194,7 @@ A region whose label mapping has `kind = None` is not sent to the recogniser and
 
 ## What the Markdown is safe against
 
-Recognised text is untrusted: it is whatever was on the page. In the document's `markdown` it cannot add raw HTML or a link to it. `<` and the brackets of link syntax are escaped (inside math a space is added instead, which LaTeX ignores), and a code block's fence is longer than any run of backticks in it. The only raw HTML is a table made of nothing but table tags, and the comment `<!-- element <id> failed -->` that stands for a failed element. Page headers, footers, page numbers, side text and footnotes are left out, except the note under a table or figure. They are still elements of the result.
+Recognised text is untrusted: it is whatever was on the page. In the document's `markdown` it cannot add raw HTML or a link to it. `<` and the brackets of link syntax are escaped (inside math a space is added instead, which LaTeX ignores; [which text is math](#which-text-is-math) is below), and a code block's fence is longer than any run of backticks in it. The only raw HTML is a table made of nothing but table tags, and the comment `<!-- element <id> failed -->` that stands for a failed element. Page headers, footers, page numbers, side text and footnotes are left out, except the note under a table or figure. They are still elements of the result.
 
 It is **not** safe against:
 
@@ -203,6 +203,22 @@ It is **not** safe against:
 - the commands with which a math renderer makes links.
 
 The module's [docstring](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/core/src/slm_ocr/pipeline/markdown.py) lists what is shown as text rather than as recognised.
+
+### Which text is math
+
+A formula element is a `$$` block. In other text a math span is kept as math: `\(…\)`, `\[…\]`, `$$…$$`, and two kinds of single-dollar span.
+
+| Written | Read as | The rule |
+|---|---|---|
+| `$a < b$` | math | No space just inside either dollar, and no digit after the closing one, as in pandoc's [`tex_math_dollars`](https://pandoc.org/MANUAL.html#extension-tex_math_dollars). |
+| `$ a < b $` | math | A space or tab just inside both dollars, on one line. Neither dollar is half of a `$$`, and the closing one is before no digit and does not open a span of the first kind. |
+| `$5 and $10` | text | The second dollar has a space before it and none after it. |
+| `$ 5 and $ 10` | text | A spaced span does not run from one amount, a dollar, a space and a digit, to another. |
+| `$ a < b$` | text | A space on one side only. |
+
+Dollars pair in the order they are read, so a stray `$` before a spaced span can take its opening dollar, and the span is then escaped as text. Renderers differ on the spaced kind: pandoc and [markdown-it-texmath](https://github.com/goessner/markdown-it-texmath) do not read it as math, [mdit-py-plugins' dollarmath](https://mdit-py-plugins.readthedocs.io/en/latest/) does by default, and the math tests of olmOCR-bench take whatever is between two dollars. Reading a span as math changes only how its `<` and link brackets are made safe, never whether they are.
+
+The same spans are math when an element's text is normalised: no rule that removes a recogniser's markup alters one. A `**…**` pair in prose between two dollars that read as a span is therefore kept.
 
 ## ONNX Runtime's telemetry
 

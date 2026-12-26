@@ -97,8 +97,8 @@ bench-envs:
     uv sync --project benchmarks/envs/olmocrbench --locked
     uv sync --project benchmarks/envs/glmocr --locked
 
-# A run on olmOCR-bench's own tests needs it, as does the scorer's test that
-# adds a math test to the fixture; on Linux, `playwright install-deps chromium`
+# A run on olmOCR-bench's own tests needs it, as do the scorer's tests that
+# add math tests to the fixture; on Linux, `playwright install-deps chromium`
 # also installs its system libraries.
 # Download the browser that olmOCR-bench's math tests render equations in
 bench-chromium:
@@ -169,6 +169,10 @@ kind-test $SLM_OCR_REQUIRE_KIND="1":
 # while it runs (docs/kubernetes.md)
 kind-measure:
     uv run --locked --directory deploy python -m slm_kube measure
+
+# Write the Grafana dashboards of deploy/dashboards/ from their source
+dashboards:
+    uv run --locked --directory deploy python -m slm_kube dashboards
 
 # Delete the kind cluster; with --all, the local registry and the network too
 kind-down *options:

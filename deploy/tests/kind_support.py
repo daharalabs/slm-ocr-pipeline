@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 import yaml
 
 from slm_kube import CONTEXT, NAMESPACE, ROOT, cluster, kind_secrets, tools
@@ -182,10 +183,14 @@ def _running(*arguments: str) -> Generator[tuple[subprocess.Popen[str], Path]]:
 
 
 @contextmanager
-def port_forward(resource: str, port: int) -> Generator[str]:
+def port_forward(
+    resource: str, port: int, namespace: str = NAMESPACE
+) -> Generator[str]:
     """The base URL of a local port forwarded to ``port`` of ``resource``, as
-    ``service/api`` or ``pod/api-…``."""
-    with _running("port-forward", IN, resource, f":{port}") as (process, output):
+    ``service/api`` or ``pod/api-…``, in ``namespace``, the stack's unless
+    given."""
+    forward = ("port-forward", f"--namespace={namespace}", resource, f":{port}")
+    with _running(*forward) as (process, output):
 
         def address() -> str | None:
             said = output.read_text(encoding="utf-8")
@@ -322,3 +327,57 @@ def assert_no_program_was_refused() -> None:
         "keda",
     }
     assert not refused, "\n".join(lines)
+
+
+class Prometheus:
+    """The platform's Prometheus, asked over its HTTP API."""
+
+    def __init__(self, client: httpx.Client) -> None:
+        self._client = client
+
+    def _results(self, path: str, parameters: dict[str, Any]) -> list[Any]:
+        response = self._client.get(path, params=parameters)
+        body = response.json()
+        assert body["status"] == "success", (parameters, body)
+        return body["data"]["result"]
+
+    def query(self, expr: str) -> list[Any]:
+        """The series of ``expr`` now."""
+        return self._results("/api/v1/query", {"query": expr})
+
+    def query_range(self, expr: str, start: float, end: float) -> list[Any]:
+        """The series of ``expr`` every 5 s from ``start`` to ``end``."""
+        parameters = {"query": expr, "start": start, "end": end, "step": 5}
+        return self._results("/api/v1/query_range", parameters)
+
+
+@contextmanager
+def prometheus() -> Generator[Prometheus]:
+    with (
+        port_forward("service/prometheus-operated", 9090, "monitoring") as url,
+        httpx.Client(base_url=url, timeout=30) as client,
+    ):
+        yield Prometheus(client)
+
+
+@contextmanager
+def engine_client(pod_name: str) -> Generator[httpx.Client]:
+    """A client of one engine, through a port forwarded to its pod. Not the API
+    server's proxy: that connects from the control plane's node, which the
+    network policies do not admit to a pod on another node."""
+    with (
+        port_forward(f"pod/{pod_name}", 8000) as url,
+        httpx.Client(base_url=url, timeout=30) as client,
+    ):
+        yield client
+
+
+def engine_waiting(engine: httpx.Client) -> float:
+    """The requests waiting at one engine, read from the pod itself."""
+    response = engine.get("/metrics")
+    assert response.status_code == 200, response.text
+    return sum(
+        float(line.rsplit(" ", 1)[1])
+        for line in response.text.splitlines()
+        if line.startswith("vllm:num_requests_waiting{")
+    )
