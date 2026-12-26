@@ -11,7 +11,7 @@ import contextlib
 import json
 import threading
 import time
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from typing import Any
 
@@ -38,6 +38,7 @@ from kind_support import (
     kubectl,
     pending_entries,
     reset_refusals,
+    sampling,
     scale,
     unfinished,
     wait_until,
@@ -69,6 +70,13 @@ def _idle() -> bool | None:
     return True if _replicas() == IDLE else None
 
 
+def _one_worker_at_most() -> bool | None:
+    """One replica at most, and no pod of a removed one left, being deleted or
+    not."""
+    left = get("pods", IN, "--selector=app.kubernetes.io/name=worker")["items"]
+    return True if _replicas()["worker"] <= 1 and len(left) <= 1 else None
+
+
 def _scaled_object(name: str) -> Any:
     return get("scaledobject", name, IN)["spec"]
 
@@ -76,26 +84,6 @@ def _scaled_object(name: str) -> Any:
 def _cool_down_and_two_polls(name: str) -> int:
     spec = _scaled_object(name)
     return spec["cooldownPeriod"] + 2 * spec["pollingInterval"]
-
-
-@contextmanager
-def _sampling[T](read: Callable[[], T]) -> Generator[list[T]]:
-    """What ``read`` answers, every second while the block runs."""
-    samples: list[T] = []
-    stop = threading.Event()
-
-    def sample() -> None:
-        while not stop.is_set():
-            samples.append(read())
-            stop.wait(1)
-
-    sampler = threading.Thread(target=sample)
-    sampler.start()
-    try:
-        yield samples
-    finally:
-        stop.set()
-        sampler.join(timeout=60)
 
 
 def _has_run(pod: Any) -> bool:
@@ -182,7 +170,7 @@ def test_more_jobs_than_one_worker_takes_add_a_worker_and_keep_one_engine() -> N
     with api_client() as client, _following_every_worker() as logs:
         jobs = [submit(client, four_pages()) for _ in range(4)]
         wait_until("an engine", lambda: _replicas()["engine"] or None, 60)
-        with _sampling(state) as samples:
+        with sampling(state) as samples:
             ended = [finished_job(client, job_id, 400) for job_id in jobs]
 
     during = [replicas for replicas, length in samples if length > 0]
@@ -211,6 +199,9 @@ def test_a_worker_killed_holding_the_last_job_leaves_one_that_takes_it_back(
     restarts_seen: dict[str, int],
 ) -> None:
     cool_down = _scaled_object("worker")["cooldownPeriod"]
+    # A second worker, left by the test before and removed after the kill, would
+    # be the killed pod itself: a ReplicaSet deletes one that is not ready first.
+    wait_until("at most one worker", _one_worker_at_most, 180)
     with api_client() as client:
         job_id = submit(client, four_pages())
         held = holder(timeout=120)
@@ -233,7 +224,7 @@ def test_a_worker_killed_holding_the_last_job_leaves_one_that_takes_it_back(
             entries = pending_entries()
             return _replicas()["worker"], [p.consumer for p in entries]
 
-        with _sampling(state) as samples:
+        with sampling(state) as samples:
             job = finished_job(client, job_id, 300)
         waited = time.monotonic() - killed
         [after] = get("pod", busy, IN)["status"]["containerStatuses"]
@@ -267,7 +258,7 @@ def test_with_the_job_store_stopped_the_replicas_stay_until_it_is_back() -> None
         try:
             kubectl("wait", "pod/valkey-0", IN, "--for=delete", "--timeout=120s")
             # Past the cool-down, within which nothing would be removed anyway.
-            with _sampling(_replicas) as samples:
+            with sampling(_replicas) as samples:
                 time.sleep(bound + 10)
             # How KEDA sees the outage, for the log.
             for name in ("worker", "engine"):

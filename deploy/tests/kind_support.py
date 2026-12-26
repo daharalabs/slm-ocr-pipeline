@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
@@ -27,6 +28,26 @@ kubectl = cluster.kubectl
 
 def get(*arguments: str) -> Any:
     return json.loads(kubectl("get", *arguments, "--output", "json").stdout)
+
+
+@contextmanager
+def sampling[T](read: Callable[[], T]) -> Generator[list[T]]:
+    """What ``read`` answers, every second while the block runs."""
+    samples: list[T] = []
+    stop = threading.Event()
+
+    def sample() -> None:
+        while not stop.is_set():
+            samples.append(read())
+            stop.wait(1)
+
+    sampler = threading.Thread(target=sample)
+    sampler.start()
+    try:
+        yield samples
+    finally:
+        stop.set()
+        sampler.join(timeout=60)
 
 
 def wait_until[T](

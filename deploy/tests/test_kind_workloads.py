@@ -37,7 +37,6 @@ from kind_jobs import (
 )
 from kind_support import (
     IN,
-    Pending,
     apply,
     assert_no_program_was_refused,
     following,
@@ -50,6 +49,7 @@ from kind_support import (
     pods,
     port_forward,
     reset_refusals,
+    sampling,
     scale,
     unfinished,
     valkey_cli,
@@ -436,26 +436,6 @@ def two_workers() -> Iterator[None]:
         yield
 
 
-@contextmanager
-def _sampling_the_job_stream() -> Generator[list[Pending]]:
-    """The entries pending, read every second while the block runs."""
-    samples: list[Pending] = []
-    stop = threading.Event()
-
-    def sample() -> None:
-        while not stop.is_set():
-            samples.extend(pending_entries())
-            stop.wait(1)
-
-    sampler = threading.Thread(target=sample)
-    sampler.start()
-    try:
-        yield samples
-    finally:
-        stop.set()
-        sampler.join(timeout=60)
-
-
 def _at(line: dict[str, Any]) -> datetime:
     return datetime.fromisoformat(line["timestamp"])
 
@@ -476,7 +456,7 @@ def test_a_deleted_worker_hands_a_long_job_back_and_the_other_finishes_it() -> N
         busy = pod_of(holder().consumer)
         [other] = [name for name in workers if name != busy]
         with (
-            _sampling_the_job_stream() as samples,
+            sampling(pending_entries) as samples,
             following("logs", "--follow", busy, IN) as log,
             following("exec", IN, busy, "--", "python", "-c", _HEAR_ENDINGS) as heard,
         ):
@@ -511,8 +491,9 @@ def test_a_deleted_worker_hands_a_long_job_back_and_the_other_finishes_it() -> N
     assert 'slm_ocr_worker_attempts_ended_total{ending="handed_back"} 1.0' in heard()
     assert not logged(log(), "the job is succeeded", job_id)
     # Never a second delivery counted, and the other worker's in the end.
-    assert max(sample.deliveries for sample in samples) == 1
-    assert pod_of(samples[-1].consumer) == other
+    entries = [entry for sample in samples for entry in sample]
+    assert max(entry.deliveries for entry in entries) == 1
+    assert pod_of(entries[-1].consumer) == other
     assert logged(kubectl("logs", other, IN).stdout, "the job is succeeded", job_id)
 
 
