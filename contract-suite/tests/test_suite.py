@@ -1,12 +1,15 @@
 """The suite as a program: its options, and that it is black-box."""
 
 import ast
+import json
+import os
 import socket
 import subprocess
 import sys
 import threading
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
+from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.util import resolve_name
 from pathlib import Path
@@ -50,10 +53,23 @@ def test_the_suite_imports_nothing_of_its_package_but_itself() -> None:
     assert outside == []
 
 
+HEADERS_VARIABLE = "SLM_OCR_CONTRACT_HEADERS"
+
+
 def run_suite(
-    *options: str, test: str = "test_submit.py::test_each_document_gets_its_own_job"
+    *options: str,
+    test: str = "test_submit.py::test_each_document_gets_its_own_job",
+    headers: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """One test of the suite, run as ``just contract`` runs the suite."""
+    """One test of the suite, run as ``just contract`` runs the suite, with
+    ``headers`` in ``SLM_OCR_CONTRACT_HEADERS``, which is otherwise unset."""
+    environment = {
+        name: value for name, value in os.environ.items() if name != HEADERS_VARIABLE
+    }
+    if headers is not None:
+        environment[HEADERS_VARIABLE] = headers
+    # Where `-p breaks_on_send` is found.
+    environment["PYTHONPATH"] = str(Path(__file__).parent)
     return subprocess.run(  # noqa: S603
         [
             *(sys.executable, "-m", "pytest", f"{SUITE / test}", "--no-cov"),
@@ -65,6 +81,7 @@ def run_suite(
         text=True,
         check=False,
         timeout=60,
+        env=environment,
     )
 
 
@@ -117,6 +134,165 @@ def test_every_request_goes_under_the_base_url_with_the_headers_given() -> None:
 
     assert finished.returncode == pytest.ExitCode.TESTS_FAILED
     assert requests == [("/behind/a/prefix/v1/jobs", "one", "Bearer two")]
+
+
+# Made up. A token in either place must show in nothing the suite prints.
+PLANTED = "planted-token-9f8e7d6c5b4a"
+PLANTED_ID = "planted-id-0a1b2c3d4e5f"
+
+
+@contextmanager
+def recording_target(
+    answer: str, *, padding: int = 0
+) -> Generator[tuple[str, list[Message]]]:
+    """A target that records the headers of each request, and answers it with a
+    403, or drops the connection."""
+    seen: list[Message] = []
+
+    class Recorder(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["content-length"]))
+            seen.append(self.headers)
+            if answer == "drop":
+                self.wfile.write(b"HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\nx")
+                self.close_connection = True
+            elif answer == "echo":
+                # A target that puts what it was sent into its answer, which a
+                # failing check then quotes.
+                body = json.dumps(
+                    {"job_id": "x", "status": self.headers["modal-secret"]}
+                ).encode()
+                self.send_response(202)
+                self.send_header("content-type", "application/json")
+                self.send_header("location", "jobs/x")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif answer == "echo-long":
+                self.send(202, {"job_id": "x", "status": "queued"}, "jobs/x")
+            else:
+                self.send_error(403)
+
+        def do_GET(self) -> None:
+            # A failed job whose message is what was sent, over and over, and
+            # too long to be shown whole.
+            secret = self.headers["modal-secret"]
+            error = {
+                "code": "processing_failed",
+                "message": "x" * padding + secret * 20,
+            }
+            self.send(200, {"job_id": "x", "status": "failed", "error": error})
+
+        def send(self, status: int, answer: object, location: str = "") -> None:
+            body = json.dumps(answer).encode()
+            self.send_response(status)
+            self.send_header("content-type", "application/json")
+            if location:
+                self.send_header("location", location)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Recorder) as server:
+        serving = threading.Thread(
+            target=server.serve_forever, args=(0.01,), daemon=True
+        )
+        serving.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}", seen
+        finally:
+            server.shutdown()
+
+
+def test_the_headers_of_the_variable_are_sent_with_every_request() -> None:
+    with recording_target("403") as (url, seen):
+        run_suite(
+            "--base-url",
+            url,
+            headers=f"Modal-Key: {PLANTED_ID}\n\nModal-Secret:  {PLANTED} \n",
+        )
+
+    [request] = seen
+    assert request["modal-key"] == PLANTED_ID
+    assert request["modal-secret"] == PLANTED
+
+
+def test_a_header_given_as_an_option_wins_over_the_variable_s() -> None:
+    with recording_target("403") as (url, seen):
+        run_suite(
+            "--base-url",
+            url,
+            "--header",
+            "modal-key: from-the-option",
+            headers=f"Modal-Key: {PLANTED_ID}\nOther: kept",
+        )
+
+    [request] = seen
+    assert request.get_all("modal-key") == ["from-the-option"]
+    assert request["other"] == "kept"
+
+
+@pytest.mark.parametrize(
+    "variable",
+    [
+        PLANTED,
+        f": {PLANTED}",
+        f"Modal-Key {PLANTED}",
+        f"Modal-Key: {PLANTED}\nModal-Key: {PLANTED}",
+        f"Modal-Key:\nModal-Secret: {PLANTED}",
+        f"Modal-Key: {PLANTED}\x01",
+    ],
+    ids=["no-colon", "no-name", "spaces", "twice", "no-value", "not-http"],
+)
+def test_a_variable_that_cannot_be_read_is_refused_without_its_value(
+    variable: str,
+) -> None:
+    finished = run_suite("--base-url", "http://127.0.0.1:9", headers=variable)
+
+    assert finished.returncode == pytest.ExitCode.USAGE_ERROR
+    assert HEADERS_VARIABLE in finished.stderr
+    assert PLANTED not in finished.stderr + finished.stdout
+
+
+@pytest.mark.parametrize("answer", ["403", "echo", "drop", "broken-send"])
+def test_a_run_that_fails_prints_no_header_s_value(answer: str) -> None:
+    plugin = ["-p", "breaks_on_send"] if answer == "broken-send" else []
+    with recording_target(answer) as (url, _):
+        finished = run_suite(
+            "--base-url",
+            url,
+            # All that pytest can be asked to print.
+            *("--tb=long", "--showlocals", "-vv"),
+            *plugin,
+            "--header",
+            f"Option-Token: {PLANTED_ID}",
+            "--log-level=DEBUG",
+            headers=f"Modal-Secret: {PLANTED}",
+        )
+
+    assert finished.returncode == pytest.ExitCode.TESTS_FAILED, finished.stdout
+    printed = finished.stdout + finished.stderr
+    for value in (PLANTED, PLANTED_ID):
+        assert value not in printed
+
+
+@pytest.mark.parametrize("padding", range(80, 120, 8))
+def test_a_shortened_answer_shows_no_part_of_a_header_s_value(padding: int) -> None:
+    # At pytest's default verbosity a failing check shows the two ends of a long
+    # answer, and the cut can fall inside a value. The answer repeats the value,
+    # so that it does, wherever the cut is.
+    with recording_target("echo-long", padding=padding) as (url, _):
+        finished = run_suite(
+            *("--base-url", url, "--poll-interval", "0.01"),
+            test="test_read.py::test_a_job_ends_with_the_expected_outcome",
+            headers=f"Modal-Secret: {PLANTED}",
+        )
+
+    assert finished.returncode == pytest.ExitCode.TESTS_FAILED, finished.stdout
+    printed = finished.stdout + finished.stderr
+    assert "..." in printed
+    assert PLANTED[:6] not in printed
+    assert PLANTED[-6:] not in printed
 
 
 def submitted_for_watching(*options: str) -> bytes:

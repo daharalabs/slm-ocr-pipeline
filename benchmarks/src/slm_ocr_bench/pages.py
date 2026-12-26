@@ -25,9 +25,6 @@ invocations.
 
 import asyncio
 import hashlib
-import platform
-import re
-import subprocess
 import tarfile
 import time
 import traceback
@@ -37,7 +34,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
-from shutil import which
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, JsonValue
@@ -45,7 +41,16 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 from slm_ocr.engine import EngineError
 from slm_ocr.pipeline.documents import ErrorCode
 from slm_ocr.pipeline.parsing import Outcome, ParseOutcome
-from slm_ocr_bench.results import Client, Engine, write_atomically
+from slm_ocr_bench.results import Engine, write_atomically
+from slm_ocr_modal.published import (
+    UncommittedChangesError as UncommittedChangesError,
+)
+from slm_ocr_modal.published import (
+    clean_commit as clean_commit,
+)
+from slm_ocr_modal.published import (
+    client as client,
+)
 
 # The largest document a benchmark run parses (C117): above every page of either
 # benchmark, so that a system without the contract's 10 MiB limit and this
@@ -72,42 +77,6 @@ _REFUSALS = frozenset(
 _EXIT_CODES = {Outcome.SUCCEEDED: 0, Outcome.PARTIAL: 3, Outcome.FAILED: 1}
 
 _GONE = "the engine stopped answering ready"
-
-
-class UncommittedChangesError(Exception):
-    """The tree a run would be made from has no commit that says what runs."""
-
-
-# A result file the harness has written and that is not committed yet, as git
-# names it. It changes nothing of what runs, and committing it would change the
-# commit, and with it the hash, under which a run being resumed counts.
-_NEW_RESULT = re.compile(r'\?\? "?results/[^/]+/.+\.json"?')
-
-
-def clean_commit(repository: Path) -> str:
-    """The commit of ``repository``, whose tree has no uncommitted change but for
-    result files not yet committed."""
-    git = which("git")
-    if git is None:
-        raise UncommittedChangesError("git is not on PATH, so no commit is known")
-
-    def answer(*arguments: str) -> str:
-        done = subprocess.run(  # noqa: S603 - fixed arguments, no shell
-            [git, "-C", str(repository), *arguments],
-            capture_output=True,
-            text=True,
-        )
-        if done.returncode != 0:
-            raise UncommittedChangesError(f"git failed: {done.stderr.strip()}")
-        return done.stdout
-
-    listed = answer("status", "--porcelain", "--untracked-files=all").splitlines()
-    if changes := [line for line in listed if not _NEW_RESULT.fullmatch(line)]:
-        raise UncommittedChangesError(
-            "the tree has uncommitted changes, so no commit says what would run:\n"
-            + "\n".join(changes)
-        )
-    return answer("rev-parse", "HEAD").strip()
 
 
 @dataclass(frozen=True)
@@ -424,41 +393,6 @@ def page_set_sha256(inputs: dict[str, str]) -> str:
     input."""
     listed = "".join(f"{name}\t{inputs[name]}\n" for name in sorted(inputs))
     return hashlib.sha256(listed.encode()).hexdigest()
-
-
-_CPUINFO = Path("/proc/cpuinfo")
-
-
-def _processor() -> str | None:
-    if platform.system() == "Darwin":
-        sysctl = which("sysctl")
-        if sysctl is None:
-            return None
-        done = subprocess.run(  # noqa: S603 - fixed arguments, no shell
-            [sysctl, "-n", "machdep.cpu.brand_string"], capture_output=True, text=True
-        )
-        return done.stdout.strip() or None
-    if not _CPUINFO.is_file():
-        return None
-    for line in _CPUINFO.read_text("utf-8").splitlines():
-        name, _, value = line.partition(":")
-        if name.strip() == "model name":
-            return value.strip() or None
-    return None
-
-
-def client() -> Client:
-    """The machine that sends the pages: its hardware and operating system, and
-    never its name."""
-    if platform.system() == "Darwin":
-        system = f"macOS {platform.mac_ver()[0]}"
-    else:
-        system = f"{platform.system()} {platform.release()}"
-    return Client(
-        architecture=platform.machine(),
-        processor=_processor(),
-        operating_system=system,
-    )
 
 
 def sha256(data: bytes) -> str:

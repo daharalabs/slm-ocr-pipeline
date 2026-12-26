@@ -1,13 +1,16 @@
 """The options of the contract suite, and the client it reaches the target with."""
 
 import math
-from collections.abc import Iterator
+import os
+from collections.abc import Generator, Iterator
 from pathlib import Path
 from typing import cast
 
 import httpx
 import pytest
 
+from slm_ocr.pipeline.settings import SettingsError
+from slm_ocr_contract.suite import headers
 from slm_ocr_contract.suite.checks import CONTRACTS
 
 # The outcomes a job can end with.
@@ -90,6 +93,9 @@ def _headers(config: pytest.Config) -> list[str]:
     return cast("list[str]", config.getoption("--header"))
 
 
+_GIVEN = pytest.StashKey[list[tuple[str, str]]]()
+
+
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers", "outcome(*outcomes): run only with such an --expect-outcome"
@@ -104,6 +110,32 @@ def pytest_configure(config: pytest.Config) -> None:
         if not colon or not name.strip():
             # The value may be a secret, so it is not repeated here.
             raise pytest.UsageError("--header takes NAME:VALUE")
+    try:
+        config.stash[_GIVEN] = headers.given(_headers(config), os.environ)
+    except SettingsError as error:
+        raise pytest.UsageError(str(error)) from None
+    if config.stash[_GIVEN]:
+        # A long traceback prints the arguments of every frame, and httpx's and
+        # h11's frames hold the request with its headers.
+        config.option.tbstyle = "short"
+        config.option.showlocals = False
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item, call: pytest.CallInfo[None]
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """Take the headers' values out of what a failed test prints: a message may
+    quote what the target answered, which may quote what it was sent."""
+    report = yield
+    given = item.config.stash[_GIVEN]
+    if given:
+        if report.failed:
+            report.longrepr = headers.hidden(str(report.longrepr), given)
+        report.sections = [
+            (name, headers.hidden(content, given)) for name, content in report.sections
+        ]
+    return report
 
 
 def pytest_collection_modifyitems(
@@ -124,13 +156,9 @@ def pytest_collection_modifyitems(
 @pytest.fixture(scope="session")
 def client(pytestconfig: pytest.Config) -> Iterator[httpx.Client]:
     """A client of the target under test."""
-    headers: list[tuple[str, str]] = []
-    for header in _headers(pytestconfig):
-        name, _, value = header.partition(":")
-        headers.append((name.strip(), value.strip()))
     with httpx.Client(
         base_url=cast("str", pytestconfig.getoption("--base-url")),
-        headers=headers,
+        headers=pytestconfig.stash[_GIVEN],
         # A document at the size limit over a slow link takes a while.
         timeout=120,
     ) as client:

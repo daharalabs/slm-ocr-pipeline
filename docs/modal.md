@@ -2,7 +2,7 @@
 
 Real GPUs are only on [Modal](https://modal.com), which bills by the second. What runs on or talks to Modal is in [`targets/modal/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/targets/modal/) (`slm_ocr_modal`), a package of its own with the only dependency on the `modal` client ([milestone 4 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-04-inference-on-modal.md), C51).
 
-So far it holds the **budget guard** and the **launcher** that every spending command goes through. No app spends anything yet: the engines and their recipes come with the later tasks of milestone 4.
+So far it holds the **budget guard**, the **launcher** that every spending command goes through, and [the engines' definitions](#the-engines). No command spends anything yet: the recipes that run an engine come with the later tasks of milestone 4.
 
 A **session** on this page is one run of an app by the launcher, and its **ceiling** the most that run can be billed for.
 
@@ -91,9 +91,33 @@ An empty variable counts as not set.
 - **Sessions of another machine.** Each machine has its own ledger. With the `billing` reader they show once Modal's figure holds them; with the `ledger` reader only through the outside-spend figure.
 - **Costs outside the functions' containers**, such as building an image, storing a Volume or sending data out, are not in a ceiling. The `billing` reader counts them once Modal has metered them.
 - **Dearer placements.** Pinning a region, or asking not to be preempted, costs more than the table says, and the guard cannot see either.
-- **What an app is really built with.** The launcher checks that the resources it is given name exactly the app's functions; their values must come from the same place the app is built from.
+- **What an app is really built with.** The launcher checks that the resources it is given name exactly the app's functions; their values must come from the same place the app is built from. For an engine's app, `engine_resources` in [`budget.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/targets/modal/src/slm_ocr_modal/budget.py) takes them from its specification.
 - **Billing later than 24 hours.** A session that Modal's figure does not hold a day after it ended is counted by neither.
 - **The ceiling of a task.** The guard holds the month only. How many sessions a task may run is what the owner approves.
+
+## The engines
+
+Three **engines** are defined, each in an app of its own, `slm-ocr-<engine>`. None has run on Modal yet. The values are in [`engines.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/targets/modal/src/slm_ocr_modal/engines.py), and [`apps/engine.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/targets/modal/src/slm_ocr_modal/apps/engine.py) builds the apps from them.
+
+| Engine | Software | **Recogniser** | Context length, tokens |
+| --- | --- | --- | --- |
+| `vllm-glm-ocr` | vLLM 0.36.0 | `zai-org/GLM-OCR` | 16,384 |
+| `vllm-qwen3.5-4b` | vLLM 0.36.0 | `Qwen/Qwen3.5-4B` | 20,480 |
+| `sglang-glm-ocr` | SGLang 1.0.1 | `zai-org/GLM-OCR` | 16,384 |
+
+Each context length holds the largest image a page can become at the 3,500 px cap, 256 tokens of prompt and the profile's `max_tokens`, which a test recomputes from the shipped recogniser profiles. A request takes one image and no video. Prefix caching and the engine's caches of processed images are off, as every crop is different, and there is no speculative decoding or multi-token prediction. vLLM takes 0.90 of the GPU's memory; batching stays at each engine's defaults. The engine is given the weights as a local path under the repository's name, and Qwen's thinking is off in the engine too.
+
+### The container
+
+Each engine has one function on one `L4`, requesting 4 cores and 16 GiB and limited to 4 cores and 24 GiB, behind Modal's proxy authentication. No container is kept warm: `min_containers` is never set, there are no buffer containers, at most one container runs, and it scales down 60 s after its last request. A container takes 64 requests at once, a request may take an hour, and the engine's port is waited for up to 20 minutes. The weights Volume, `slm-ocr-weights`, is mounted read-only at `/weights`, and `slm-ocr-engine-cache` at `/cache`, where each engine keeps what it compiles in a directory of its own.
+
+### The image
+
+Each image is the publisher's, pinned by its index digest ([`NOTICE`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/NOTICE) has the digests and what each carries). On top of it go the environment's variables, an empty entrypoint and, for vLLM, a `python` link to the image's `python3`, which Modal needs. No package is installed or changed. That holds with Modal's image builder of 2025.06 and later only, as older builders install the client's packages into an image, so building an engine's app sets `MODAL_IMAGE_BUILDER_VERSION` to `2026.10`. It stays set for the whole process, as Modal reads it when it builds an image, so any other image that process builds gets that builder too.
+
+### Inside the container
+
+A wrapper, [`timeline.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/targets/modal/src/slm_ocr_modal/timeline.py), starts the engine as a child process and passes its output through. It refuses to start one unless the weights' marker names the manifest in [`weights.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/targets/modal/src/slm_ocr_modal/weights.py), records when the container started, when the engine's process started, when its log says the weights are loaded and when `/health` first answers 200 (`container_started`, `engine_process_started`, `weights_loaded` and `engine_ready`, the points of C60), writes those times to the `modal.Dict` `slm-ocr-cold-start` under the engine's name, and ends the container with the engine's exit status. It runs on the image's own Python, so it uses the standard library and `modal` only. The download that writes the weights and their marker comes with task 4.2; until it has run, no engine starts.
 
 ## Commands
 
@@ -108,3 +132,27 @@ An empty variable counts as not set.
 An open session is counted, with the `billing` reader in every month, until it is ended.
 
 A ledger that is lost takes its sessions with it: after creating a new one, the `billing` reader lacks those Modal has not metered yet, and the `ledger` reader all of them until they are recorded as outside spend.
+
+## Recording a cold start
+
+`just modal-target-cold-start <base-url>` records one **cold start** of the Modal target, end to end: from submitting a document while nothing runs to receiving its result ([milestone 6 breakdown](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-06-modal-target.md), C182). It is to be run against a deployed session, which spends ([what a session costs](#the-budget-guard)).
+
+It first counts the containers of every function of the app, and refuses to start if one runs, or if they cannot be counted. It then submits [`two-page-text.pdf`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contracts/examples/documents/two-page-text.pdf), reads the job every 0.5 s until it has succeeded, reads the result, and writes a [cold-start file](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/results/README.md#cold-start-files) of kind `end-to-end` under `results/cold-start/`. One command records one run: for another, wait until every container has stopped.
+
+```console
+$ just modal-target-cold-start <base-url> --engine vllm-glm-ocr --engine-version <version> \
+    --image engine=sha256:<digest> --image base=sha256:<digest> --image uv=sha256:<digest> \
+    "--gpu 'NVIDIA L4'" --compile-cache filled --timeline-dict slm-ocr-cold-start
+```
+
+| Option | What it gives |
+| --- | --- |
+| `--engine`, `--engine-version` | The engine the app was built with, and its version |
+| `--image NAME=sha256:…` | The digest of each image, all three required: `engine`, and `base` and `uv` of the project's own images |
+| `--gpu` | The GPU as Modal reports it |
+| `--compile-cache {empty,filled}` | The state of the engine's compile cache as the engine started |
+| `--timeline-dict NAME` | The Modal Dict that the wrapper in the engine's container writes its [points](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/results/README.md#cold-start-files) to, `slm-ocr-cold-start`; the entry of `--engine` is read. Without it, the file has none of them |
+| `--app NAME` | The app, `slm-ocr-target` if not given |
+| `--poll-timeout SECONDS` | How long the job may take, 1,200 if not given |
+
+The headers that Modal's proxy asks for are read from [`SLM_OCR_CONTRACT_HEADERS`](contract.md#headers). Before anything is sent, the command refuses a checkout with uncommitted changes, other than new files under `results/`, and a fact that a file cannot hold. It prints no URL and no header, and takes headers from the variable only. It also refuses an entry of the Dict that is not laid out as [the format says](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/results/README.md#cold-start-files). A run that ends in a result but whose file would be refused, as with points out of order, prints its points, so that a paid run is not lost with its file.

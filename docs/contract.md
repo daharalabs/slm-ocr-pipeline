@@ -18,6 +18,17 @@ The contract has no authentication, which is the job of each target's perimeter.
 $ just contract https://example.test "--header 'Authorization: Bearer <token>'" --header Key:<key>
 ```
 
+A header that holds a token is better given in the variable `SLM_OCR_CONTRACT_HEADERS`, so that the token is on no command line and in no shell history. It is written as `SLM_OCR_ENGINE_HEADERS` is, one `Name: value` a line, blank lines left out, and is read by `just contract`, [`just schemathesis`](#schemathesis) and `just modal-target-cold-start` ([cold starts](modal.md#recording-a-cold-start)). For the suite and Schemathesis, a `--header` of the same name, in whatever case, wins over the variable's.
+
+Set it in the shell that the commands run from, for example from a file of your own outside the checkout, and delete or keep that file as you keep a password:
+
+```console
+$ export SLM_OCR_CONTRACT_HEADERS="$(cat ~/proxy-headers)"
+$ just contract https://example.test
+```
+
+The suite prints no header's value: where headers are given, it shows short tracebacks, without the arguments of the calls, and `<hidden>` where a message would quote a value of four characters or more, or the part of one that a shortened message keeps. Schemathesis hides the values in the requests it prints, but prints a response as the target sent it, so a response that repeats a value is printed with it: check such output before you share it. `just modal-target-cold-start` takes headers from the variable only, and prints none. The base URL is not hidden: leave it out of anything you publish where it says whose target it is.
+
 ## Options
 
 | Option | Default | What it does |
@@ -206,7 +217,9 @@ $ just schemathesis <base-url>
 $ just schemathesis https://example.test "--header 'Authorization: Bearer <token>'" --header Key:<key>
 ```
 
-The recipe does not print the command it runs, but Schemathesis prints each failing request as a `curl` command. It hides the value of a header only if it takes the name for a secret one: a few common names, such as `Authorization` and `Cookie`, and any name that contains `token`, `key`, `secret`, `password`, `passwd`, `auth`, `session` or `credential`. A perimeter header with another name, such as `CF-Access-Client-Id`, is printed as given, so the output of a failing run may hold it.
+The headers of `SLM_OCR_CONTRACT_HEADERS` are sent as those of `--header` are, which win over them.
+
+The recipe does not print the command it runs, but Schemathesis prints each failing request as a `curl` command. Of its own, it hides a header's value only if it takes the name for a secret one. The [hooks](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/contract-suite/schemathesis_hooks.py) add the name of every header given, in the variable or with `--header`, to those it hides.
 
 **Cost.** One run creates about 85 jobs on the target, against the suite's twenty-one or twenty-two, so on a target that is paid by use it is the larger bill. `--max-examples N`, the number of cases for each operation, bounds it: `just schemathesis <base-url> --max-examples 10` created 12 jobs, and still read jobs and results, with fewer cases tried. (Counted as accepted submissions against the in-memory implementation, with Schemathesis 4.36.5.) On a paid target, run the suite, and Schemathesis where its cost can be borne.
 
