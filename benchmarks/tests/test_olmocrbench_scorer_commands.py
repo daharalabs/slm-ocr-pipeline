@@ -42,8 +42,8 @@ def answer(**changed: Any) -> dict[str, Any]:
 
 @dataclass
 class Commands:
-    """A stand-in for running commands: it keeps each, and the driver's score
-    writes ``written`` where it was told to."""
+    """A stand-in for running commands: it keeps each, and the driver's check and
+    score write ``checked_commit`` and ``written`` where they were told to."""
 
     written: dict[str, Any] | None = None
     checked_commit: str = COMMIT
@@ -59,10 +59,13 @@ class Commands:
         self.environments.append(dict(environment))
         if self.failing:
             raise ScoringError("uv exited 1; its output is in a log")
+        output = Path(command[command.index("--output") + 1])
         if "check" in command:
-            return f"a line before\n{self.checked_commit}\n"
+            output.write_text(f"{self.checked_commit}\n")
+            # The scorer prints as its process exits, once a math test has
+            # started its browser.
+            return "Cleaning up <playwright object>\n"
         if self.written is not None:
-            output = Path(command[command.index("--output") + 1])
             output.write_text(json.dumps(self.written))
         return ""
 
@@ -152,7 +155,13 @@ def test_the_check_runs_the_driver_on_the_tests_and_pdfs(tmp_path: Path) -> None
     scorer.check(tmp_path / "bench", tmp_path / "check")
 
     (command,) = commands.ran
-    assert command[7:] == ["check", "--dir", str(tmp_path / "bench")]
+    assert command[7:] == [
+        "check",
+        "--dir",
+        str(tmp_path / "bench"),
+        "--output",
+        str(tmp_path / "check" / "commit.txt"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -168,6 +177,21 @@ def test_a_scorer_that_cannot_score_here_is_said_so_before_anything_is_parsed(
     scorer = EnvironmentScorer(REPOSITORY, _on_path(tmp_path), commands)
 
     with pytest.raises(ScoringError, match=said):
+        scorer.check(tmp_path / "bench", tmp_path / "check")
+
+
+def test_a_check_that_wrote_no_commit_is_refused(tmp_path: Path) -> None:
+    def silent(
+        command: Sequence[str], environment: Mapping[str, str], log: Path
+    ) -> str:
+        return f"{COMMIT}\n"
+
+    # What an earlier check left is not taken for this one's answer.
+    (tmp_path / "check").mkdir()
+    (tmp_path / "check" / "commit.txt").write_text(f"{COMMIT}\n")
+    scorer = EnvironmentScorer(REPOSITORY, _on_path(tmp_path), silent)
+
+    with pytest.raises(ScoringError, match="scorer wrote no commit"):
         scorer.check(tmp_path / "bench", tmp_path / "check")
 
 
