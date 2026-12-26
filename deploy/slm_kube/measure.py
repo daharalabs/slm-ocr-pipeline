@@ -229,6 +229,37 @@ def _configure(name: str, text: str) -> None:
     )
 
 
+def bench_policies() -> list[manifests.Object]:
+    """What lets the benchmark's pod reach the job store, past the stack's
+    default-deny policies, which name no such pod."""
+    bench = {"matchLabels": {"app.kubernetes.io/name": BENCH}}
+    valkey = {"matchLabels": {"app.kubernetes.io/name": "valkey"}}
+    ports = [{"port": 6379}]
+
+    def policy(name: str, **spec: object) -> manifests.Object:
+        return {
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": {"name": name, "namespace": NAMESPACE},
+            "spec": spec,
+        }
+
+    return [
+        policy(
+            BENCH,
+            podSelector=bench,
+            policyTypes=["Egress"],
+            egress=[{"to": [{"podSelector": valkey}], "ports": ports}],
+        ),
+        policy(
+            f"{BENCH}-to-the-job-store",
+            podSelector=valkey,
+            policyTypes=["Ingress"],
+            ingress=[{"from": [{"podSelector": bench}], "ports": ports}],
+        ),
+    ]
+
+
 @contextmanager
 def _bench_pod(image: str) -> Generator[None]:
     """A pod of the server's image, from which ``valkey-benchmark`` reaches the
@@ -245,7 +276,11 @@ def _bench_pod(image: str) -> Generator[None]:
     manifest = {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {"name": BENCH, "namespace": NAMESPACE},
+        "metadata": {
+            "name": BENCH,
+            "namespace": NAMESPACE,
+            "labels": {"app.kubernetes.io/name": BENCH},
+        },
         "spec": {
             "automountServiceAccountToken": False,
             "restartPolicy": "Never",
@@ -261,7 +296,12 @@ def _bench_pod(image: str) -> Generator[None]:
             ],
         },
     }
-    cluster.kubectl("apply", "--filename=-", stdin=json.dumps(manifest))
+    applied = {
+        "apiVersion": "v1",
+        "kind": "List",
+        "items": [*bench_policies(), manifest],
+    }
+    cluster.kubectl("apply", "--filename=-", stdin=json.dumps(applied))
     try:
         cluster.kubectl(
             "wait",
@@ -274,7 +314,7 @@ def _bench_pod(image: str) -> Generator[None]:
         yield
     finally:
         cluster.kubectl(
-            "delete", "pod", BENCH, "--namespace", NAMESPACE, "--ignore-not-found"
+            "delete", "--filename=-", "--ignore-not-found", stdin=json.dumps(applied)
         )
 
 

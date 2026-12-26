@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -83,12 +83,23 @@ def valkey_cli(user: str | None, lines: Sequence[str]) -> str:
     return ran.stdout + ran.stderr
 
 
-def pod(name: str, image: str = VALKEY_IMAGE, **spec: object) -> dict[str, object]:
+def pod(
+    name: str,
+    image: str = VALKEY_IMAGE,
+    *,
+    namespace: str = NAMESPACE,
+    labels: Mapping[str, str] | None = None,
+    **spec: object,
+) -> dict[str, object]:
     """A pod that the namespace admits, running ``sleep``."""
     return {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {"name": name, "namespace": NAMESPACE},
+        "metadata": {
+            "name": name,
+            "namespace": namespace,
+            "labels": dict(labels or {}),
+        },
         "spec": {
             "automountServiceAccountToken": False,
             "restartPolicy": "Never",
