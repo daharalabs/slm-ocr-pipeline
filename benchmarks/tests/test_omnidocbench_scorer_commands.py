@@ -82,7 +82,10 @@ class Commands:
         if self.failing is not None and self.failing in command:
             raise ScoringError(f"{command[0]} exited 1")
         if "stage" in command:
-            return f"a line before\n{self.staged_commit}\n"
+            staged = Path(command[command.index("--output") + 1])
+            staged.write_text(f"{self.staged_commit}\n")
+            # Whatever the scorer prints, as it is imported or as it exits.
+            return "a line after\n"
         if "score" in command and self.written is not None:
             text = (
                 self.written
@@ -152,7 +155,12 @@ def test_with_cdm_the_pinned_image_runs_with_no_network_and_only_its_mounts(
     assert inspect == ["docker", "image", "inspect", "--format", "{{.Id}}", IMAGE]
     pinned = f"ghcr.io/zeng-weijun/omnidocbench-eval@{IMAGE_DIGEST}"
     assert pinned == IMAGE
-    assert stage[-2:] == ["stage", str(work / "code")]
+    assert stage[-4:] == [
+        "stage",
+        str(work / "code"),
+        "--output",
+        str(work / "commit.txt"),
+    ]
     assert run[:4] == ["docker", "run", "--rm", "--pull"]
     assert run[run.index("--pull") + 1] == "never"
     assert run[run.index("--network") + 1] == "none"
@@ -268,6 +276,21 @@ def test_the_image_is_given_only_the_pinned_scorers_code(tmp_path: Path) -> None
         scorer.score(tmp_path / "gt", tmp_path / "p", tmp_path / "work", 1)
 
     assert not any(command[:2] == ["docker", "run"] for command in commands.ran)
+
+
+def test_a_stage_that_wrote_no_commit_is_refused(tmp_path: Path) -> None:
+    def silent(
+        command: Sequence[str], environment: Mapping[str, str], log: Path
+    ) -> str:
+        return f"{COMMIT}\n"
+
+    # What an earlier scoring left is not taken for this one's answer.
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work" / "commit.txt").write_text(f"{COMMIT}\n")
+    scorer = ImageScorer(REPOSITORY, ENVIRON, silent, log=tmp_path / "docker.log")
+
+    with pytest.raises(ScoringError, match="scorer wrote no commit"):
+        scorer.score(tmp_path / "gt", tmp_path / "p", tmp_path / "work", 1)
 
 
 def test_a_path_docker_cannot_mount_is_refused(tmp_path: Path) -> None:

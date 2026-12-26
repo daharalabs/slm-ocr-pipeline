@@ -150,15 +150,22 @@ class EnvironmentScorer:
     def check(self, bench: Path, work: Path) -> None:
         if shutil.which("uv", path=self._environ.get("PATH")) is None:
             raise ScoringError("uv is not on PATH")
+        # A file, not the driver's output: the scorer prints as its process exits
+        # once a math test has started its browser.
+        output = work / "commit.txt"
+        output.unlink(missing_ok=True)
         try:
-            written = self._driver(["check", "--dir", str(bench)], work)
+            self._driver(["check", "--dir", str(bench), "--output", str(output)], work)
         except ScoringError as error:
             raise ScoringError(
                 f"the scorer cannot score this here, and its log says why; its "
                 f"math tests need the browser that `just bench-chromium` installs "
                 f"({error})"
             ) from error
-        commit = written.strip().rpartition("\n")[2]
+        try:
+            commit = output.read_text("utf-8").strip()
+        except OSError as error:
+            raise ScoringError(f"the scorer wrote no commit: {error}") from error
         if commit != COMMIT:
             raise ScoringError(
                 f"the installed scorer is of commit {commit}, not {COMMIT}, which "

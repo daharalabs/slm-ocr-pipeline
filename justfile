@@ -97,8 +97,9 @@ bench-envs:
     uv sync --project benchmarks/envs/olmocrbench --locked
     uv sync --project benchmarks/envs/glmocr --locked
 
-# A run on olmOCR-bench's own tests needs it, the fixtures do not; on Linux,
-# `playwright install-deps chromium` also installs its system libraries.
+# A run on olmOCR-bench's own tests needs it, as does the scorer's test that
+# adds a math test to the fixture; on Linux, `playwright install-deps chromium`
+# also installs its system libraries.
 # Download the browser that olmOCR-bench's math tests render equations in
 bench-chromium:
     uv run --project benchmarks/envs/olmocrbench --locked playwright install --only-shell chromium

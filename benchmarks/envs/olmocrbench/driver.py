@@ -4,7 +4,7 @@ It runs only inside the scorer's environment, the uv project it lies in. It
 imports nothing of the repository, and the repository imports nothing of the
 scorer.
 
-    driver.py check --dir DIR
+    driver.py check --dir DIR --output F
     driver.py score --dir DIR --candidate NAME --output F --seed N
 
 ``DIR`` holds what ``python -m olmocr.bench.benchmark --dir DIR`` takes: the
@@ -168,9 +168,12 @@ def has_math(directory: Path) -> bool:
 
 
 def check(arguments: argparse.Namespace) -> None:
-    """Say before anything is parsed whether this can be scored: print the
+    """Say before anything is parsed whether this can be scored: write the
     scorer's commit, and fail on a PDF the predictions cannot cover or on math
-    tests without the browser that renders them."""
+    tests without the browser that renders them.
+
+    The commit goes to a file: the scorer prints on the standard output as the
+    process exits, once it has started its browser."""
     directory: Path = arguments.dir
     reader: Any = importlib.import_module("pypdf").PdfReader
     for pdf in pdfs(directory):
@@ -182,7 +185,7 @@ def check(arguments: argparse.Namespace) -> None:
         render = _scorer("katex.render").render_equation("x", use_cache=False)
         if render.error:
             raise SystemExit(f"the browser cannot render an equation: {render.error}")
-    print(_commit())
+    arguments.output.write_text(f"{_commit()}\n", encoding="utf-8")
 
 
 def score(arguments: argparse.Namespace) -> None:
@@ -247,6 +250,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     commands = parser.add_subparsers(required=True)
     checked = commands.add_parser("check")
     checked.add_argument("--dir", type=Path, required=True)
+    checked.add_argument("--output", type=Path, required=True)
     checked.set_defaults(run=check)
     scored = commands.add_parser("score")
     scored.add_argument("--dir", type=Path, required=True)
