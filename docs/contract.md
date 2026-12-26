@@ -130,7 +130,7 @@ It works one job at a time, so with delays a job also waits behind those submitt
 
 ## The Modal target's application, locally
 
-The Modal **target** serves the contract from a Starlette application in [`targets/modal/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/targets/modal/src/slm_ocr_modal/target/), built in [milestone 6](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-06-modal-target.md). It runs here without Modal: `just serve-modal-local` keeps its jobs in this process's memory, and delivers each to a stand-in delivery, which parses nothing. A document is still checked, by the [checker](api.md#document-checks) that the API runs, in a process of its own and with the same caps, at most two at once. Each job is `queued` for one delay, then `running` for another, then ends with the outcome given at startup, with one of the [example results](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/contracts/examples/valid/).
+The Modal **target** serves the contract from a Starlette application in [`targets/modal/`](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/targets/modal/src/slm_ocr_modal/target/), built in [milestone 6](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/milestone-06-modal-target.md). It runs here without Modal: `just serve-modal-local` keeps its jobs in this process's memory, and delivers each to a stand-in delivery, which parses nothing. A document is still checked, by the [checker](api.md#document-checks) that the API runs, in a process of its own and with the same caps, at most two at once; like the API, the application [first checks a PDF built into it](api.md#the-check-at-startup) and does not start if that is not accepted. Each job is `queued` for one delay, then `running` for another, then ends with the outcome given at startup, with one of the [example results](https://github.com/daharalabs/slm-ocr-pipeline/tree/main/contracts/examples/valid/).
 
 With a terminal each:
 
@@ -157,6 +157,22 @@ The target's own settings are read from the environment, here as on Modal, and o
 | `SLM_OCR_TARGET_STOP_AT` | none | An RFC 3339 time with its zone, after which every submission is refused with 503 |
 
 CI's `contract-modal-local` job runs the suite for each outcome against it, with the delays above, and then [Schemathesis](#schemathesis) for each with none.
+
+### Where the Modal target differs from the API
+
+The contract permits what each of the two does, so the suite passes against both. These hold on Modal as here, as the application is the same.
+
+| | [The API](api.md#submitting-a-document) | The Modal target |
+| --- | --- | --- |
+| Headers of one part | at most 32 | at most 8; with more, 400 `missing_document` |
+| Length of one part header, a long file name's among them | no limit of its own | at most 4,224 bytes; over it, 400 `missing_document` |
+| Another part with no `name`, or no `Content-Disposition` | ignored | 400 `missing_document` |
+| Time for a body to arrive | `API_BODY_TIMEOUT`, and `API_BODY_IDLE_TIMEOUT` without any of it | no limit |
+| Submissions in progress at once | `API_MAX_SUBMISSIONS`, with 503 for one that waits too long | no turns |
+| A client that leaves while its document is checked | the checker is killed and nothing is written | the job is still written and spawned |
+| What the checker writes to standard error | goes to the API's | logged as its size, and the frames and exception class of its first traceback, with none of its text |
+
+The two header limits are python-multipart 0.0.37's defaults, which Starlette does not let its caller change.
 
 ## Schemathesis
 

@@ -110,6 +110,10 @@ _Avoid_: validator, parser, scanner
 A worker stand-in that moves a job through its life by the job store's layout, without parsing the document.
 _Avoid_: mock worker, fake worker, stub
 
+**Stand-in delivery**:
+A delivery on the Modal target that moves a job through its life itself, without calling a function or parsing the document.
+_Avoid_: mock delivery, fake delivery, stub
+
 **Session**:
 One run of an app on Modal by the launcher, from when it is asked to start until it is stopped.
 _Avoid_: job (one parse request), deployment
