@@ -32,15 +32,16 @@ def get(*arguments: str) -> Any:
 
 
 @contextmanager
-def sampling[T](read: Callable[[], T]) -> Generator[list[T]]:
-    """What ``read`` answers, every second while the block runs."""
+def sampling[T](read: Callable[[], T], every: float = 1) -> Generator[list[T]]:
+    """What ``read`` answers, every second while the block runs, or every
+    ``every`` seconds."""
     samples: list[T] = []
     stop = threading.Event()
 
     def sample() -> None:
         while not stop.is_set():
             samples.append(read())
-            stop.wait(1)
+            stop.wait(every)
 
     sampler = threading.Thread(target=sample)
     sampler.start()
@@ -251,6 +252,34 @@ def restart_counts() -> dict[str, int]:
     }
 
 
+@contextmanager
+def without_restarts(
+    read: Callable[[], Mapping[str, int]] = restart_counts, every: float = 1
+) -> Generator[dict[str, int]]:
+    """Fail if a container restarted by the end of the block. The counts are read
+    every ``every`` seconds while it runs, because a removed pod takes its count
+    with it. Yields the most restarts seen of each container, as they are read."""
+    seen: dict[str, int] = {}
+    unread: list[Exception] = []
+
+    def look() -> None:
+        try:
+            counts = read()
+        except Exception as error:
+            # Kept, or it would end the sampling thread without a word.
+            unread.append(error)
+            return
+        for name, n in counts.items():
+            seen[name] = max(n, seen.get(name, 0))
+
+    with sampling(look, every):
+        yield seen
+    look()
+    restarted = {name: n for name, n in seen.items() if n}
+    assert not restarted, f"containers restarted: {restarted}"
+    assert not unread, f"the restart counts could not be read: {unread[0]!r}"
+
+
 def is_ready(found: Any) -> bool:
     return any(
         c["type"] == "Ready" and c["status"] == "True"
@@ -372,12 +401,29 @@ def engine_client(pod_name: str) -> Generator[httpx.Client]:
         yield client
 
 
-def engine_waiting(engine: httpx.Client) -> float:
-    """The requests waiting at one engine, read from the pod itself."""
-    response = engine.get("/metrics")
-    assert response.status_code == 200, response.text
-    return sum(
-        float(line.rsplit(" ", 1)[1])
-        for line in response.text.splitlines()
-        if line.startswith("vllm:num_requests_waiting{")
+def engine_requests(engine: httpx.Client) -> tuple[float, float] | None:
+    """The requests waiting and running at one engine, read from the pod itself,
+    or ``None`` if it cannot be read, as once it is told to stop."""
+    try:
+        response = engine.get("/metrics")
+    except httpx.HTTPError:
+        return None
+    if response.status_code != 200:
+        return None
+    waiting, running = (
+        sum(
+            float(line.rsplit(" ", 1)[1])
+            for line in response.text.splitlines()
+            if line.startswith(f"vllm:num_requests_{state}{{")
+        )
+        for state in ("waiting", "running")
     )
+    return waiting, running
+
+
+def slow_engine(engine: httpx.Client, time_to_first_token: str) -> None:
+    """Delay the first token of the engine's later answers, by ``2s`` for
+    example, until its pod goes."""
+    latencies = {"time-to-first-token": time_to_first_token}
+    response = engine.post("/admin/config", json={"latencies": latencies})
+    assert response.status_code == 200, response.text
