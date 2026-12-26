@@ -48,7 +48,7 @@ def test_the_measurements_wait_for_the_decision() -> None:
 def test_the_job_is_required_and_the_tests_job_does_not_measure() -> None:
     jobs = _jobs()
     assert "kubernetes-measure" in jobs["ci-ok"]["needs"]
-    # ci-ok fails a skipped job, so this one has no condition of its own.
+    # ci-ok fails this job if it is skipped, so it has no condition of its own.
     assert "if" not in jobs["kubernetes-measure"]
     runs = [s.get("run") for s in jobs["kubernetes"]["steps"]]
     assert "just kind-test" in runs
@@ -125,8 +125,12 @@ def test_the_tests_jobs_two_shards_divide_the_tests_on_kind_between_them() -> No
     shards = {s["shard"]: s["select"] for s in job["strategy"]["matrix"]["include"]}
     scaling = shards["scaling"]
     # The one is all that the other is not, so that no test falls between them,
-    # and a new module's tests run in the first.
-    assert shards == {"workloads": f"not ({scaling})", "scaling": scaling}
+    # and a new module's tests run in the first; but the gateway's are in
+    # neither, having a job of their own.
+    assert shards == {
+        "workloads": f"not ({scaling}) and not test_kind_gateway",
+        "scaling": scaling,
+    }
     for module in scaling.split(" or "):
         assert (ROOT / "deploy" / "tests" / f"{module}.py").is_file(), module
     # Each shard reports though the other fails.
