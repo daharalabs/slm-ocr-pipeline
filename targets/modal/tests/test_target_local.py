@@ -27,6 +27,7 @@ import uvicorn
 from starlette.applications import Starlette
 
 from engine_server_support import Answer, Asked, engine_server
+from parse_program_support import EXAMPLE, answers_with_the_example, program
 from slm_ocr_contract.suite.checks import check_response
 from slm_ocr_contract.suite.documents import (
     MULTIPART,
@@ -37,7 +38,6 @@ from slm_ocr_contract.suite.documents import (
 from slm_ocr_modal.target import local
 from slm_ocr_modal.target.delivery import LocalDelivery
 
-_EXAMPLE = Path(__file__).parents[3] / "contracts/examples/valid/two-stage-pdf.json"
 _ENGINE_VARIABLES = ("SLM_OCR_ENGINE_URL", "SLM_OCR_MODEL", "SLM_OCR_PROFILE")
 
 On = Callable[[Starlette], None]
@@ -50,30 +50,6 @@ def logging_restored() -> Iterator[None]:
     handlers, level = root.handlers[:], root.level
     yield
     root.handlers[:], root.level = handlers, level
-
-
-def program(directory: Path, body: str) -> None:
-    """A parse program in ``directory``, which stands in for the installed one."""
-    path = directory / "slm-ocr-parse-job"
-    path.write_text(f"#!{sys.executable}\n{body}")
-    path.chmod(0o755)
-
-
-def answers_with_the_example(directory: Path) -> Path:
-    """A parse program that answers every job ``succeeded``, and writes the
-    environment it was given to the file whose path is returned."""
-    seen = directory / "environment.json"
-    program(
-        directory,
-        "import json, os, sys\n"
-        "sys.stdin.buffer.read()\n"
-        f"with open({str(seen)!r}, 'w') as file:\n"
-        "    json.dump(dict(os.environ), file)\n"
-        f"with open({str(_EXAMPLE)!r}) as file:\n"
-        "    result = json.load(file)\n"
-        'json.dump({"outcome": "succeeded", "result": result}, sys.stdout)\n',
-    )
-    return seen
 
 
 def never(number: int, request: Asked) -> Answer:
@@ -169,7 +145,7 @@ def test_a_document_is_parsed_by_the_parse_process(
     check_response(accepted, "post", "/v1/jobs")
     assert check_response(job, "get", "/v1/jobs/{job_id}")["status"] == "succeeded"
     assert check_response(result, "get", "/v1/jobs/{job_id}/result") == json.loads(
-        _EXAMPLE.read_text()
+        EXAMPLE.read_text()
     )
     environment = json.loads(seen.read_text())
     # The target's page limit is the parse's.

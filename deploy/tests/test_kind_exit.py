@@ -46,7 +46,7 @@ from kind_support import (
     IN,
     assert_no_program_was_refused,
     engine_client,
-    engine_waiting,
+    engine_requests,
     following,
     get,
     is_ready,
@@ -55,6 +55,7 @@ from kind_support import (
     pods,
     reset_refusals,
     sampling,
+    slow_engine,
     unfinished,
     wait_until,
     without_restarts,
@@ -178,18 +179,17 @@ def _answering_after(engine: httpx.Client, latency: str) -> Generator[None]:
     """The engine takes ``latency`` to answer while the block runs, set through
     its admin endpoint, so that no pod of it is replaced."""
 
-    def set_to(value: str) -> None:
-        response = engine.post(
-            "/admin/config", json={"latencies": {"time-to-first-token": value}}
-        )
-        assert response.status_code == 200, response.text
-
     before = engine.get("/admin/config").json()["latencies"]["time-to-first-token"]
-    set_to(latency)
+    slow_engine(engine, latency)
     try:
         yield
     finally:
-        set_to(before)
+        slow_engine(engine, before)
+
+
+def _has_requests_waiting(engine: httpx.Client) -> bool | None:
+    reading = engine_requests(engine)
+    return True if reading is not None and reading[0] > 0 else None
 
 
 def _at(value: str) -> datetime:
@@ -225,7 +225,7 @@ def test_a_worker_removed_by_a_scale_down_hands_its_job_to_the_one_left() -> Non
                 short_job = submit(client, two_pages())
                 wait_until(
                     "the shorter job's requests at the engine",
-                    lambda: engine_waiting(engine) > 0 or None,
+                    lambda: _has_requests_waiting(engine),
                     60,
                     0.2,
                 )
