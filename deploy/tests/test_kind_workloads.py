@@ -712,13 +712,16 @@ def test_an_engine_removed_with_a_deep_queue_drains_and_no_job_is_lost() -> None
     # A worker keeps fewer requests in flight than its job has, so it goes on
     # sending while the removed engine drains, over the connections that engine's
     # answers have just left idle. Each attempt has connections of its own, so only
-    # the two jobs running when the engine is removed can send to it: each is of 60
-    # requests, and at 1.6 answers a second neither runs out of them for about a
-    # minute (calculated). With 10 in flight each, at most 20 wait or run at the
-    # removed engine, which answers them in at most 25 s, inside its 30 s drain.
+    # the two jobs running when the engine is removed can send to it, and its queue
+    # stays deep only while they have requests left to send. Each is of 10 pages,
+    # the most the kind workers take (SLM_OCR_MAX_PAGES), so 50 requests: with 10
+    # in flight each and 1.6 answers a second between them, neither runs short for
+    # about 50 s (calculated), against the few seconds from choosing the engine to
+    # its SIGTERM, 5 of them its preStop. At most 20 requests then wait or run at
+    # the removed engine, which answers them in at most 25 s, inside its 30 s drain.
     environment = {
         "SLM_OCR_CONCURRENCY": "10",
-        # A result of these jobs is about 4.8 MiB, over the overlay's 2 MiB.
+        # A result of these jobs is about 4 MB, over the overlay's 2 MiB.
         "WORKER_MAX_RESULT_BYTES": str(8 * 1024 * 1024),
     }
     with _patched("worker", environment=environment):
@@ -737,23 +740,46 @@ def test_an_engine_removed_with_a_deep_queue_drains_and_no_job_is_lost() -> None
                 for forward in forwards.values():
                     # So that the drain takes many times the resends' own waits.
                     slow_engine(forward, "2500ms")
-                jobs = [submit(client, repeated_pages(6)) for _ in range(2)]
+                jobs = [submit(client, repeated_pages(5)) for _ in range(2)]
+                # The most read waiting at each engine, and the readings that
+                # failed, to say what was seen if no queue gets deep.
+                highest = dict.fromkeys(engines, 0.0)
+                unread = dict.fromkeys(engines, 0)
 
                 def deepest() -> str | None:
-                    queues = {n: engine_requests(f) for n, f in forwards.items()}
-                    waiting = {n: q[0] for n, q in queues.items() if q is not None}
+                    waiting: dict[str, float] = {}
+                    for name, forward in forwards.items():
+                        queue = engine_requests(forward)
+                        if queue is None:
+                            unread[name] += 1
+                            continue
+                        waiting[name] = queue[0]
+                        highest[name] = max(highest[name], queue[0])
                     if len(waiting) < 2 or min(waiting.values()) == 0:
                         return None
                     name = max(waiting, key=lambda n: waiting[n])
                     return name if waiting[name] >= 8 else None
 
-                removed = wait_until("a deep queue at one engine", deepest, 120, 0.5)
+                try:
+                    removed = wait_until("a deep queue", deepest, 120, 0.5)
+                except TimeoutError:
+                    records = [client.get(f"/v1/jobs/{job}").json() for job in jobs]
+                    pytest.fail(
+                        "precondition not reached: in 120 s neither engine had 8 "
+                        "requests waiting while the other had some. The most read "
+                        f"waiting at each: {highest}; readings that failed: {unread}. "
+                        f"The jobs: {records}"
+                    )
+                chosen = time.monotonic()
                 # The one with the deeper queue is the one to go.
                 cost = "controller.kubernetes.io/pod-deletion-cost=-1000"
                 kubectl("annotate", "pod", removed, IN, cost)
                 kubectl("scale", "deployment/engine", IN, "--replicas=1")
                 waiting, running = _queue_at_sigterm(forwards[removed], logs[removed])
-                print(f"told to stop with {waiting:g} waiting and {running:g} running")
+                print(
+                    f"told to stop with {waiting:g} waiting and {running:g} running, "
+                    f"{time.monotonic() - chosen:.0f} s after it was chosen"
+                )
                 wait_until(
                     "the removed engine to be gone", lambda: _is_gone(removed), 90
                 )
