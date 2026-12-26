@@ -183,7 +183,7 @@ def _running(*arguments: str) -> Generator[tuple[subprocess.Popen[str], Path]]:
 
 @contextmanager
 def port_forward(
-    resource: str, port: int, *, namespace: str = NAMESPACE, scheme: str = "http"
+    resource: str, port: int, namespace: str = NAMESPACE, *, scheme: str = "http"
 ) -> Generator[str]:
     """The base URL of a local port forwarded to ``port`` of ``resource``, as
     ``service/api`` or ``pod/api-…``."""

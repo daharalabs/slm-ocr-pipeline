@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from kind_jobs import run_contract_suite
+from render_support import require_kubectl
 from slm_kube import PLATFORM, gateway, manifests, pins, tools
 from slm_kube.manifests import Manifests
 
@@ -100,8 +101,9 @@ def test_only_v1_jobs_is_routed_to_the_api(overlay: Manifests) -> None:
 def test_the_routes_timeout_is_above_the_apis_time_after_the_last_byte(
     overlay: Manifests,
 ) -> None:
-    # 10 s for a turn, 5 s for a connection, 10 s for the check and 30 s for the
-    # job store's answer: 55 s at most.
+    # C132's figure, 55 s: 10 s for a turn, 5 s for a connection, 10 s for the
+    # check and 30 s for one of the job store's answers (docs/kubernetes.md says
+    # what it leaves out).
     assert gateway.api_time_after_the_last_byte(overlay) == 55
     assert gateway.route_timeout(overlay) == 90
     assert gateway.route_timeout_problem(overlay) is None
@@ -153,7 +155,8 @@ def test_the_gateway_names_its_proxies_settings(overlay: Manifests) -> None:
 
 @pytest.mark.parametrize(
     ("name", "replicas", "service"),
-    [("kind", 1, "ClusterIP"), ("production", 2, "LoadBalancer")],
+    # Production's is ClusterIP until 12.3 asks a key, then LoadBalancer.
+    [("kind", 1, "ClusterIP"), ("production", 2, "ClusterIP")],
 )
 def test_the_proxies_have_the_overlays_replicas_and_service(
     rendered: dict[str, Manifests], name: str, replicas: int, service: str
@@ -197,8 +200,7 @@ def test_every_image_of_the_gateway_is_pinned(overlay: Manifests) -> None:
 
 @pytest.fixture(scope="module")
 def installed() -> Manifests:
-    if tools.find_kubectl() is None:
-        pytest.skip("kubectl is not installed, so the manifests cannot be rendered")
+    require_kubectl()
     tools.fetch(
         pins.ENVOY_GATEWAY.url,
         pins.ENVOY_GATEWAY.sha256,
@@ -296,3 +298,17 @@ def test_a_jobs_selection_of_tests_does_not_reach_the_contract_suite(
     run_contract_suite("http://target.invalid", {"SSL_CERT_FILE": "ca.crt"})
     assert "PYTEST_ADDOPTS" not in given
     assert given["SSL_CERT_FILE"] == "ca.crt"
+
+
+@pytest.mark.parametrize(
+    ("required", "outcome"),
+    [("1", pytest.fail.Exception), ("", pytest.skip.Exception)],
+    ids=["required", "not-required"],
+)
+def test_without_kubectl_a_render_test_fails_where_it_is_required(
+    monkeypatch: pytest.MonkeyPatch, required: str, outcome: type[BaseException]
+) -> None:
+    monkeypatch.setattr(tools, "find_kubectl", lambda: None)
+    monkeypatch.setenv("SLM_OCR_REQUIRE_KUBECTL", required)
+    with pytest.raises(outcome):
+        require_kubectl()
