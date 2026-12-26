@@ -1,69 +1,102 @@
 """Serve the Modal target's application here: ``just serve-modal-local``.
 
-The store is in this process's memory and the delivery is the stand-in, so no
-document is parsed and nothing of Modal is used. The target's settings are read
-from the environment, as on Modal.
+The store is in this process's memory, and the delivery runs the body of
+``parse`` in this process, so a document is parsed as on Modal, with the
+simulator (``just sim``) as the engine, and nothing of Modal is used (C180). The
+target's and the parse's settings are read from the environment, as on Modal.
 """
 
 import argparse
-import math
 import os
-from pathlib import Path
+import signal
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
+from datetime import datetime
+from types import FrameType
 
 import uvicorn
 
+from slm_ocr.pipeline.settings import SettingsError as ParseSettingsError
+from slm_ocr_modal.target.delivery import LocalDelivery
 from slm_ocr_modal.target.http import create_app
-from slm_ocr_modal.target.jobs import JobStatus
+from slm_ocr_modal.target.parse import Limits, parse_body, parse_settings
 from slm_ocr_modal.target.settings import Settings, SettingsError
-from slm_ocr_modal.target.standin import Outcome, StandInDelivery
 from slm_ocr_modal.target.store import MemoryDictionary, Store
 from slm_ocr_worker import logs
+from slm_ocr_worker.config import ConfigError
 
-# The results a job that has one is given, from the contract's examples, which
-# are in the checkout: this module is run from one.
-_EXAMPLES = Path(__file__).resolve().parents[5] / "contracts" / "examples" / "valid"
-_RESULTS = {
-    JobStatus.SUCCEEDED: "two-stage-pdf.json",
-    JobStatus.PARTIAL: "partial-with-failed-elements.json",
+# The engine where none is named: the simulator of ``just sim``, as for
+# ``just worker``.
+_SIMULATOR = {
+    "SLM_OCR_ENGINE_URL": "http://127.0.0.1:18000",
+    "SLM_OCR_MODEL": "test/recogniser",
+    "SLM_OCR_PROFILE": "glm-ocr",
 }
-_OUTCOMES: dict[str, Outcome] = {
-    "succeeded": JobStatus.SUCCEEDED,
-    "partial": JobStatus.PARTIAL,
-    "failed": JobStatus.FAILED,
-}
+# Besides Ctrl-C, what asks the server to stop: ``kill``, a supervisor, and a
+# closed terminal (SIGHUP, which Windows lacks).
+_STOP_SIGNALS = tuple(
+    each for each in signal.Signals if each.name in ("SIGTERM", "SIGHUP")
+)
 
 
-def _seconds(text: str) -> float:
-    value = float(text)
-    if not math.isfinite(value) or value < 0:
-        raise argparse.ArgumentTypeError(f"not a number of seconds from 0: {text!r}")
-    return value
+def local_delivery(
+    environ: Mapping[str, str],
+    store: Store,
+    *,
+    stop_at: datetime | None = None,
+    limits: Limits | None = None,
+) -> LocalDelivery:
+    """The local delivery of the body of ``parse``, in the environment
+    ``environ``, whose engine is the simulator. A setting that cannot be used
+    raises here."""
+    parse_settings(environ, simulator=True)
+
+    async def run(job_id: str) -> None:
+        async with parse_body(
+            environ, store, simulator=True, stop_at=stop_at, limits=limits
+        ) as body:
+            await body.run(job_id)
+
+    return LocalDelivery(run)
+
+
+def _stop(number: int, frame: FrameType | None) -> None:
+    raise SystemExit(128 + number)
+
+
+@contextmanager
+def _closing(delivery: LocalDelivery) -> Generator[None]:
+    """Close ``delivery`` however the server stops, which ends its parse
+    processes: each has a process group of its own, and would outlive the server.
+
+    uvicorn shuts down on SIGTERM and then raises the signal again, which by
+    default ends the process where it is, with no block left. Here it raises
+    ``SystemExit`` instead.
+    """
+    # One that is ignored, as SIGHUP is under ``nohup``, stays ignored.
+    before = {
+        each: signal.signal(each, _stop)
+        for each in _STOP_SIGNALS
+        if signal.getsignal(each) is not signal.SIG_IGN
+    }
+    try:
+        yield
+    finally:
+        # Closing is not cut short by a second signal.
+        before.setdefault(signal.SIGINT, signal.getsignal(signal.SIGINT))
+        for each in before:
+            signal.signal(each, signal.SIG_IGN)
+        try:
+            delivery.close()
+        finally:
+            for each, handler in before.items():
+                signal.signal(each, handler)
 
 
 def main(arguments: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=18040)
-    parser.add_argument(
-        "--outcome",
-        choices=list(_OUTCOMES),
-        default="succeeded",
-        help="how every job ends (default: %(default)s)",
-    )
-    parser.add_argument(
-        "--delay-before-running",
-        type=_seconds,
-        default=0.0,
-        metavar="SECONDS",
-        help="how long a job is queued (default: %(default)s)",
-    )
-    parser.add_argument(
-        "--delay-before-end",
-        type=_seconds,
-        default=0.0,
-        metavar="SECONDS",
-        help="how long a job is then running (default: %(default)s)",
-    )
     options = parser.parse_args(arguments)
     try:
         settings = Settings.from_env(os.environ)
@@ -72,24 +105,26 @@ def main(arguments: list[str] | None = None) -> None:
 
     logs.configure()
     store = Store(MemoryDictionary())
-    delivery = StandInDelivery(
-        store,
-        results={
-            status: (_EXAMPLES / file).read_bytes() for status, file in _RESULTS.items()
-        },
-        outcome=_OUTCOMES[options.outcome],
-        delay_before_running=options.delay_before_running,
-        delay_before_end=options.delay_before_end,
-    )
-    uvicorn.run(
-        create_app(store, delivery, settings),
-        host=options.host,
-        port=options.port,
-        # The server's own lines go through the logs as they are configured, and
-        # none of a request's line.
-        log_config=None,
-        access_log=False,
-    )
+    environ = dict(os.environ)
+    environ |= {
+        name: value for name, value in _SIMULATOR.items() if not environ.get(name)
+    }
+    # One page limit: what the application accepts, the parse reads.
+    environ["SLM_OCR_MAX_PAGES"] = str(settings.page_limit)
+    try:
+        delivery = local_delivery(environ, store, stop_at=settings.stop_at)
+    except (ParseSettingsError, ConfigError) as error:
+        parser.error(str(error))
+    with _closing(delivery):
+        uvicorn.run(
+            create_app(store, delivery, settings),
+            host=options.host,
+            port=options.port,
+            # The server's own lines go through the logs as they are configured,
+            # and none of a request's line.
+            log_config=None,
+            access_log=False,
+        )
 
 
 if __name__ == "__main__":

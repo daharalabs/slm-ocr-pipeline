@@ -13,8 +13,9 @@ import pytest
 
 from engine_server_support import Answer, Asked, engine_server
 from slm_ocr.pipeline.settings import SettingsError
+from slm_ocr_modal.target.delivery import LocalDelivery
 from slm_ocr_modal.target.jobs import JobStatus
-from slm_ocr_modal.target.local_delivery import LocalDelivery, local_delivery
+from slm_ocr_modal.target.local import local_delivery
 from slm_ocr_modal.target.parse import Limits
 from slm_ocr_modal.target.store import MemoryDictionary, Store
 
