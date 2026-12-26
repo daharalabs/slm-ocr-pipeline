@@ -145,7 +145,7 @@ def test_every_running_pod_runs_the_digest_its_manifest_names() -> None:
             assert found.endswith(f"@{digest}"), (namespace, image, found)
             checked.add(container["name"])
     # The job store, the engine, KEDA's three, the operator, Prometheus and its
-    # reloaders.
+    # reloaders, and Grafana.
     assert {
         "valkey",
         "engine",
@@ -156,6 +156,7 @@ def test_every_running_pod_runs_the_digest_its_manifest_names() -> None:
         "prometheus",
         "config-reloader",
         "init-config-reloader",
+        "grafana",
     } <= checked
 
 

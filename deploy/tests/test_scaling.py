@@ -31,6 +31,10 @@ def spec(overlay: Manifests, name: str) -> dict[str, Any]:
     return scaled_object(overlay, name)["spec"]
 
 
+def triggers(overlay: Manifests, name: str) -> dict[str, dict[str, Any]]:
+    return {t["name"]: t for t in spec(overlay, name)["triggers"]}
+
+
 def environment(overlay: Manifests, name: str) -> dict[str, str]:
     [container] = overlay.one("Deployment", name)["spec"]["template"]["spec"][
         "containers"
@@ -48,9 +52,8 @@ def test_each_is_scaled_from_zero(overlay: Manifests, name: str) -> None:
 def test_each_scaler_reads_the_job_streams_length(
     overlay: Manifests, name: str
 ) -> None:
-    [trigger] = spec(overlay, name)["triggers"]
+    trigger = triggers(overlay, name)["jobs"]
     assert trigger["type"] == "redis-streams"
-    assert trigger["name"] == "jobs"
     metadata = trigger["metadata"]
     # With no consumer group, KEDA reads XLEN, its streamLength mode.
     assert "consumerGroup" not in metadata
@@ -69,8 +72,12 @@ def test_the_scalers_sign_in_as_the_user_keda(overlay: Manifests) -> None:
     ]
 
 
+def test_the_worker_scales_on_the_job_stream_alone(overlay: Manifests) -> None:
+    assert list(triggers(overlay, "worker")) == ["jobs"]
+
+
 def test_the_workers_target_is_the_jobs_one_takes_at_once(overlay: Manifests) -> None:
-    [trigger] = spec(overlay, "worker")["triggers"]
+    trigger = triggers(overlay, "worker")["jobs"]
     slots = environment(overlay, "worker").get("WORKER_MAX_JOBS", "1")
     assert trigger["metadata"]["streamLength"] == slots
 
@@ -95,9 +102,46 @@ def test_the_engines_maximum_is_the_gpus_of_the_overlays_cluster(
     assert spec(rendered[name], "engine")["maxReplicaCount"] == gpus
 
 
-def test_any_unfinished_job_asks_for_one_engine(overlay: Manifests) -> None:
+def max_num_seqs(overlay: Manifests) -> int:
+    """The requests one engine takes at once, as its arguments say."""
+    [container] = overlay.one("Deployment", "engine")["spec"]["template"]["spec"][
+        "containers"
+    ]
+    [value] = [
+        argument.removeprefix("--max-num-seqs=")
+        for argument in container["args"]
+        if argument.startswith("--max-num-seqs=")
+    ]
+    return int(value)
+
+
+def test_an_unfinished_job_asks_for_an_engine_and_a_queue_for_more(
+    overlay: Manifests,
+) -> None:
+    # Q of C101 is the engine's own max-num-seqs: one more engine for each batch
+    # of requests that it would take at once and has not.
+    q = max_num_seqs(overlay)
     modifiers = spec(overlay, "engine")["advanced"]["scalingModifiers"]
-    assert modifiers == {"formula": "(jobs ?? 1) > 0 ? 1 : 0", "target": "1"}
+    assert modifiers == {
+        "formula": f"(jobs ?? 1) > 0 ? 1 + ceil((queue ?? 0) / {q}) : 0",
+        "target": "1",
+    }
+
+
+def test_the_queue_is_read_from_prometheus(overlay: Manifests) -> None:
+    trigger = triggers(overlay, "engine")["queue"]
+    assert trigger["type"] == "prometheus"
+    metadata = trigger["metadata"]
+    # Every engine of this namespace, and none of another stack's.
+    namespace = scaled_object(overlay, "engine")["metadata"]["namespace"]
+    assert metadata["query"] == (
+        f'sum(vllm:num_requests_waiting{{namespace="{namespace}"}})'
+    )
+    # No series, as with no engine, reads 0 and is no error.
+    assert metadata["ignoreNullValues"] == "true"
+    assert metadata["serverAddress"] == (
+        "http://prometheus-operated.monitoring.svc.cluster.local:9090"
+    )
 
 
 @pytest.mark.parametrize(

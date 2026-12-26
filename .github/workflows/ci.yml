@@ -8,8 +8,9 @@
 # implementation in one, against the Rust API with the worker in another, and
 # against the Modal target's application, run here without Modal, in a third.
 # One job builds the API's and the worker's images and checks them
-# (`just images`, `just test-images`), and the last puts the stack on a kind
-# cluster. `ci-ok` stands for every job in this workflow, so it is the one
+# (`just images`, `just test-images`), one puts the stack on a kind cluster, and
+# the last measures the job store on a kind cluster of its own, when what it
+# measures changed. `ci-ok` stands for every job in this workflow, so it is the one
 # check from this workflow that branch protection needs.
 #
 # Third-party actions are pinned to a commit SHA, with the release tag in a
@@ -972,20 +973,29 @@ jobs:
   # cluster and its platform, the kind overlay, the tests on it and, when they
   # have something new to say, the measurements of its job store. Nothing leaves
   # the runner.
+  # The tests on kind, in two jobs side by side, each on a cluster of its own:
+  # the scaling and the scraping in one, everything else in the other.
   kubernetes:
+    name: kubernetes (${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    # Nearly twice what the job took on this runner with the measurements, 24 min
-    # 50 s, 6 min 52 s of it measuring (pull request #193).
-    timeout-minutes: 45
+    # About twice what each takes on this runner (docs/kubernetes.md, "In CI").
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: workloads
+            select: not (test_kind_scaling or test_kind_monitoring)
+          - shard: scaling
+            select: test_kind_scaling or test_kind_monitoring
     env:
-      # List every test, and show what the passing ones print.
-      PYTEST_ADDOPTS: --verbose -rP
+      # List every test, show what the passing ones print, and run this shard's.
+      PYTEST_ADDOPTS: >-
+        --verbose -rP -k "${{ matrix.select }}"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # And the commit before, to see what changed.
-          fetch-depth: 2
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -1036,12 +1046,42 @@ jobs:
       - name: just kind-test
         run: just kind-test
 
-      # The measurements take most of this job's time and their figures are
-      # recorded in docs/kubernetes.md, so they run only on demand, or when the
-      # job store's configuration or the code that measures it changes. The
-      # commit checked out is a pull request's merge into its base, or main's
-      # new commit, so its first parent is what the change is compared with. A
-      # comparison that fails measures.
+      - name: Show the cluster's pods, events and logs
+        if: failure()
+        run: |
+          export KUBECONFIG="$HOME/.cache/slm-ocr/kind/slm-ocr.kubeconfig"
+          kubectl="$(ls "$HOME"/.cache/slm-ocr/tools/kubectl-*)"
+          "$kubectl" get nodes -o wide
+          "$kubectl" get pods --all-namespaces -o wide
+          "$kubectl" get scaledobjects,hpa --namespace slm-ocr -o wide
+          "$kubectl" describe scaledobjects --namespace slm-ocr
+          "$kubectl" get servicemonitors,podmonitors --all-namespaces
+          "$kubectl" get events --all-namespaces --sort-by=.lastTimestamp
+          for pod in $("$kubectl" get pods --all-namespaces \
+            -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {end}'); do
+            echo "== $pod"
+            "$kubectl" logs --namespace "${pod%/*}" "${pod#*/}" \
+              --all-containers --tail=50 || true
+          done
+
+  # The measurements take minutes and their figures are recorded in
+  # docs/kubernetes.md, so they run only on demand, or when the job store's
+  # configuration or the code that measures it changes, on a cluster of their
+  # own, since they empty the job store and stop the workers. The job always
+  # runs, as ci-ok requires: with nothing to measure it ends once it has decided.
+  kubernetes-measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # And the commit before, to see what changed.
+          fetch-depth: 2
+
+      # The commit checked out is a pull request's merge into its base, or
+      # main's new commit, so its first parent is what the change is compared
+      # with. A comparison that fails measures.
       - name: Decide whether to measure the job store
         id: measure
         env:
@@ -1063,12 +1103,67 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.measure.outputs.run == 'true'
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        if: steps.measure.outputs.run == 'true'
+        with:
+          tool: just@1.59.0
+
+      - name: Install the locked environment
+        if: steps.measure.outputs.run == 'true'
+        run: uv sync --locked
+
+      # The pinned kind and kubectl are downloaded and checked here.
+      - name: just kind-up
+        if: steps.measure.outputs.run == 'true'
+        run: just kind-up
+
+      # The images are built here, from the layer cache in GitHub's Actions cache,
+      # which only an action is given. `just kind-deploy` then builds them again
+      # from this builder's own cache and loads them into the cluster. Only main
+      # saves the cache, in the `images` job, so a pull request's own layers are
+      # built here once more. The builder is pinned as in the `images` job.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.measure.outputs.run == 'true'
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+
+      - name: Name the images after the commit
+        if: steps.measure.outputs.run == 'true'
+        run: echo "IMAGE_TAG=$(uv run --locked python scripts/images.py tag)" >> "$GITHUB_ENV"
+
+      - name: Build the images, as just images does
+        if: steps.measure.outputs.run == 'true'
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          IMAGE_GHA_CACHE: "1"
+          # No build record to export or upload.
+          DOCKER_BUILD_SUMMARY: "false"
+        with:
+          source: .
+          files: docker-bake.hcl
+          set: "*.platform=linux/amd64"
+
+      - name: just kind-secrets
+        if: steps.measure.outputs.run == 'true'
+        run: just kind-secrets
+
+      - name: just kind-deploy
+        if: steps.measure.outputs.run == 'true'
+        run: just kind-deploy
+
       - name: just kind-measure
         if: steps.measure.outputs.run == 'true'
         run: just kind-measure
 
       - name: Show the cluster's pods, events and logs
-        if: failure()
+        if: failure() && steps.measure.outputs.run == 'true'
         run: |
           export KUBECONFIG="$HOME/.cache/slm-ocr/kind/slm-ocr.kubeconfig"
           kubectl="$(ls "$HOME"/.cache/slm-ocr/tools/kubectl-*)"
@@ -1076,6 +1171,7 @@ jobs:
           "$kubectl" get pods --all-namespaces -o wide
           "$kubectl" get scaledobjects,hpa --namespace slm-ocr -o wide
           "$kubectl" describe scaledobjects --namespace slm-ocr
+          "$kubectl" get servicemonitors,podmonitors --all-namespaces
           "$kubectl" get events --all-namespaces --sort-by=.lastTimestamp
           for pod in $("$kubectl" get pods --all-namespaces \
             -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {end}'); do
@@ -1099,6 +1195,7 @@ jobs:
       - contract-modal-local
       - images
       - kubernetes
+      - kubernetes-measure
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

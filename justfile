@@ -170,6 +170,10 @@ kind-test $SLM_OCR_REQUIRE_KIND="1":
 kind-measure:
     uv run --locked --directory deploy python -m slm_kube measure
 
+# Write the Grafana dashboards of deploy/dashboards/ from their source
+dashboards:
+    uv run --locked --directory deploy python -m slm_kube dashboards
+
 # Delete the kind cluster; with --all, the local registry and the network too
 kind-down *options:
     uv run --locked --directory deploy python -m slm_kube down {{options}}
