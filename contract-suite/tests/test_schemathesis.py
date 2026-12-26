@@ -38,7 +38,10 @@ def failing_target() -> Generator[tuple[str, list[Message]]]:
             self.answer()
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Recorder) as server:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        serving = threading.Thread(
+            target=server.serve_forever, args=(0.01,), daemon=True
+        )
+        serving.start()
         try:
             yield f"http://127.0.0.1:{server.server_port}", seen
         finally:

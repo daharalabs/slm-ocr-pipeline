@@ -170,7 +170,10 @@ def recording_target(answer: str) -> Generator[tuple[str, list[Message]]]:
                 self.send_error(403)
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Recorder) as server:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        serving = threading.Thread(
+            target=server.serve_forever, args=(0.01,), daemon=True
+        )
+        serving.start()
         try:
             yield f"http://127.0.0.1:{server.server_port}", seen
         finally:
@@ -228,18 +231,14 @@ def test_a_variable_that_cannot_be_read_is_refused_without_its_value(
 
 
 @pytest.mark.parametrize("answer", ["403", "echo", "drop", "broken-send"])
-@pytest.mark.parametrize(
-    "output", [[], ["--tb=long", "--showlocals", "-vv"]], ids=["plain", "verbose"]
-)
-def test_a_run_that_fails_prints_no_header_s_value(
-    answer: str, output: list[str]
-) -> None:
+def test_a_run_that_fails_prints_no_header_s_value(answer: str) -> None:
     plugin = ["-p", "breaks_on_send"] if answer == "broken-send" else []
     with recording_target(answer) as (url, _):
         finished = run_suite(
             "--base-url",
             url,
-            *output,
+            # All that pytest can be asked to print.
+            *("--tb=long", "--showlocals", "-vv"),
             *plugin,
             "--header",
             f"Option-Token: {PLANTED_ID}",

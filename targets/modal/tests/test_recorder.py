@@ -153,6 +153,11 @@ class Target:
     started: bool = True
 
 
+def serve(server: ThreadingHTTPServer) -> None:
+    """Serve on a thread, which stops as soon as it is asked to."""
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+
+
 @contextmanager
 def target(**settings: Any) -> Generator[Target]:
     fake = Target(**settings)
@@ -207,7 +212,7 @@ def target(**settings: Any) -> Generator[Target]:
             pass
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        serve(server)
         fake.url = f"http://127.0.0.1:{server.server_port}"
         try:
             yield fake
@@ -727,18 +732,6 @@ def test_modal_counts_nothing_of_an_app_it_cannot_count_in_full(app: Any) -> Non
         containers.running()
 
 
-def test_modal_s_own_lookup_fails_offline_and_the_run_is_refused(
-    repository: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    # The real client, with no profile and a server at a closed port (conftest).
-    with target() as fake:
-        code = recorder.main([fake.url, *FACTS], repository=repository)
-
-    assert code == 1
-    assert "containers could not be counted" in capsys.readouterr().err
-    assert fake.asked == []
-
-
 def test_an_app_that_cannot_be_counted_is_refused(
     repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -769,9 +762,37 @@ def test_the_dict_s_container_points_are_read_by_their_names() -> None:
     assert named == ["a-timeline"]
 
 
-def test_modal_s_own_dict_fails_offline() -> None:
-    with pytest.raises(modal.exception.Error):
-        recorder.modal_dict_timeline("a-timeline")()
+# Modal's own client, called as the adapters call it: with no profile and a
+# server at a closed port (conftest), so it gets as far as the network would.
+_OFFLINE = """
+import modal
+from slm_ocr_modal.target import recorder
+
+for call in (
+    recorder.ModalContainers("slm-ocr-target").running,
+    recorder.modal_dict_timeline("a-timeline"),
+):
+    try:
+        call()
+    except modal.exception.Error as error:
+        print(type(error).__name__)
+"""
+
+
+def test_modal_s_own_calls_fail_offline_as_the_recorder_makes_them() -> None:
+    # In a process of its own. The client starts a thread, which in this process
+    # would be traced for coverage and stay so: a `no_cover` test run later would
+    # then be as slow as a traced one, as CPython instruments the code of every
+    # thread while one has a tracer.
+    finished = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", _OFFLINE],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+    assert finished.stdout.split() == ["AuthError", "AuthError"], finished.stderr
 
 
 def test_it_says_what_to_give_it(capsys: pytest.CaptureFixture[str]) -> None:
