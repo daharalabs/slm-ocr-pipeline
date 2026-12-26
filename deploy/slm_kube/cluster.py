@@ -16,6 +16,7 @@ from slm_kube import (
     NAMESPACE,
     OVERLAYS,
     PLATFORM,
+    SCALED,
     kind_secrets,
     manifests,
     project_images,
@@ -343,6 +344,10 @@ def deploy() -> None:
         "deployment/worker",
     ):
         kubectl("rollout", "status", workload, IN, "--timeout=300s")
+    # Ready once KEDA has read the job store and made its autoscalers. On an idle
+    # cluster it then takes the worker and the engine to none.
+    scaled = [f"scaledobject/{name}" for name in SCALED]
+    kubectl("wait", *scaled, IN, "--for=condition=Ready", "--timeout=120s")
     _step("the stack is ready", step)
 
 

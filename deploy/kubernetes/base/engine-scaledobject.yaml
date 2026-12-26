@@ -1,0 +1,36 @@
+# KEDA wakes the engine from zero on the job stream (C101). The overlays set the
+# maximum, the polling and the cool-down, and put their namespace in the address.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: engine
+spec:
+  scaleTargetRef:
+    name: engine
+  minReplicaCount: 0
+  advanced:
+    scalingModifiers:
+      # One engine while any job is unfinished, however many are: XLEN can pass
+      # the API's limit by the submissions in progress, so a plain target would
+      # ask for two. `?? 1` covers a read that fails on a scaler already built:
+      # after the fallback, jobs is nil and one engine is asked for.
+      formula: "(jobs ?? 1) > 0 ? 1 : 0"
+      target: "1"
+  # After three failures a trigger is nil to the formula, instead of an error
+  # that would hold the ScaledObject; until then the replicas stay as they are.
+  # With the store down KEDA cannot build the scaler: the formula is not
+  # evaluated, this never engages and the replicas stay. KEDA builds a
+  # ScaledObject's scalers all or none, so no other trigger is read then either.
+  fallback:
+    failureThreshold: 3
+    replicas: 1
+    behavior: scalingModifiers
+  triggers:
+    - type: redis-streams
+      name: jobs
+      metadata:
+        address: valkey.namespace.svc.cluster.local:6379
+        stream: slm-ocr:jobs
+        streamLength: "1"
+      authenticationRef:
+        name: keda-redis
