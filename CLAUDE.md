@@ -2,9 +2,9 @@
 
 A self-hosted service that turns documents into Markdown and structured elements with small open-weight models. It re-implements a public reference course from scratch and re-measures every claim the reference makes.
 
-## A session has one role: implement, review, or fix
+## A session has one role: implement and fix, or review
 
-Say which role you are in before you start. The three never share a session.
+Say which role you are in before you start. The session that implemented a task may also fix its review comments (agreed by the owner on 2026-12-26), since it already knows the change. Review always gets a session of its own, which never implements or fixes, so the diff is read cold.
 
 ### Implement
 
@@ -12,7 +12,7 @@ Say which role you are in before you start. The three never share a session.
 2. **Branch** from an up-to-date `main` as `<type>/<issue>-<slug>`.
 3. **Build it test-first.** Finished when every acceptance criterion is backed by a test or by evidence you captured, and `just check` and `just hooks` pass.
 4. **Open the pull request.** The title is a Conventional Commit; it becomes the squash commit. The body says what changed, why, how each acceptance criterion was verified, and `Closes #N`. Finished when CI is green.
-5. **Stop.** The owner merges after review.
+5. **Stop**, until a review is posted; then fix (below). The owner merges after review.
 
 ### Review
 
@@ -20,7 +20,7 @@ Read the diff cold, against the task's acceptance criteria and `plans/01-decisio
 
 ### Fix
 
-Answer every review comment: change the code and reply with what changed, or reply with why not. Finished when every comment has an answer and CI is green. The owner resolves each conversation once its answer is accepted, before merging; `main` refuses a merge while any is open.
+Done by the implementing session or a new one, never by the reviewer. Answer every review comment: change the code and reply with what changed, or reply with why not. Finished when every comment has an answer and CI is green. The owner resolves each conversation once its answer is accepted, before merging; `main` refuses a merge while any is open.
 
 ## Rules
 
