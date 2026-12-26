@@ -5,6 +5,7 @@ handle. Nothing here contacts Modal."""
 import asyncio
 import json
 import logging
+import os
 import pickle
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -16,11 +17,17 @@ import httpx
 import modal
 import pytest
 
+from asgi_support import send
 from delivery_support import Call, Parse
 from fake_dict import FakeDict
 from parse_program_support import answers_with_the_example
 from slm_ocr.engine import EngineClient
-from slm_ocr_contract.suite.documents import fixture
+from slm_ocr_contract.suite.documents import (
+    MULTIPART,
+    document_part,
+    fixture,
+    multipart,
+)
 from slm_ocr_modal.apps.target import Options
 from slm_ocr_modal.target import functions
 from slm_ocr_modal.target.delivery import ParseCallError
@@ -110,7 +117,7 @@ def ready(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return asked
 
 
-@pytest.mark.skipif(not hasattr(__import__("os"), "killpg"), reason="needs POSIX")
+@pytest.mark.skipif(not hasattr(os, "killpg"), reason="needs POSIX")
 @pytest.mark.parametrize(
     ("engine", "model"),
     [("vllm-glm-ocr", "zai-org/GLM-OCR"), ("simulator", "test/recogniser")],
@@ -194,6 +201,55 @@ def test_the_api_serves_the_jobs_of_the_session_s_dict(
     assert parse.spawned == [job_id]
     assert f"job:{job_id}" in dictionary.values
     assert logs.getvalue()
+
+
+# The session's deadline (C181), which each body has to give on: an app whose
+# launcher died must take no document and parse none past it.
+
+PASSED = {"SLM_OCR_TARGET_STOP_AT": "2000-01-01T00:00:00+00:00"}
+
+
+def test_past_the_session_s_deadline_the_api_takes_no_document(
+    dictionary: FakeDict, logs: StringIO
+) -> None:
+    parse = Parse()
+    app = functions.api_app(environment() | PASSED, parse=parse)
+
+    response = send(
+        app,
+        "POST",
+        "/v1/jobs",
+        multipart(document_part(DOCUMENT)),
+        {"content-type": MULTIPART},
+    )
+
+    assert response.status_code == 503, response.text
+    assert response.json()["code"] == "service_unavailable"
+    assert dictionary.values == {}
+    assert parse.spawned == []
+
+
+@pytest.mark.skipif(not hasattr(os, "killpg"), reason="needs POSIX")
+def test_past_the_session_s_deadline_a_queued_job_fails_unparsed(
+    dictionary: FakeDict,
+    parse_program: Path,
+    logs: StringIO,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ready(monkeypatch)
+    store = queued(dictionary, datetime.now(UTC))
+    environ = environment(PATH=str(parse_program.parent)) | PASSED
+
+    asyncio.run(functions.parse_job(JOB, environ, engine_url=engine_url))
+
+    record = store.read(JOB)
+    assert record is not None
+    assert record.status is JobStatus.FAILED
+    assert record.error is not None
+    assert record.error.message == ("The service was stopped before the job finished.")
+    assert record.attempts == 0
+    # What the program writes when it runs.
+    assert not parse_program.exists()
 
 
 def test_the_api_sweeps_when_it_starts(dictionary: FakeDict, logs: StringIO) -> None:

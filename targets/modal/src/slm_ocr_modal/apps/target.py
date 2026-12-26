@@ -147,6 +147,8 @@ class Options:
                 f"{ENGINE_VARIABLE}: the app is built with "
                 f"{' or '.join(ENGINE_CHOICES)}"
             )
+        if self.stop_at.utcoffset() is None:
+            raise SettingsError(f"{STOP_AT_VARIABLE}: not a time with a zone")
         if self.engine == SIMULATOR:
             return
         for variable, value in (

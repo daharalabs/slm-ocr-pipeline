@@ -241,6 +241,14 @@ def test_the_real_engine_takes_no_test_setting(
         options("vllm-glm-ocr", **changes)
 
 
+@pytest.mark.parametrize("engine_name", EVERY)
+def test_a_deadline_without_a_time_zone_is_refused(engine_name: str) -> None:
+    """A container reads it from text, and refuses one without a zone, so the app
+    must not be built with one."""
+    with pytest.raises(SettingsError, match="SLM_OCR_TARGET_STOP_AT"):
+        options(engine_name, stop_at=STOP_AT.replace(tzinfo=None))
+
+
 def test_an_engine_that_the_app_is_not_built_for_is_refused() -> None:
     with pytest.raises(SettingsError, match="SLM_OCR_TARGET_ENGINE"):
         options("sglang-glm-ocr")

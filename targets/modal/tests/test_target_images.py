@@ -1,6 +1,6 @@
 """The Modal target's two images (C189): every step of them generated offline,
 and what the project installs into them. CI builds them with Docker from the same
-steps (``deploy/tests/test_modal_images.py``). Nothing here contacts Modal."""
+steps (``test_modal_images.py``). Nothing here contacts Modal."""
 
 import re
 import zipfile
@@ -98,6 +98,8 @@ def test_the_simulator_s_image_holds_its_program_and_its_config(
     )
     assert copied == ["/etc/simulator/config.yaml"]
     assert not any("pip install" in command for command in every)
+    # No uv, as NOTICE says of this image.
+    assert not any("ghcr.io/astral-sh/uv" in command for command in every)
 
 
 def test_the_build_context_holds_what_each_step_copies(
@@ -208,7 +210,7 @@ def test_both_images_are_built_with_docker_from_their_steps(
 
 
 # What NOTICE says of the simulator's program. CI checks the list against the
-# program in the built image (``deploy/tests/test_modal_images.py``).
+# program in the built image (``test_modal_images.py``).
 
 # The licences the project's rule allows in an image of its own (ADR 0005):
 # permissive ones, and MPL-2.0 for what is not modified.

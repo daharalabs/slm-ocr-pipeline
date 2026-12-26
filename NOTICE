@@ -309,7 +309,8 @@ user-mode emulators, under the GPL-2.0, statically linked with GLib
 The Modal target (targets/modal, docs/modal.md) has two images of the
 project's own, which it builds and does not publish, on the Python base above:
 the target's, with the packages of targets/modal/requirements.txt and the
-layout model's weights, and the simulator's. Both take uv from the image above.
+layout model's weights, and the simulator's. The target's image takes uv from
+the image above and keeps its program at /.uv/uv; the simulator's takes none.
 
 The simulator's image holds the simulator's program, copied unmodified out of
 its publisher's image (above, under the kind cluster), and nothing else of that

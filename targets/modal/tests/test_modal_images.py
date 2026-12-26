@@ -18,7 +18,7 @@ from slm_ocr_modal.apps.target import SIMULATOR_COMMAND
 from slm_ocr_modal.target.checker import ADDRESS_SPACE
 from slm_ocr_modal.target.images import SIMULATOR_PROGRAM
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 DOCUMENT = ROOT / "contracts" / "examples" / "documents" / "one-page.pdf"
 TARGET = modal_images.TAGS[modal_images.TARGET]
 SIMULATOR = modal_images.TAGS[modal_images.SIMULATOR]
@@ -27,6 +27,13 @@ pytestmark = pytest.mark.skipif(
     not os.environ.get("SLM_OCR_TEST_MODAL_IMAGES"),
     reason="needs the built images: just modal-images, then just test-modal-images",
 )
+
+
+@pytest.fixture(autouse=True)
+def home() -> Path:
+    """The home directory as it is, in place of the one of each test's own that
+    ``conftest.py`` gives: Docker finds its engine by what is in it."""
+    return Path.home()
 
 
 def _docker(*arguments: str, stdin: bytes | None = None) -> bytes:

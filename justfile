@@ -148,7 +148,7 @@ modal-images:
 # Check the images `just modal-images` built: the checker, the parse process's
 # check, the simulator and what it is built from
 test-modal-images $SLM_OCR_TEST_MODAL_IMAGES="1":
-    uv run --locked pytest deploy/tests/test_modal_images.py --no-cov
+    uv run --locked pytest targets/modal/tests/test_modal_images.py --no-cov
 
 # Write the third-party packages of the Modal target's image from uv.lock
 modal-target-requirements:
