@@ -922,6 +922,7 @@ jobs:
             deploy/kubernetes/overlays/kind/size.conf
             deploy/kubernetes/overlays/kind/valkey-size.yaml
             deploy/slm_kube/measure.py
+            deploy/slm_kube/scaling.py
         run: |
           read -ra watched <<< "$MEASURED"
           if [ "$EVENT" = workflow_dispatch ] ||
