@@ -137,6 +137,15 @@ def test_the_projects_configuration_keeps_the_default_rules(tmp_path: Path) -> N
     assert found == ["github-pat"]
 
 
+def test_git_ignores_a_key_written_to_a_file_as_the_docs_do() -> None:
+    git = shutil.which("git")
+    assert git
+    ran = subprocess.run(  # noqa: S603 - no shell
+        [git, "check-ignore", "--quiet", "partner.api-key"], cwd=DEPLOY, check=False
+    )
+    assert ran.returncode == 0
+
+
 def test_the_gitleaks_of_the_test_is_the_one_the_hooks_run() -> None:
     hooks = yaml.safe_load(
         (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")

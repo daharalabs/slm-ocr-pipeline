@@ -247,6 +247,8 @@ uv run --locked python -m slm_kube keys new partner > partner.api-key
 kubectl create secret generic gateway-api-keys --namespace slm-ocr --from-file=partner=partner.api-key
 ```
 
+Delete the file once the client has its key; git ignores `*.api-key` in this repository.
+
 **Rotated and revoked.** Add the client's new key under a new client ID, give it to the client, then delete the old entry. Both keys are taken in between, so the client is never without one:
 
 ```sh
