@@ -66,6 +66,50 @@ The engine's URL, which names the Modal workspace, and every request header's na
 
 A result file is public, so nothing in it, or in a log, says whose machine the run was on. A recorded command line holds no absolute path: one inside the repository is written from its root, one outside it as `<elsewhere>/` and its last name, and a relative path stays as typed. The writer writes the home directory as `~`. It refuses a result file that still holds a path into another home directory (`/Users/…`, `/home/…` or `C:\Users\…`) the machine's host name, or any `<name>.local` network name, and in a log it replaces each with `<redacted>`.
 
-## Cold starts and smoke output
+## Cold-start files
 
-Milestone 4 records its cold-start timelines in `results/cold-start/` and the Markdown its engines returned for the project's own fixtures in `results/smoke/`, each in a format of its own, which the schema above does not cover ([milestone 4 breakdown](../plans/milestone-04-inference-on-modal.md)). The files come with its GPU tasks, and there is none yet.
+A **cold-start file** records one run from zero: what ran, on what, and when each point of it was reached. [`schema/cold-start.v1.schema.json`](schema/cold-start.v1.schema.json) describes it, and the models of [`slm_ocr_modal.cold_start`](../targets/modal/src/slm_ocr_modal/cold_start.py) say the same. A run that reports a figure publishes every run it made, not one of them. There is none committed yet.
+
+```
+results/cold-start/<app>/<YYYY-MM-DD>-<id>.json    one run each, by the day of its first point
+```
+
+| Field | What it holds |
+|---|---|
+| `schema_version` | `1.0.0` |
+| `kind` | `engine`, the start of an engine ([milestone 4 breakdown](../plans/milestone-04-inference-on-modal.md), C60), or `end-to-end`, from submitting a job to receiving its result ([milestone 6 breakdown](../plans/milestone-06-modal-target.md), C182) |
+| `id` | The run's identifier |
+| `commit` | This repository's commit that ran |
+| `command` | The command line, with no URL |
+| `app` | The Modal app's name |
+| `engine` | Its name, such as `vllm-glm-ocr`, and its version |
+| `images` | The digest of `engine`'s image, and of the `base` and `uv` images of the project's own images where the run used them |
+| `gpu` | The GPU as Modal reports it |
+| `client` | The architecture, processor and operating system of the machine that sent the request, never its name |
+| `compile_cache` | `empty` or `filled`: the engine's compile cache as the engine started |
+| `points` | The times below, in UTC |
+
+| Point | `engine` | `end-to-end` | Clock |
+|---|---|---|---|
+| `request_sent` | required | required | client |
+| `accepted`, the 202 | | required | client |
+| `container_started` | required | where the wrapper gives it | engine container |
+| `engine_process_started` | required | | engine container |
+| `weights_loaded` | required | where the wrapper gives it | engine container |
+| `engine_ready` | required | where the wrapper gives it | engine container |
+| `first_token_received` | required | | client |
+| `last_token_received` | required | | client |
+| `job_started` and `job_finished`, as the job says | | required | target |
+| `result_received` | | required | client |
+
+A point is never estimated: one that is not known is absent. The models refuse a file whose points are out of order, which a schema cannot say. Points of one clock never go backwards; two clocks, each NTP-synchronised, may differ by up to one second. The 202 and the job's start are not ordered, as a job may start before the client has its answer.
+
+**The engine container's points.** A wrapper in the engine's container hands them to the client through a `modal.Dict`: each under its name above, as an RFC 3339 time in UTC ending in `Z`, written anew at every start. The client takes only those after its `request_sent`, so a point left by an earlier run is not recorded again.
+
+**What a file never holds.** No URL or address, no header and no home directory's path: the schema and the models refuse each in any text of a file. The writer also takes the run's secrets, the engine's or the target's URL and every header's name and value, and writes nothing if one of them, or the machine's name, is anywhere in the file.
+
+`just check` reads every file under `results/cold-start/` against the schema and the models, and fails on one that either refuses, that does not sit where its contents say, that was made on the simulator, or that is no JSON at all.
+
+## Smoke output
+
+Milestone 4 records in `results/smoke/` the Markdown its engines returned for the project's own fixtures, in a format of its own, which no schema here covers ([milestone 4 breakdown](../plans/milestone-04-inference-on-modal.md)). The files come with its GPU tasks, and there is none yet.

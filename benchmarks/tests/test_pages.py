@@ -20,7 +20,6 @@ from PIL import Image
 from slm_ocr.pipeline.config import PipelineConfig
 from slm_ocr.pipeline.documents import DocumentConfig
 from slm_ocr.pipeline.parsing import ParseOutcome, Pipeline
-from slm_ocr_bench import pages as pages_module
 from slm_ocr_bench.pages import (
     ConfigurationError,
     Limits,
@@ -35,6 +34,7 @@ from slm_ocr_bench.pages import (
     runs_directory,
     sha256,
 )
+from slm_ocr_modal import published as published_module
 
 HASH = "1" * 64
 
@@ -677,7 +677,7 @@ def _not_found(name: str) -> None:
 def test_without_git_no_commit_is_known(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(pages_module, "which", _not_found)
+    monkeypatch.setattr(published_module, "which", _not_found)
 
     with pytest.raises(UncommittedChangesError, match="git is not on PATH"):
         clean_commit(tmp_path)
@@ -701,7 +701,7 @@ def test_a_linux_clients_processor_is_read_from_cpuinfo(
     path = tmp_path / "cpuinfo"
     if cpuinfo is not None:
         path.write_text(cpuinfo)
-    monkeypatch.setattr(pages_module, "_CPUINFO", path)
+    monkeypatch.setattr(published_module, "_CPUINFO", path)
     monkeypatch.setattr("platform.system", lambda: "Linux")
     monkeypatch.setattr("platform.release", lambda: "6.0")
 
@@ -731,7 +731,7 @@ def test_a_macs_processor_is_what_sysctl_names(
     def which(name: str) -> str | None:
         return str(found) if found else None
 
-    monkeypatch.setattr(pages_module, "which", which)
+    monkeypatch.setattr(published_module, "which", which)
     monkeypatch.setattr("platform.system", lambda: "Darwin")
     monkeypatch.setattr("platform.mac_ver", lambda: ("27.0", ("", "", ""), ""))
 
