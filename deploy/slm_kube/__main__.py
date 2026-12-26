@@ -4,7 +4,7 @@
 import argparse
 import sys
 
-from slm_kube import cluster, dashboards, kind_secrets, measure
+from slm_kube import api_keys, cluster, dashboards, kind_secrets, measure
 
 
 def _secrets(_: argparse.Namespace) -> int:
@@ -33,6 +33,22 @@ def _measure(_: argparse.Namespace) -> int:
     return 0
 
 
+def _new_key(args: argparse.Namespace) -> int:
+    if problem := api_keys.client_problem(args.client):
+        print(problem, file=sys.stderr)
+        return 1
+    # The key alone on standard output, with no newline, which would become part
+    # of a key copied into the Secret.
+    sys.stdout.write(api_keys.new_key())
+    sys.stdout.flush()
+    print(
+        f"\nPut it in the Secret {api_keys.SECRET} under {args.client!r} "
+        "(docs/kubernetes.md, 'API keys').",
+        file=sys.stderr,
+    )
+    return 0
+
+
 def _dashboards(_: argparse.Namespace) -> int:
     dashboards.write()
     return 0
@@ -50,6 +66,10 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("secrets", help="write the ignored Secret files of kind")
     commands.add_parser("deploy", help="apply the kind overlay to the kind cluster")
     commands.add_parser("measure", help="measure the job store on the cluster")
+    keys = commands.add_parser("keys", help="the gateway's API keys")
+    key_commands = keys.add_subparsers(dest="action", required=True)
+    new = key_commands.add_parser("new", help="print a new key for a client")
+    new.add_argument("client", help="the client ID the key is for")
     commands.add_parser("dashboards", help="write deploy/dashboards/ from its source")
     down = commands.add_parser("down", help="delete the kind cluster")
     down.add_argument(
@@ -61,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
         "secrets": _secrets,
         "deploy": _deploy,
         "measure": _measure,
+        "keys": _new_key,
         "dashboards": _dashboards,
         "down": _down,
     }

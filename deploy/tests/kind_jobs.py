@@ -28,12 +28,20 @@ DOCUMENTS = ROOT / "contracts" / "examples" / "documents"
 SUITE = ROOT / "contract-suite" / "src" / "slm_ocr_contract" / "suite"
 
 
-def run_contract_suite(url: str, environment: Mapping[str, str] | None = None) -> None:
+def run_contract_suite(
+    url: str,
+    environment: Mapping[str, str] | None = None,
+    key: str | None = None,
+) -> None:
     """The contract suite against the target at ``url``, a kind cluster's, with
-    ``environment`` added to this one; it fails unless every test passes. The
-    options that this run's ``PYTEST_ADDOPTS`` adds, such as a CI job's
-    selection of tests, are not passed on to it."""
+    ``environment`` added to this one; it fails unless every test passes. With
+    ``key``, every request carries it as ``Authorization: Bearer``, as the
+    gateway asks: the suite reads it from ``SLM_OCR_CONTRACT_HEADERS``, so it
+    is on no command line, and hides it in what it prints. The options that this
+    run's ``PYTEST_ADDOPTS`` adds, such as a CI job's selection of tests, are
+    not passed on to it."""
     inherited = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
+    bearer = {"SLM_OCR_CONTRACT_HEADERS": f"Authorization: Bearer {key}"} if key else {}
     ran = subprocess.run(  # noqa: S603 - this interpreter, on the suite
         [
             sys.executable,
@@ -52,7 +60,7 @@ def run_contract_suite(url: str, environment: Mapping[str, str] | None = None) -
             "--poll-interval=0.5",
         ],
         cwd=ROOT,
-        env=inherited | dict(environment or {}),
+        env=inherited | bearer | dict(environment or {}),
         capture_output=True,
         text=True,
         timeout=900,

@@ -1,8 +1,8 @@
-# Two proxies, as the API has two replicas (C103). Their Service is ClusterIP,
-# inside the cluster alone, until 12.3 adds the SecurityPolicy that asks a key:
-# then it becomes a LoadBalancer (C131), so that no API is ever published
-# without one. Their resources are Envoy Gateway's defaults: no production load
-# is measured here.
+# Two proxies, as the API has two replicas (C103), behind a load balancer
+# (C131). Every route through them needs an API key
+# (../../base/gateway/securitypolicy.yaml), and without the keys' Secret the
+# gateway serves none, so the API is not published without a key. Their resources
+# are Envoy Gateway's defaults: no production load is measured here.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: EnvoyProxy
 metadata:
@@ -14,4 +14,4 @@ spec:
       envoyDeployment:
         replicas: 2
       envoyService:
-        type: ClusterIP
+        type: LoadBalancer

@@ -132,6 +132,16 @@ secretGenerator:
   - name: worker-redis
     files:
       - url=secrets/worker-redis.url
+  # The gateway's test keys, one per client ID (C133). Named by the
+  # SecurityPolicy, whose references Kustomize does not rewrite, so without a
+  # hash.
+  - name: gateway-api-keys
+    files:
+      - contract=secrets/contract.api-key
+      - mcp=secrets/mcp.api-key
+      - limit-test=secrets/limit-test.api-key
+    options:
+      disableNameSuffixHash: true
   # The gateway's certificate (C135). Named by the Gateway, whose references
   # Kustomize does not rewrite, so without a hash.
   - name: gateway-tls
