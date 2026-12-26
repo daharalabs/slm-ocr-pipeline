@@ -252,6 +252,13 @@ def _route_parents(*parents: dict[str, str]) -> Callable[[Manifests], None]:
     return change
 
 
+def _moved(kind: str, name: str) -> Callable[[Manifests], None]:
+    def change(objects: Manifests) -> None:
+        objects.one(kind, name)["metadata"]["namespace"] = "other"
+
+    return change
+
+
 def _second_policy(spec: dict[str, object]) -> Callable[[Manifests], None]:
     def change(objects: Manifests) -> None:
         objects.objects.append(
@@ -336,6 +343,12 @@ _DIRECT: dict[str, tuple[Callable[[Manifests], None], str]] = {
         _policy_without_api_key_auth,
         "attached to the Gateway",
     ),
+    "the-policy-in-another-namespace": (
+        _moved("SecurityPolicy", "slm-ocr"),
+        "attached to the Gateway",
+    ),
+    # Its parent, named with no namespace, is a Gateway of its own namespace.
+    "a-route-of-another-namespace": (_moved("HTTPRoute", "api"), "HTTPRoute/api"),
     "a-route-on-another-gateway": (_route_parents({"name": "other"}), "HTTPRoute/api"),
     "a-route-on-two-gateways": (
         _route_parents({"name": "slm-ocr"}, {"name": "other"}),

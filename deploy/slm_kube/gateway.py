@@ -149,21 +149,23 @@ def route_timeout_problem(overlay: Manifests) -> str | None:
     return None
 
 
-def _on_the_gateway(policy: Object) -> bool:
-    """Whether the policy is attached to the whole of the gateway: to no one
-    listener, and by name."""
-    return any(
+def _on_the_gateway(policy: Object, namespace: str) -> bool:
+    """Whether the policy is attached to the whole of the gateway, which is in
+    ``namespace``: from that namespace, to no one listener, and by name."""
+    return policy["metadata"].get("namespace") == namespace and any(
         (ref.get("group"), ref.get("kind"), ref.get("name"), ref.get("sectionName"))
         == (_GROUP, "Gateway", NAME, None)
         for ref in policy["spec"].get("targetRefs", [])
     )
 
 
-def _is_the_gateway(parent: dict[str, Any], namespace: str) -> bool:
+def _is_the_gateway(parent: dict[str, Any], route: str, namespace: str) -> bool:
+    """Whether ``parent``, named by a route of the namespace ``route``, is the
+    gateway, which is in ``namespace``."""
     return (
         parent.get("group", _GROUP),
         parent.get("kind", "Gateway"),
-        parent.get("namespace", namespace),
+        parent.get("namespace", route),
         parent["name"],
     ) == (_GROUP, "Gateway", namespace, NAME)
 
@@ -175,11 +177,12 @@ def key_problems(objects: Manifests) -> list[str]:
     Envoy Gateway does not merge policies: one on a route, a rule or a listener
     takes the place of the gateway's there, so every other one is held to it,
     whatever it targets and however."""
+    namespace = objects.one("Gateway", NAME)["metadata"]["namespace"]
     policies = [o for o in objects.objects if o["kind"] == "SecurityPolicy"]
     keys = [
         policy["spec"]["apiKeyAuth"]
         for policy in policies
-        if _on_the_gateway(policy) and "apiKeyAuth" in policy["spec"]
+        if _on_the_gateway(policy, namespace) and "apiKeyAuth" in policy["spec"]
     ]
     if not keys:
         return [f"no SecurityPolicy with apiKeyAuth is attached to the Gateway {NAME}"]
@@ -194,6 +197,8 @@ def key_problems(objects: Manifests) -> list[str]:
         for route in objects.objects
         if route["kind"] in ROUTE_KINDS
         for parent in route["spec"].get("parentRefs", [])
-        if not _is_the_gateway(parent, route["metadata"].get("namespace", ""))
+        if not _is_the_gateway(
+            parent, route["metadata"].get("namespace", ""), namespace
+        )
     ]
     return problems
