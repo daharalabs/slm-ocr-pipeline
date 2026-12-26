@@ -30,7 +30,9 @@ from slm_ocr_worker import logs as worker_logs
 
 JOB = "0b6a3f0e-8f53-4f43-9c1e-2a1f0f6d9d11"
 DOCUMENT = fixture("one-page.pdf")
-NOW = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
+# Far ahead of the clock of the machine that runs these, which ``api`` reads: a
+# deadline that has passed would have it take no document.
+NOW = datetime(2100, 1, 1, 12, 0, tzinfo=UTC)
 STOP_AT = NOW + timedelta(minutes=27)
 ENGINE_URL = "https://workspace--app-serve.modal.run"
 TOKEN = "planted-proxy-token"  # noqa: S105 - a planted value
