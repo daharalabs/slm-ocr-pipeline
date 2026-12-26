@@ -12,7 +12,7 @@ import logging
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from slm_ocr.engine import EngineClient, EngineError
@@ -36,11 +36,14 @@ from slm_ocr_worker.parsing import (
 )
 from slm_ocr_worker.store import DeadLetterReason, given_up_message
 
+# The ``timeout`` of the ``parse`` function, after which Modal ends a call (C172).
+CALL_TIMEOUT = 7200
+
 
 @dataclass(frozen=True)
 class Limits:
-    """How long ``parse`` waits, in seconds, and how often it tries. The bounds
-    of an attempt are the worker's (``slm_ocr_worker.config``)."""
+    """How long ``parse`` takes and waits, in seconds, and how often it tries.
+    The bounds of an attempt are the worker's (``slm_ocr_worker.config``)."""
 
     max_attempts: int = 3
     engine_wait: float = 20 * 60
@@ -51,8 +54,19 @@ class Limits:
     """How long one question after an attempt whether the engine is there may
     take."""
 
+    uncounted_reruns: int = 2
+    """How many attempts of one call that an engine not ready may have spoilt
+    are run again uncounted. One after them is taken as it came."""
+
     not_started_tries: int = 3
     not_started_pause: float = 5.0
+    call_timeout: float = CALL_TIMEOUT
+    call_margin: float = 300.0
+    """Left at the end of a call, for the body to write its ending before Modal
+    ends it."""
+
+    attempt_timeout: float = 1800.0
+    """The longest one attempt takes. ``parse_body`` sets it to the worker's."""
 
 
 class Engine(Protocol):
@@ -91,10 +105,18 @@ _PASSED_ON = (
 _ENGINE_NOT_READY = "The engine did not become ready in time."
 _NOT_STARTED = "The service could not start its parser."
 _STOPPED = "The service was stopped before the job finished."
+_OUT_OF_TIME = "The job was not finished in the time one call may take."
 
 
 class _GivenUpError(Exception):
-    """The job ends ``failed``, with this for its client to read."""
+    """The job ends ``failed``, with this for its client to read.
+
+    ``reason`` is what to log of an ending that nothing has logged yet: fixed
+    words, never anything of the document or of the engine."""
+
+    def __init__(self, message: str, *, reason: str | None = None) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 def _now() -> datetime:
@@ -125,6 +147,7 @@ class ParseBody:
     async def run(self, job_id: str) -> None:
         """Parse the job and end it. A job that is finished, gone or past its
         expiry is not parsed; the last is deleted."""
+        called_at = self._clock()
         record = await asyncio.to_thread(self._store.read, job_id)
         if record is None or record.status.finished:
             return
@@ -132,22 +155,38 @@ class ParseBody:
             await asyncio.to_thread(self._store.delete, job_id)
             return
         try:
-            await self._attempts(job_id, record)
+            await self._attempts(job_id, record, called_at)
         except _GivenUpError as ending:
+            if ending.reason is not None:
+                logger.warning(
+                    "the job fails",
+                    extra={"job_id": job_id, "reason": ending.reason},
+                )
             await asyncio.to_thread(self._store.fail, job_id, str(ending))
 
-    async def _attempts(self, job_id: str, record: JobRecord) -> None:
+    async def _attempts(
+        self, job_id: str, record: JobRecord, called_at: datetime
+    ) -> None:
         """Run attempts at the job until one finishes it."""
+        limits = self._limits
+        # After it, an attempt could still be running when Modal ends the call.
+        last_start = called_at + timedelta(
+            seconds=limits.call_timeout - limits.call_margin - limits.attempt_timeout
+        )
         about = {"job_id": job_id}
         attempts = record.attempts
         not_started = 0
+        uncounted = 0
         waited = _Waited()
         while True:
             if attempts >= self._limits.max_attempts:
                 raise _GivenUpError(
-                    given_up_message(DeadLetterReason.ATTEMPTS_EXHAUSTED)
+                    given_up_message(DeadLetterReason.ATTEMPTS_EXHAUSTED),
+                    reason="its attempts are used up",
                 )
+            self._in_time_to_start(last_start)
             await self._wait_for_engine(waited, about)
+            self._in_time_to_start(last_start)
             written = await asyncio.to_thread(
                 self._store.write_attempts, job_id, attempts + 1
             )
@@ -156,8 +195,10 @@ class ParseBody:
             attempts += 1
             document = await asyncio.to_thread(self._store.read_document, job_id)
             if document is None:
-                raise _GivenUpError(DOCUMENT_EXPIRED)
+                raise _GivenUpError(DOCUMENT_EXPIRED, reason="its document is gone")
             attempt = await self._parse(job_id, document, about)
+            if attempt is None:  # A fault of the parser's, which stays counted.
+                continue
             if isinstance(attempt, NotStarted):
                 attempts -= 1
                 await self._write_back(job_id, attempts)
@@ -171,11 +212,16 @@ class ParseBody:
                 async with self._before_deadline():
                     await asyncio.sleep(self._limits.not_started_pause)
                 continue
-            if _may_be_the_engines(attempt) and not await self._engine_is_there():
+            if (
+                uncounted < self._limits.uncounted_reruns
+                and _may_be_the_engines(attempt)
+                and not await self._engine_is_there()
+            ):
                 logger.warning(
                     "the engine is not ready, so the attempt is not counted",
                     extra=about,
                 )
+                uncounted += 1
                 attempts -= 1
                 await self._write_back(job_id, attempts)
                 continue
@@ -195,7 +241,7 @@ class ParseBody:
                     _log_answer(about, "failed", report, code=code)
                     raise _GivenUpError(message)
                 case ResultTooLarge(message):
-                    raise _GivenUpError(message)
+                    raise _GivenUpError(message, reason="its result is too large")
                 case DocumentFault(reason, message):
                     logger.warning(
                         "the document cannot be parsed",
@@ -208,6 +254,13 @@ class ParseBody:
                         extra=about | {"attempts": attempts, "why": attempt.message},
                     )
 
+    def _in_time_to_start(self, last_start: datetime) -> None:
+        """Ends the job if the call has no time left for a whole attempt."""
+        if self._clock() > last_start:
+            raise _GivenUpError(
+                _OUT_OF_TIME, reason="the call has no time left for an attempt"
+            )
+
     @asynccontextmanager
     async def _before_deadline(self) -> AsyncGenerator[None]:
         """Ends what it holds, and the job, at the session's deadline (C181).
@@ -217,7 +270,7 @@ class ParseBody:
             return
         left = (self._stop_at - self._clock()).total_seconds()
         if left <= 0:
-            raise _GivenUpError(_STOPPED)
+            raise _stopped()
         deadline = asyncio.timeout(left)
         try:
             async with deadline:
@@ -225,7 +278,7 @@ class ParseBody:
         except TimeoutError:
             if not deadline.expired():
                 raise
-            raise _GivenUpError(_STOPPED) from None
+            raise _stopped() from None
 
     async def _write_back(self, job_id: str, attempts: int) -> None:
         """Take back the count of an attempt that does not count."""
@@ -233,9 +286,10 @@ class ParseBody:
 
     async def _parse(
         self, job_id: str, document: bytes, about: dict[str, str]
-    ) -> Attempt:
-        """One attempt. A fault of the parser's own counts, as the worker counts
-        it, and only its type is logged: it may quote the document."""
+    ) -> Attempt | None:
+        """One attempt, or None for a fault of the parser's own, which counts
+        without asking after the engine, as the worker counts it. Only its type
+        is logged: it may quote the document."""
         try:
             # Cancelling it ends the attempt and its parse process.
             async with self._before_deadline():
@@ -247,7 +301,7 @@ class ParseBody:
                 "the attempt failed within parse",
                 extra=about | {"error": type(error).__name__},
             )
-            return Unanswered(f"the parser raised {type(error).__name__}")
+            return None
 
     async def _wait_for_engine(self, waited: "_Waited", about: dict[str, str]) -> None:
         """Wait for the engine to answer ready, within what is left of the time
@@ -257,7 +311,9 @@ class ParseBody:
         started = loop.time()
         try:
             if left <= 0:
-                raise _GivenUpError(_ENGINE_NOT_READY)
+                raise _GivenUpError(
+                    _ENGINE_NOT_READY, reason="no time is left to wait for the engine"
+                )
             async with self._before_deadline():
                 await self._engine.wait_until_ready(
                     timeout=left, interval=self._limits.ask_every
@@ -282,6 +338,10 @@ class ParseBody:
                 return await self._engine.ask_ready() is None
         except (EngineError, TimeoutError):
             return False
+
+
+def _stopped() -> _GivenUpError:
+    return _GivenUpError(_STOPPED, reason="the session's deadline")
 
 
 @dataclass
@@ -346,7 +406,11 @@ async def parse_body(
             store,
             ProcessParser(config, environment),
             client,
-            limits=replace(limits or Limits(), max_attempts=config.max_attempts),
+            limits=replace(
+                limits or Limits(),
+                max_attempts=config.max_attempts,
+                attempt_timeout=config.job_timeout,
+            ),
             stop_at=stop_at,
         )
 

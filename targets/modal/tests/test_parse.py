@@ -279,6 +279,20 @@ def test_a_counted_attempt_is_run_again_and_the_third_fails_the_job(
     assert len(target.parser.parsed) == 3
 
 
+def test_a_fault_of_the_parser_s_own_is_counted_whatever_the_engine_says(
+    target: Target,
+) -> None:
+    target.parser = Parser(RuntimeError("boom"), Parsed("succeeded", RESULT))
+    # Ready, then not to whoever asks next, then ready again.
+    target.engine.ready = [True, False, True]
+
+    target.run()
+
+    record = ended(target)
+    assert record.status is JobStatus.SUCCEEDED
+    assert record.attempts == 2
+
+
 def test_an_attempt_after_a_counted_one_may_succeed(target: Target) -> None:
     target.parser = Parser(Unanswered("exited"), Parsed("succeeded", RESULT))
 
@@ -311,6 +325,148 @@ def test_an_attempt_spoiled_by_an_engine_not_ready_is_not_counted(
     assert record.status is JobStatus.SUCCEEDED
     assert record.attempts == 1
     assert len(target.parser.parsed) == 2
+
+
+class Flapping(Engine):
+    """Ready whenever it is waited for, never ready when asked after an
+    attempt."""
+
+    async def wait_until_ready(self, *, timeout: float, interval: float) -> None:
+        self.waits.append(timeout)
+
+    async def ask_ready(self) -> str | None:
+        return "loading"
+
+
+class RanForEver(BaseException):
+    """Not an ``Exception``, which ``parse`` would take as the parser's."""
+
+
+def bounded(parser: Parser, *, at_most: int = 20) -> Parser:
+    """``parser``, failing the test rather than running attempts for ever."""
+
+    def look() -> None:
+        if len(parser.parsed) > at_most:
+            raise RanForEver
+
+    parser.on_parse = look
+    return parser
+
+
+@pytest.mark.parametrize(
+    ("attempt", "status", "said", "runs", "counted"),
+    [
+        (Parsed("partial", RESULT), JobStatus.PARTIAL, None, 3, 1),
+        (
+            ParseFailed("processing_failed", "every element failed"),
+            JobStatus.FAILED,
+            "every element failed",
+            3,
+            1,
+        ),
+        (
+            TimedOut("no answer"),
+            JobStatus.FAILED,
+            "The job was given up on: every attempt at it failed.",
+            5,
+            3,
+        ),
+        (
+            Unanswered("exited"),
+            JobStatus.FAILED,
+            "The job was given up on: every attempt at it failed.",
+            5,
+            3,
+        ),
+    ],
+)
+def test_one_call_runs_only_two_attempts_again_uncounted(
+    target: Target,
+    attempt: Attempt,
+    status: JobStatus,
+    said: str | None,
+    runs: int,
+    counted: int,
+) -> None:
+    target.engine = Flapping()
+    target.parser = bounded(Parser(attempt))
+
+    target.run()
+
+    record = ended(target)
+    assert record.status is status
+    assert (None if record.error is None else record.error.message) == said
+    assert len(target.parser.parsed) == runs
+    assert record.attempts == counted
+    assert (target.store.read_result(JOB) is None) == (status is JobStatus.FAILED)
+
+
+OUT_OF_TIME = "The job was not finished in the time one call may take."
+
+
+def takes(target: Target, parser: Parser, seconds: int) -> Parser:
+    """``parser``, each attempt of which takes ``seconds`` of the clock."""
+
+    def on_parse() -> None:
+        target.clock.now += timedelta(seconds=seconds)
+
+    parser.on_parse = on_parse
+    return parser
+
+
+def test_an_attempt_the_call_has_no_time_left_for_is_not_started(
+    target: Target,
+) -> None:
+    # A flapping engine under attempts that each run out of their 1,800 s: two
+    # uncounted, one counted, and no time left for another.
+    target.engine = Flapping()
+    target.parser = takes(target, Parser(TimedOut("no answer")), 1800)
+
+    target.run()
+
+    record = ended(target)
+    assert message(record) == OUT_OF_TIME
+    assert len(target.parser.parsed) == 3
+    assert record.attempts == 1
+    # Nor is the engine waited for, which would wake it for nothing.
+    assert len(target.engine.waits) == 3
+    assert target.clock.now - START < timedelta(seconds=7200)
+
+
+@pytest.mark.parametrize(("seconds", "runs"), [(30, 3), (31, 2)])
+def test_an_attempt_starts_only_with_its_whole_time_limit_left(
+    target: Target, seconds: int, runs: int
+) -> None:
+    target.parser = takes(target, Parser(Unanswered("exited")), seconds)
+
+    # The last start there is time for is 60 s after the call's.
+    target.run(
+        limits=replace(QUICK, call_timeout=100, call_margin=10, attempt_timeout=30)
+    )
+
+    assert len(target.parser.parsed) == runs
+
+
+def test_the_wait_for_the_engine_comes_out_of_the_call_s_time(target: Target) -> None:
+    def later() -> None:
+        target.clock.now += timedelta(seconds=5101)
+
+    target.engine.on_ask = later
+
+    target.run()
+
+    record = ended(target)
+    assert message(record) == OUT_OF_TIME
+    assert record.started_at is None
+    assert target.parser.parsed == []
+
+
+def test_the_call_s_time_starts_with_the_call_not_the_job(target: Target) -> None:
+    target.clock.now = START + timedelta(hours=3)
+
+    target.run()
+
+    assert ended(target).status is JobStatus.SUCCEEDED
 
 
 def test_a_parse_process_that_cannot_start_is_tried_three_times_uncounted(
@@ -723,3 +879,60 @@ def test_a_parse_command_that_is_not_there_fails_the_job(
     assert message(ended(target)) == "The service could not start its parser."
     [error] = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert "/no-such-parse-command" in str(vars(error))
+
+
+# An ending that nothing else says anything of is logged, with a fixed reason.
+
+
+def three_counted(target: Target) -> None:
+    target.store.write_attempts(JOB, 3)
+    target.run()
+
+
+def no_time_left_to_wait(target: Target) -> None:
+    target.run(limits=replace(QUICK, engine_wait=0))
+
+
+def too_large(target: Target) -> None:
+    target.parser = Parser(ResultTooLarge("the result is larger"))
+    target.run()
+
+
+def document_expired(target: Target) -> None:
+    del target.fake.values[f"document:{JOB}"]
+    target.run()
+
+
+def at_the_deadline(target: Target) -> None:
+    target.run(stop_at=START)
+
+
+def out_of_the_call_s_time(target: Target) -> None:
+    target.run(limits=replace(QUICK, call_timeout=0))
+
+
+@pytest.mark.parametrize(
+    ("ending", "reason"),
+    [
+        (three_counted, "its attempts are used up"),
+        (no_time_left_to_wait, "no time is left to wait for the engine"),
+        (too_large, "its result is too large"),
+        (document_expired, "its document is gone"),
+        (at_the_deadline, "the session's deadline"),
+        (out_of_the_call_s_time, "the call has no time left for an attempt"),
+    ],
+)
+def test_an_ending_that_fails_a_job_is_warned_of_once(
+    target: Target,
+    caplog: pytest.LogCaptureFixture,
+    ending: Callable[[Target], None],
+    reason: str,
+) -> None:
+    ending(target)
+
+    assert ended(target).status is JobStatus.FAILED
+    [warning] = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert warning.levelno == logging.WARNING
+    assert warning.getMessage() == "the job fails"
+    assert vars(warning)["job_id"] == JOB
+    assert vars(warning)["reason"] == reason

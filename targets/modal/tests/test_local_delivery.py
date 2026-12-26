@@ -77,6 +77,21 @@ def test_no_more_jobs_run_at_once_than_given_and_the_rest_count_as_unfinished() 
         assert jobs.started == ["one", "two", "three"]
 
 
+def test_by_default_two_jobs_run_at_once_as_parse_s_containers_do() -> None:
+    jobs = Jobs()
+    with LocalDelivery(jobs.run) as delivery:
+        for job in ("one", "two", "three"):
+            delivery.spawn(job)
+        until(lambda: len(jobs.started) == 2)
+        time.sleep(0.05)
+
+        # ``parse``'s ``max_containers`` (C172).
+        assert jobs.started == ["one", "two"]
+
+        jobs.done.set()
+        until(lambda: delivery.unfinished() == 0)
+
+
 def test_a_call_that_ends_in_an_error_has_ended_and_only_its_type_is_logged(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
