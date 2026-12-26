@@ -281,7 +281,7 @@ def test_a_body_of_many_small_parts_does_not_hold_up_a_status_read() -> None:
         "DIAG trace",
         sys.gettrace(),
         "collectors",
-        len(Collector._collectors),
+        len(vars(Collector)["_collectors"]),
         "objects",
         len(gc.get_objects()),
         "frozen",
