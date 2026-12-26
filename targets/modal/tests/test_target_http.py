@@ -8,7 +8,9 @@ import asyncio
 import json
 import logging
 import sys
+import tempfile
 import threading
+import time
 from collections.abc import Callable, Iterator, MutableMapping
 from datetime import UTC, datetime, timedelta
 from io import StringIO
@@ -32,7 +34,7 @@ from slm_ocr_contract.suite.documents import (
     multipart,
     png_of_size,
 )
-from slm_ocr_modal.target.checker import Checker
+from slm_ocr_modal.target.checker import Checker, NoVerdictError
 from slm_ocr_modal.target.http import create_app
 from slm_ocr_modal.target.jobs import JobStatus
 from slm_ocr_modal.target.settings import Settings
@@ -43,6 +45,7 @@ NOW = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
 DOCUMENT = fixture("one-page.pdf")
 SUBMISSION = multipart(document_part(DOCUMENT))
 RESULT = b'{"a result": "as parse wrote it"}'
+EXAMPLES = Path(__file__).resolve().parents[3] / "contracts" / "examples" / "http"
 STAND_IN = Path(__file__).with_name("stand_in_checker.py")
 posix = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no signals")
 
@@ -229,6 +232,43 @@ def test_a_body_of_the_allowance_is_judged_by_its_fields() -> None:
     assert target.submit(body).status_code == 202
 
 
+# Without coverage, whose tracer slows the parser's loop over each byte some fifty
+# times, so that the bound would measure the tracer. Other tests cover the lines.
+@pytest.mark.no_cover
+def test_a_body_of_many_small_parts_does_not_hold_up_a_status_read() -> None:
+    target = Target()
+    job_id = target.accepted()
+    # About 190,000 empty fields, as many as the allowance holds, then a document.
+    field = b'--b\r\nContent-Disposition: form-data; name="a"\r\n\r\n\r\n'
+    end = (
+        b'--b\r\nContent-Disposition: form-data; name="document"; filename="a"'
+        b"\r\n\r\n" + DOCUMENT + b"\r\n--b--\r\n"
+    )
+    count = (BODY_ALLOWANCE - len(end)) // len(field)
+    body = field * count + end
+    assert count > 150_000
+    headers = {"content-type": "multipart/form-data; boundary=b"}
+
+    async def run() -> tuple[int, list[float]]:
+        transport = httpx.ASGITransport(target.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            submission = asyncio.create_task(
+                c.post("/v1/jobs", content=body, headers=headers)
+            )
+            waits: list[float] = []
+            while not submission.done():
+                asked = time.perf_counter()
+                assert (await c.get(f"/v1/jobs/{job_id}")).status_code == 200
+                waits.append(time.perf_counter() - asked)
+            return (await submission).status_code, waits
+
+    status, waits = asyncio.run(run())
+
+    assert status == 202
+    # Parsed in one go, the body holds the event loop for well over a second.
+    assert max(waits) < 0.5
+
+
 @pytest.mark.parametrize(
     ("body", "content_type", "code"),
     [
@@ -272,10 +312,54 @@ def test_a_request_that_does_not_carry_one_document_is_refused(
     assert target.dictionary.written == []
 
 
+# The API's rule: its parser reads no part header that holds a control character
+# other than the tab (docs/api.md, "Submitting a document").
+@pytest.mark.parametrize(
+    "parts",
+    [
+        (Part("document", DOCUMENT, "a\x00.pdf"),),
+        (Part("document", DOCUMENT, "a\x01.pdf"),),
+        (Part("document", DOCUMENT, "a\x7f.pdf"),),
+        (Part("document", DOCUMENT, "a\n.pdf"),),
+        (Part("note\x1f", b"n"), document_part(DOCUMENT)),
+        (document_part(DOCUMENT), Part("note", b"n", media_type="text/\x0b")),
+    ],
+    ids=["nul", "soh", "del", "line-feed", "another-parts-name", "another-header"],
+)
+def test_a_part_header_with_a_control_character_is_refused(
+    parts: tuple[Part, ...],
+) -> None:
+    target = Target()
+
+    response = target.submit(multipart(*parts))
+
+    assert_not_accepted(response, 400, "missing_document")
+    assert target.dictionary.written == []
+
+
+def test_a_part_header_may_hold_a_tab() -> None:
+    part = Part("document", DOCUMENT, "a\tb.pdf")
+
+    assert Target().submit(multipart(part)).status_code == 202
+
+
 def test_a_request_with_no_content_type_is_missing_a_document() -> None:
     assert_not_accepted(
         Target().send("POST", "/v1/jobs", SUBMISSION), 400, "missing_document"
     )
+
+
+def test_a_document_of_the_limit_is_never_written_to_disk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # What a spooled file does when it moves from memory to disk.
+    rolled: list[object] = []
+    monkeypatch.setattr(tempfile.SpooledTemporaryFile, "rollover", rolled.append)
+
+    response = Target().submit(multipart(document_part(png_of_size(DOCUMENT_LIMIT))))
+
+    assert response.status_code == 202
+    assert rolled == []
 
 
 def test_a_document_over_10_mib_is_too_large_before_it_is_checked() -> None:
@@ -359,6 +443,26 @@ def test_the_real_checker_judges_with_the_targets_page_limit(
     assert_not_accepted(response, status, code)
 
 
+@pytest.mark.parametrize(
+    ("document", "example"),
+    [
+        (bytes(DOCUMENT_LIMIT + 1), "problem-document-too-large.json"),
+        (fixture("encrypted.pdf"), "problem-unreadable-document.json"),
+    ],
+    ids=["413", "422"],
+)
+def test_a_refusal_has_the_title_the_contracts_examples_give_it(
+    document: bytes, example: str
+) -> None:
+    response = Target().submit(multipart(document_part(document)))
+
+    expected = json.loads((EXAMPLES / example).read_bytes())
+    assert (response.status_code, response.json()["title"]) == (
+        expected["status"],
+        expected["title"],
+    )
+
+
 @pytest.mark.parametrize(("waiting", "status"), [(1, 202), (2, 503), (3, 503)])
 def test_at_the_limit_of_unfinished_jobs_a_submission_is_refused(
     waiting: int, status: int
@@ -409,6 +513,53 @@ def test_submissions_at_once_do_not_pass_the_limit_together() -> None:
     assert target.submit().status_code == 202
 
 
+class SlowCount(Delivery):
+    """Counts what was spawned. The count the second submission asks for is taken
+    while the first is being written, and comes back after it was answered."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked = 0
+        self.asking = threading.Lock()
+        self.second_counted = threading.Event()
+        self.first_answered = threading.Event()
+
+    def unfinished(self) -> int:
+        with self.asking:
+            self.asked += 1
+            turn, count = self.asked, len(self.spawned)
+        if turn == 1:
+            assert self.second_counted.wait(30)
+        if turn == 2:
+            self.second_counted.set()
+            assert self.first_answered.wait(30)
+        return count
+
+
+def test_a_count_taken_before_a_job_was_spawned_does_not_miss_it() -> None:
+    delivery = SlowCount()
+    app = create_app(
+        Store(FakeDict()), delivery, Settings(max_unfinished=1), clock=lambda: NOW
+    )
+
+    async def run() -> list[int]:
+        transport = httpx.ASGITransport(app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            headers = {"content-type": MULTIPART}
+            submissions = [
+                asyncio.create_task(
+                    c.post("/v1/jobs", content=SUBMISSION, headers=headers)
+                )
+                for _ in range(2)
+            ]
+            await asyncio.wait(submissions, return_when=asyncio.FIRST_COMPLETED)
+            delivery.first_answered.set()
+            return sorted([(await each).status_code for each in submissions])
+
+    assert asyncio.run(run()) == [202, 503]
+    assert len(delivery.spawned) == 1
+
+
 @pytest.mark.parametrize(
     ("after", "status"), [(timedelta(seconds=-1), 202), (timedelta(0), 503)]
 )
@@ -422,6 +573,35 @@ def test_past_the_deadline_a_submission_is_refused_and_writes_nothing(
     assert response.status_code == status
     check_response(response, "post", "/v1/jobs")
     assert bool(target.dictionary.written) == (status == 202)
+
+
+# The contract's order: the request and its document are judged before the
+# service says whether it takes documents now.
+@pytest.mark.parametrize(
+    ("body", "status", "code"),
+    [
+        (multipart(), 400, "missing_document"),
+        (
+            multipart(document_part(bytes(DOCUMENT_LIMIT + 1))),
+            413,
+            "document_too_large",
+        ),
+        (multipart(document_part(b"text")), 415, "unsupported_document_type"),
+        (
+            multipart(document_part(fixture("encrypted.pdf"))),
+            422,
+            "unreadable_document",
+        ),
+    ],
+    ids=["400", "413", "415", "422"],
+)
+def test_a_bad_submission_gets_its_own_refusal_at_the_limit_and_past_the_deadline(
+    body: bytes, status: int, code: str
+) -> None:
+    target = Target(max_unfinished=1, stop_at=NOW)
+    target.delivery.waiting = 1
+
+    assert_not_accepted(target.submit(body), status, code)
 
 
 def test_a_count_that_fails_is_unavailable_and_writes_nothing() -> None:
@@ -806,9 +986,9 @@ def test_a_client_that_leaves_before_its_body_is_whole_is_missing_a_document() -
     assert sent[0]["status"] == 400
 
 
-def test_a_lifespan_is_served() -> None:
+def lifespan(app: Starlette, sent: list[str]) -> None:
+    """Starts the application and stops it, as its server would."""
     received = [{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}]
-    sent: list[str] = []
 
     async def receive() -> dict[str, Any]:
         return received.pop(0)
@@ -816,9 +996,38 @@ def test_a_lifespan_is_served() -> None:
     async def answer(message: MutableMapping[str, Any]) -> None:
         sent.append(message["type"])
 
-    asyncio.run(Target().app({"type": "lifespan"}, receive, answer))
+    asyncio.run(app({"type": "lifespan"}, receive, answer))
+
+
+def test_the_application_starts_with_a_checker_that_works() -> None:
+    sent: list[str] = []
+
+    lifespan(Target().app, sent)
 
     assert sent == ["lifespan.startup.complete", "lifespan.shutdown.complete"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("no-such-checker",),
+        (sys.executable, str(STAND_IN), "exit=1"),
+        (sys.executable, str(STAND_IN), _verdict("unreadable_document")),
+    ],
+    ids=["cannot-be-started", "fails", "refuses-a-sound-pdf"],
+)
+def test_the_application_does_not_start_with_a_checker_that_cannot_work(
+    command: tuple[str, ...], logs: StringIO
+) -> None:
+    sent: list[str] = []
+    target = Target(Checker(page_limit=1, command=command))
+
+    with pytest.raises(NoVerdictError):
+        lifespan(target.app, sent)
+
+    assert sent == ["lifespan.startup.failed"]
+    (line,) = [line for line in lines(logs) if line["level"] == "ERROR"]
+    assert line["message"].startswith("the checker does not work: ")
 
 
 # Logs.

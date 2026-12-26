@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -25,13 +26,12 @@ LARGE = b"%PDF-" + bytes(4 * 1024 * 1024)
 posix = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no signals")
 
 
-def stand_in(how: str, *, time_limit: float = 30.0, max_at_once: int = 2) -> Checker:
-    return Checker(
-        page_limit=7,
-        command=(sys.executable, str(STAND_IN), how),
-        time_limit=time_limit,
-        max_at_once=max_at_once,
-    )
+def command(how: str) -> tuple[str, ...]:
+    return (sys.executable, str(STAND_IN), how)
+
+
+def stand_in(how: str, *, time_limit: float = 30.0) -> Checker:
+    return Checker(page_limit=7, command=command(how), time_limit=time_limit)
 
 
 @pytest.fixture
@@ -65,14 +65,12 @@ def test_the_checker_judges_a_document_with_the_pipelines_code(
     assert (None if refusal is None else refusal.code) == code
 
 
-def test_the_checker_is_given_the_page_limit_and_the_caps_of_the_api(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    with pytest.raises(NoVerdictError):
-        check(stand_in("exit=0", time_limit=10))
+def test_the_checker_is_given_the_page_limit_and_the_caps_of_the_api() -> None:
+    # With the time limit a checker has unless it is given one: the API's.
+    refusal = check(Checker(page_limit=7, command=command("arguments")))
 
-    written = next(r for r in caplog.records if "standard error" in r.message)
-    assert json.loads(str(written.__dict__["stderr"])) == [
+    assert refusal is not None
+    assert json.loads(refusal.message) == [
         "--page-limit",
         "7",
         "--cpu-seconds",
@@ -80,6 +78,57 @@ def test_the_checker_is_given_the_page_limit_and_the_caps_of_the_api(
         "--address-space",
         str(2 * 1024**3),
     ]
+
+
+def test_of_what_the_checker_writes_to_standard_error_no_text_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    canary = "canary-7f3a"
+
+    with pytest.raises(NoVerdictError, match="status 1"):
+        check(stand_in(f"raise={canary}"))
+
+    (written,) = [r for r in caplog.records if "standard error" in r.message]
+    logged = written.__dict__
+    # Where it failed and as what, and no line after the exception's own.
+    assert logged["exception"] == "KeyError"
+    frames = str(logged["traceback"]).splitlines()
+    assert len(frames) == 1
+    assert re.fullmatch(r'File ".*stand_in_checker\.py", line \d+', frames[0])
+    assert logged["stderr_bytes"] > 100
+    assert canary not in str(logged)
+
+
+@pytest.mark.parametrize(
+    ("said", "logged"),
+    [
+        ("a warning that quotes canary\n", {}),
+        (
+            'Traceback (most recent call last):\n  File "a.py", line 3, in f\n'
+            "    canary()\n",
+            {"traceback": 'File "a.py", line 3'},
+        ),
+        (
+            'Traceback (most recent call last):\n  File "a.py", line 3, in f\n'
+            "<canary>\n",
+            {"traceback": 'File "a.py", line 3'},
+        ),
+    ],
+    ids=["no-traceback", "cut-off", "no-class-name"],
+)
+def test_only_a_tracebacks_frames_and_class_are_taken_from_standard_error(
+    said: str, logged: dict[str, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    with pytest.raises(NoVerdictError):
+        check(stand_in(f"says={said}"))
+
+    (written,) = [r for r in caplog.records if "standard error" in r.message]
+    taken = {
+        name: value
+        for name, value in written.__dict__.items()
+        if name in ("stderr", "traceback", "exception")
+    }
+    assert taken == logged
 
 
 def test_an_accepted_verdict_gets_no_refusal() -> None:
@@ -208,7 +257,17 @@ def _running(pid: int) -> bool:
     return True
 
 
+@posix
+def test_the_checker_is_run_in_a_process_group_of_its_own() -> None:
+    refusal = check(stand_in("group"))
+
+    assert refusal is not None
+    pid, group = map(int, refusal.message.split())
+    assert group == pid
+
+
 def test_at_most_two_documents_are_checked_at_once(marks: Path) -> None:
+    # With no number of its own given: the default, C172's.
     checker = stand_in(f"wait={marks}")
 
     async def run() -> None:

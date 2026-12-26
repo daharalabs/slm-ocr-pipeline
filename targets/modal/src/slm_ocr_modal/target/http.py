@@ -10,6 +10,7 @@ failure's message, which may name the engine's URL.
 """
 
 import asyncio
+import contextlib
 import logging
 import re
 import traceback
@@ -45,8 +46,15 @@ _logger = logging.getLogger(__name__)
 
 # The largest request body that is judged on its fields: 10 MiB + 64 KiB (C14).
 BODY_ALLOWANCE = DOCUMENT_LIMIT + 64 * 1024
+# The most of a body the parser is given before other requests get their turn.
+_PIECE = 64 * 1024
+# A control character other than the tab, which the API reads in no part header.
+_CONTROL = re.compile(rb"[\x00-\x08\x0a-\x1f\x7f]")
 # The contract's pattern. An ID that does not match it names no job.
 _JOB_ID = re.compile(r"[A-Za-z0-9_-]+")
+# The names RFC 9110 gives 413 and 422, which the contract's examples and the API
+# use. Python 3.12 has the older ones.
+_TITLES = {413: "Content Too Large", 422: "Unprocessable Content"}
 # What the client of a job reads when its call ended and recorded nothing.
 _NOT_RECORDED = "The job ended without an outcome. Submit the document again."
 
@@ -122,12 +130,22 @@ class _Parser(MultiPartParser):
     spool_max_size = BODY_ALLOWANCE
     ended = False
 
+    def on_header_value(self, data: bytes, start: int, end: int) -> None:
+        if _CONTROL.search(data, start, end):
+            raise MultiPartException("A part header holds a control character.")
+        super().on_header_value(data, start, end)
+
     def on_end(self) -> None:
         self.ended = True
 
 
-async def _replay(body: bytes) -> AsyncGenerator[bytes]:
-    yield body
+async def _in_pieces(body: bytes) -> AsyncGenerator[bytes]:
+    """``body`` for the parser, which does not yield while it works on what it is
+    given: a body of many small parts given whole would hold up every other
+    request."""
+    for start in range(0, len(body), _PIECE):
+        yield body[start : start + _PIECE]
+        await asyncio.sleep(0)
 
 
 async def _parse_multipart(headers: Headers, body: bytes) -> FormData:
@@ -136,7 +154,7 @@ async def _parse_multipart(headers: Headers, body: bytes) -> FormData:
         raise _missing_document()
     parser = _Parser(
         headers,
-        _replay(body),
+        _in_pieces(body),
         # The body is already bounded. The parser's own limits are lower, and
         # would refuse fields that the contract says are ignored.
         max_files=BODY_ALLOWANCE,
@@ -188,8 +206,10 @@ class _Target:
         self._settings = settings
         self._checker = checker
         self._clock = clock
-        # The submissions being written, which the delivery does not count yet.
+        # The submissions being written, which the delivery does not count yet,
+        # and how many have stopped being written since the application started.
         self._accepting = 0
+        self._released = 0
 
     async def submit(self, request: Request) -> Response:
         document = await _read_document(request)
@@ -207,6 +227,7 @@ class _Target:
             raise _unavailable("The job cannot be accepted. Try again later.") from None
         finally:
             self._accepting -= 1
+            self._released += 1
         _logger.info("a job was accepted", extra=about)
         return JSONResponse(
             {"job_id": job_id, "status": JobStatus.QUEUED},
@@ -238,6 +259,11 @@ class _Target:
         stop_at = self._settings.stop_at
         if stop_at is not None and self._clock() >= stop_at:
             raise _unavailable("The service is stopping.")
+        # A submission that stops being written while the jobs are counted may
+        # have been spawned too late for the count, so it is added to it. One
+        # that the count has is then counted twice, which refuses too early
+        # rather than too late.
+        released = self._released
         try:
             waiting = await asyncio.to_thread(self._delivery.unfinished)
         except Exception as error:
@@ -246,7 +272,8 @@ class _Target:
                 extra={"error": _causes(error)},
             )
             raise _unavailable("The job cannot be accepted. Try again later.") from None
-        if waiting + self._accepting >= self._settings.max_unfinished:
+        waiting += self._accepting + self._released - released
+        if waiting >= self._settings.max_unfinished:
             _logger.warning("too many jobs are unfinished")
             raise _unavailable("Too many jobs are unfinished. Try again later.")
 
@@ -345,7 +372,7 @@ def _problem(
     headers: dict[str, str] | None = None,
 ) -> Response:
     body: dict[str, str | int] = {
-        "title": HTTPStatus(status).phrase,
+        "title": _TITLES.get(status, HTTPStatus(status).phrase),
         "status": status,
         "detail": detail,
     }
@@ -401,6 +428,10 @@ class _Contained:
         self._app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            # A failure to start is the server's to hear of, and stops it.
+            await self._app(scope, receive, send)
+            return
         try:
             await self._app(scope, receive, send)
         except Exception as error:
@@ -427,17 +458,24 @@ def create_app(
     clock: Callable[[], datetime] = _now,
 ) -> Starlette:
     """The application, over ``store`` and ``delivery``. ``checker`` is the one
-    that ``settings`` describes, unless another is given."""
+    that ``settings`` describes, unless another is given. The application does
+    not start with a checker that cannot work, as the API does not."""
     # It logs what it cannot read of a body, a byte at a time.
     logging.getLogger("python_multipart").setLevel(logging.ERROR)
-    target = _Target(
-        store,
-        delivery,
-        settings,
-        checker or Checker(page_limit=settings.page_limit),
-        clock,
-    )
+    checker = checker or Checker(page_limit=settings.page_limit)
+    target = _Target(store, delivery, settings, checker, clock)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: Starlette) -> AsyncGenerator[None]:
+        try:
+            await checker.probe()
+        except NoVerdictError as error:
+            _logger.error("the checker does not work: %s", error)
+            raise
+        yield
+
     app = Starlette(
+        lifespan=lifespan,
         routes=[
             Route("/v1/jobs", target.submit, methods=["POST"]),
             Route("/v1/jobs/{job_id}", target.read_job, methods=["GET"]),

@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
 import signal
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -28,8 +29,12 @@ ADDRESS_SPACE = 2 * 1024**3
 MAX_AT_ONCE = 2
 # The most a checker may answer; a verdict is one short line.
 _MAX_ANSWER = 64 * 1024
-# The most of its standard error that is logged.
+# The most of its standard error that is looked at.
 _MAX_ERRORS = 16 * 1024
+# The lines of a Python traceback.
+_TRACEBACK = "Traceback (most recent call last):"
+_FRAME = re.compile(r'  (File "[^"]*", line \d+)')
+_CLASS_NAME = re.compile(r"[A-Za-z_][\w.]*(?=:|$)")
 # What the checker may have of the environment, which on Modal also holds the
 # container's credentials: it reads an untrusted document.
 _ENVIRONMENT = (
@@ -43,6 +48,30 @@ _ENVIRONMENT = (
     "ORT_DISABLE_TELEMETRY",
     # Without it Python does not start on Windows, a development platform only.
     "SYSTEMROOT",
+)
+# A PDF of one blank page, for the check at startup: the API's.
+_PROBE = (
+    b"%PDF-1.7\n"
+    b"1 0 obj\n"
+    b"<< /Type /Catalog /Pages 2 0 R >>\n"
+    b"endobj\n"
+    b"2 0 obj\n"
+    b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>\n"
+    b"endobj\n"
+    b"3 0 obj\n"
+    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] >>\n"
+    b"endobj\n"
+    b"xref\n"
+    b"0 4\n"
+    b"0000000000 65535 f \n"
+    b"0000000009 00000 n \n"
+    b"0000000058 00000 n \n"
+    b"0000000115 00000 n \n"
+    b"trailer\n"
+    b"<< /Size 4 /Root 1 0 R >>\n"
+    b"startxref\n"
+    b"184\n"
+    b"%%EOF\n"
 )
 # The signals that end a checker because of its document: the one of its cap on
 # CPU time, and those a crash ends in. Windows has only some of them.
@@ -130,6 +159,14 @@ class Checker:
         async with self._slots:
             return await self._run(document)
 
+    async def probe(self) -> None:
+        """Checks a built-in PDF, so that a checker that cannot work is found at
+        startup and not at a client's document. Raises ``NoVerdictError`` when
+        the PDF is not accepted."""
+        refusal = await self.check(_PROBE)
+        if refusal is not None:
+            raise NoVerdictError(f"the checker refused a sound PDF: {refusal.code}")
+
     async def _run(self, document: bytes) -> Refusal | None:
         try:
             process = await asyncio.create_subprocess_exec(
@@ -148,7 +185,7 @@ class Checker:
             ) from error
         try:
             async with asyncio.timeout(self._time_limit):
-                answer, errors = await _converse(process, document)
+                answer, errors, written = await _converse(process, document)
                 status = await process.wait()
         except TimeoutError:
             _logger.warning("a check ran out of time")
@@ -157,12 +194,32 @@ class Checker:
             with contextlib.suppress(ProcessLookupError):
                 process.kill()
             await process.wait()
-        if errors:
+        if written:
+            # None of its text: a failure's message can quote the document.
             _logger.warning(
                 "the checker wrote to standard error",
-                extra={"stderr": errors.decode(errors="replace")},
+                extra={"stderr_bytes": written} | _where_it_failed(errors),
             )
         return _judge(status, answer)
+
+
+def _where_it_failed(errors: bytes) -> dict[str, str]:
+    """The frames and the exception's class of the first traceback in ``errors``,
+    if it has one. Nothing after that traceback is looked at: its message begins
+    there, and can hold lines that look like anything."""
+    lines = iter(errors.decode(errors="replace").splitlines())
+    # This reads the lines up to the traceback's first.
+    if _TRACEBACK not in lines:
+        return {}
+    frames: list[str] = []
+    for line in lines:
+        if frame := _FRAME.match(line):
+            frames.append(frame[1])
+        elif not line.startswith(" "):
+            where = {"traceback": "\n".join(frames)}
+            name = _CLASS_NAME.match(line)
+            return where | ({"exception": name[0]} if name else {})
+    return {"traceback": "\n".join(frames)}
 
 
 def _unreadable(message: str) -> Refusal:
@@ -193,8 +250,9 @@ def _judge(status: int, answer: bytes) -> Refusal | None:
 
 async def _converse(
     process: asyncio.subprocess.Process, document: bytes
-) -> tuple[bytes, bytes]:
-    """Sends the checker ``document`` and hears what it says until it closes."""
+) -> tuple[bytes, bytes, int]:
+    """Sends the checker ``document`` and hears what it says until it closes: its
+    answer, the start of its standard error and how many bytes that was."""
     # Each is a pipe, as it was started.
     stdin = cast("asyncio.StreamWriter", process.stdin)
     stdout = cast("asyncio.StreamReader", process.stdout)
@@ -209,18 +267,21 @@ async def _converse(
         # Closed, so that the checker sees where the document ends.
         stdin.close()
 
-    _, answer, errors = await asyncio.gather(
+    _, (answer, _), (errors, written) = await asyncio.gather(
         send(),
         _read(stdout, _MAX_ANSWER + 1),
         _read(stderr, _MAX_ERRORS),
     )
-    return answer, errors
+    return answer, errors, written
 
 
-async def _read(stream: asyncio.StreamReader, most: int) -> bytes:
+async def _read(stream: asyncio.StreamReader, most: int) -> tuple[bytes, int]:
     """Reads ``stream`` to its end, so that a process that says much is not held
-    by a full pipe, keeping no more than ``most`` bytes of it."""
+    by a full pipe, keeping no more than ``most`` bytes of it. Also answers how
+    many there were."""
     kept = bytearray()
+    size = 0
     while chunk := await stream.read(64 * 1024):
+        size += len(chunk)
         kept += chunk[: most - len(kept)]
-    return bytes(kept)
+    return bytes(kept), size
