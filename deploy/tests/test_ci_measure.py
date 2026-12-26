@@ -43,6 +43,7 @@ def test_the_watched_files_are_the_configuration_and_the_measurement() -> None:
         "deploy/kubernetes/overlays/kind/size.conf",
         "deploy/kubernetes/overlays/kind/valkey-size.yaml",
         "deploy/slm_kube/measure.py",
+        "deploy/slm_kube/scaling.py",
     } <= set(watched)
 
 

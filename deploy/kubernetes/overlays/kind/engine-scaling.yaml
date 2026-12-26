@@ -1,0 +1,15 @@
+# kind's scaler (C101): at most one engine on each of the 2 GPUs that
+# `just kind-up` advertises on the GPU node.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: engine
+spec:
+  maxReplicaCount: 2
+  pollingInterval: 5
+  cooldownPeriod: 30
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 0

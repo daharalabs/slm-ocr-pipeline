@@ -3,7 +3,6 @@ that outlives its pod (C97, C98)."""
 
 import time
 import uuid
-from collections.abc import Iterator
 
 import pytest
 
@@ -11,7 +10,6 @@ from kind_support import (
     delete_pod,
     get,
     kubectl,
-    pods,
     read_pod,
     scale,
     valkey_cli,
@@ -24,15 +22,10 @@ pytestmark = pytest.mark.kubernetes
 
 
 @pytest.fixture(scope="module", autouse=True)
-def workers_stopped() -> Iterator[None]:
+def workers_stopped(scaled_by_hand: None) -> None:
     """No worker while these write entries to the job stream, which one would
-    take."""
-    running = len(pods("worker"))
+    take, and KEDA, which would start one for them, paused."""
     scale("deployment/worker", 0)
-    try:
-        yield
-    finally:
-        scale("deployment/worker", running)
 
 
 def test_the_default_user_is_refused() -> None:

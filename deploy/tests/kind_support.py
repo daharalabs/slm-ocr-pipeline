@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
@@ -27,6 +28,26 @@ kubectl = cluster.kubectl
 
 def get(*arguments: str) -> Any:
     return json.loads(kubectl("get", *arguments, "--output", "json").stdout)
+
+
+@contextmanager
+def sampling[T](read: Callable[[], T]) -> Generator[list[T]]:
+    """What ``read`` answers, every second while the block runs."""
+    samples: list[T] = []
+    stop = threading.Event()
+
+    def sample() -> None:
+        while not stop.is_set():
+            samples.append(read())
+            stop.wait(1)
+
+    sampler = threading.Thread(target=sample)
+    sampler.start()
+    try:
+        yield samples
+    finally:
+        stop.set()
+        sampler.join(timeout=60)
 
 
 def wait_until[T](
@@ -280,12 +301,13 @@ def reset_refusals() -> None:
     assert inspect("ACL LOG RESET") == ["OK"]
 
 
-def assert_neither_program_was_refused() -> None:
-    """``ACL LOG`` holds no refusal of the API's or the worker's commands, as it
-    would of a command their users lack (C98)."""
+def assert_no_program_was_refused() -> None:
+    """``ACL LOG`` holds no refusal of the API's, the worker's or the scaler's
+    commands, as it would of a command their users lack (C98)."""
     lines = inspect("ACL LOG 128")
     refused = {lines[at + 1] for at, line in enumerate(lines) if line == "username"} & {
         "api",
         "worker",
+        "keda",
     }
     assert not refused, "\n".join(lines)
