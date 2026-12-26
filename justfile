@@ -194,8 +194,9 @@ worker $SLM_OCR_ENGINE_URL=env("SLM_OCR_ENGINE_URL", "http://127.0.0.1:18000") $
 serve-memory *options:
     uv run --locked python -m slm_ocr_contract.memory {{options}}
 
-# The Modal target's application, its store in memory and its delivery a stand-in
-# that parses nothing; spends nothing and uses nothing of Modal.
+# The Modal target's application, its store in memory and its parses run in the
+# same process, with the simulator as the engine (just sim; just fetch-models);
+# spends nothing and uses nothing of Modal.
 
 # Serve the Modal target's application in the foreground
 serve-modal-local *options:

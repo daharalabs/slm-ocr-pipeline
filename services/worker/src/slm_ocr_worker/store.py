@@ -68,6 +68,12 @@ _GIVEN_UP = {
 }
 
 
+def given_up_message(reason: DeadLetterReason) -> str:
+    """What the record of a job given up on for ``reason`` says, which the job's
+    client reads. The Modal target's records say the same."""
+    return f"The job was given up on: {_GIVEN_UP[reason]}."
+
+
 def is_transient(error: redis.RedisError) -> bool:
     """Whether ``error`` is one that trying again may mend: no connection, no
     answer in time, or a server that says it cannot answer now (C74 g). Any other
@@ -433,7 +439,7 @@ class JobStore:
                 self._job_ttl,
                 _now(),
                 reason.value,
-                f"The job was given up on: {_GIVEN_UP[reason]}.",
+                given_up_message(reason),
                 message,
                 self._dead_letter_maxlen,
             ],

@@ -792,19 +792,21 @@ jobs:
           docker compose --profile valkey logs --tail=50 simulator
 
   # The contract suite and Schemathesis over real HTTP, against the Modal
-  # target's application (C180), with its store in memory and the stand-in
-  # delivery, which parses nothing. Nothing of Modal is used: the job holds no
+  # target's application (C180), with its store in memory and the local
+  # delivery, which runs the body of the parse function in the server's process,
+  # against the simulator. Nothing of Modal is used: the job holds no
   # credentials.
   contract-modal-local:
     runs-on: ubuntu-24.04
-    # Three Schemathesis runs of about 75 s each on a developer's machine, and
-    # little else.
     timeout-minutes: 15
     env:
       # List every test, so the log shows what ran.
       PYTEST_ADDOPTS: --verbose
       # So that the logs are complete while the servers are still running.
       PYTHONUNBUFFERED: "1"
+      # The most pages a PDF may have, for the application and for its parse
+      # alike. The suite submits a PDF of as many blank pages, so it is low.
+      SLM_OCR_TARGET_PAGE_LIMIT: "10"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -820,57 +822,85 @@ jobs:
         with:
           tool: just@1.59.0
 
-      # The checker is in it.
+      # The checker and the parse process are in it.
       - name: Install the locked environment
         run: uv sync --locked
 
-      # One instance for each outcome. The delays keep a job unfinished long
-      # enough for the suite to see it so.
-      - name: Start the application, once for each outcome
+      # The Python job's cache of the weights, which it alone saves.
+      - name: Name the weights cache after the revision and the checksums
+        id: weights-key
         run: |
+          name=$(uv run --locked python -c 'from slm_ocr.pipeline import models; print("-".join([models.LAYOUT_REVISION, *(file.sha256 for file in models.LAYOUT_FILES)]))')
+          echo "key=layout-model-$name" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the layout model's weights
+        id: weights
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/slm-ocr/models
+          key: ${{ steps.weights-key.outputs.key }}
+
+      - name: just fetch-models
+        if: steps.weights.outputs.cache-hit != 'true'
+        run: just fetch-models
+
+      - name: Start the simulator
+        run: |
+          docker compose up --detach simulator
+          for _ in $(seq 60); do
+            if curl --silent --fail --output /dev/null http://127.0.0.1:18000/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker compose logs
+          exit 1
+
+      # One server at a time, as each runs two parses at once: for each outcome,
+      # one for the suite and then one for Schemathesis, started afresh so that
+      # the suite's jobs do not count against the limit on unfinished ones. Each
+      # is stopped with SIGTERM, which ends its parses (docs/contract.md).
+      - name: just contract and just schemathesis, once for each outcome
+        run: |
+          serve() {
+            env "${settings[@]}" just serve-modal-local --port "$port" \
+              > "$RUNNER_TEMP/$1-modal-local-$outcome.log" 2>&1 &
+            curl --silent --show-error --output /dev/null --retry 30 \
+              --retry-delay 1 --retry-connrefused "http://127.0.0.1:$port/"
+          }
+          stop() {
+            pkill -TERM -f "slm_ocr_modal.target.local --port $port"
+            for _ in $(seq 60); do
+              pgrep -f "slm_ocr_modal.target.local --port $port" > /dev/null || return 0
+              sleep 1
+            done
+            echo "::error::the application on port $port did not stop"
+            return 1
+          }
           for instance in succeeded:18040 partial:18041 failed:18042; do
             outcome=${instance%:*} port=${instance#*:}
-            just serve-modal-local --port "$port" --outcome "$outcome" \
-              --delay-before-running 1 --delay-before-end 1 \
-              > "$RUNNER_TEMP/serve-modal-local-$outcome.log" 2>&1 &
-          done
-          for port in 18040 18041 18042; do
-            curl --silent --show-error --output /dev/null --retry 30 \
-              --retry-delay 1 --retry-connrefused "http://127.0.0.1:$port/"
-          done
-
-      - name: just contract, expecting succeeded
-        run: >-
-          just contract http://127.0.0.1:18040 --expect-outcome succeeded
-          --poll-interval 0.2 --require-unfinished --page-limit 500
-
-      - name: just contract, expecting partial
-        run: >-
-          just contract http://127.0.0.1:18041 --expect-outcome partial
-          --poll-interval 0.2 --require-unfinished --page-limit 500
-
-      - name: just contract, expecting failed
-        run: >-
-          just contract http://127.0.0.1:18042 --expect-outcome failed
-          --poll-interval 0.2 --require-unfinished --page-limit 500
-
-      # Instances with no delays, so that the generated requests reach
-      # results, which the delayed ones mostly answer with "not finished".
-      - name: just schemathesis, once for each outcome
-        run: |
-          for instance in succeeded:18050 partial:18051 failed:18052; do
-            outcome=${instance%:*} port=${instance#*:}
-            just serve-modal-local --port "$port" --outcome "$outcome" \
-              > "$RUNNER_TEMP/schemathesis-modal-local-$outcome.log" 2>&1 &
-            curl --silent --show-error --output /dev/null --retry 30 \
-              --retry-delay 1 --retry-connrefused "http://127.0.0.1:$port/"
-            echo "== outcome $outcome"
+            settings=()
+            case $outcome in
+              partial) settings=("SLM_OCR_MAX_TOKENS=2500") ;;
+              # Every recognition request answers 500, which is not retried.
+              failed) settings=("SLM_OCR_TARGET_EXTRA_ENGINE_HEADERS=X-Return-Error: 500") ;;
+            esac
+            echo "== just contract, expecting $outcome"
+            serve contract
+            just contract "http://127.0.0.1:$port" --expect-outcome "$outcome" \
+              --poll-interval 0.2 --require-unfinished --page-limit "$SLM_OCR_TARGET_PAGE_LIMIT"
+            stop
+            echo "== just schemathesis, outcome $outcome"
+            serve schemathesis
             just schemathesis "http://127.0.0.1:$port"
+            stop
           done
 
       - name: Show the logs of the application
         if: always()
-        run: tail --lines=200 "$RUNNER_TEMP"/*-modal-local-*.log
+        run: |
+          tail --lines=200 "$RUNNER_TEMP"/*-modal-local-*.log
+          docker compose logs --tail=50 simulator
 
   # The two container images, built for linux/amd64 and checked: each runs as
   # UID 10001 with a read-only root file system and no capability, the API
