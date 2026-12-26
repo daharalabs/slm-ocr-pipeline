@@ -64,7 +64,8 @@ patches:
     target:
       kind: StatefulSet
       name: valkey
-# The job store's address as KEDA, in another namespace, reaches it.
+# The job store's address as KEDA, in another namespace, reaches it, and the
+# namespace whose engines' queue it reads.
 replacements:
   - source:
       kind: Namespace
@@ -77,6 +78,14 @@ replacements:
           - spec.triggers.[name=jobs].metadata.address
         options:
           delimiter: "."
+          index: 1
+      - select:
+          kind: ScaledObject
+          name: engine
+        fieldPaths:
+          - spec.triggers.[name=queue].metadata.query
+        options:
+          delimiter: '"'
           index: 1
 configMapGenerator:
   - name: valkey-config

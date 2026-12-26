@@ -132,7 +132,7 @@ The `ending` label is one of:
 
 An entry is counted once, however many steps it takes to let go of it. When the worker takes on again an entry whose hand-back it is still trying to make, that hand-back is given up and counts as nothing: the entry is counted when the worker lets go of it, and timed from when it first took it.
 
-Milestone 9 configures the scraping and the dashboards. A kubelet's probes and a scraper come to the pod's IP, so [a pod](#in-a-pod) needs `WORKER_LISTEN_ADDR=0.0.0.0:8081`. Autoscaling does not read these: with no worker running there is nothing to scrape, so it reads the job store.
+On the Kubernetes target, [Prometheus scrapes them](kubernetes.md#scraping) and [the dashboards](kubernetes.md#dashboards) show them. A kubelet's probes and a scraper come to the pod's IP, so [a pod](#in-a-pod) needs `WORKER_LISTEN_ADDR=0.0.0.0:8081`. Autoscaling does not read these: with no worker running there is nothing to scrape, so it reads the job store.
 
 ## In a pod
 

@@ -4,7 +4,7 @@
 import argparse
 import sys
 
-from slm_kube import api_keys, cluster, kind_secrets, measure
+from slm_kube import api_keys, cluster, dashboards, kind_secrets, measure
 
 
 def _secrets(_: argparse.Namespace) -> int:
@@ -49,6 +49,11 @@ def _new_key(args: argparse.Namespace) -> int:
     return 0
 
 
+def _dashboards(_: argparse.Namespace) -> int:
+    dashboards.write()
+    return 0
+
+
 def _down(args: argparse.Namespace) -> int:
     cluster.down(everything=args.all)
     return 0
@@ -65,6 +70,7 @@ def main(argv: list[str] | None = None) -> int:
     key_commands = keys.add_subparsers(dest="action", required=True)
     new = key_commands.add_parser("new", help="print a new key for a client")
     new.add_argument("client", help="the client ID the key is for")
+    commands.add_parser("dashboards", help="write deploy/dashboards/ from its source")
     down = commands.add_parser("down", help="delete the kind cluster")
     down.add_argument(
         "--all", action="store_true", help="and the local registries and network"
@@ -76,6 +82,7 @@ def main(argv: list[str] | None = None) -> int:
         "deploy": _deploy,
         "measure": _measure,
         "keys": _new_key,
+        "dashboards": _dashboards,
         "down": _down,
     }
     return handlers[args.command](args)

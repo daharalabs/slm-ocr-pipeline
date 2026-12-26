@@ -1,0 +1,21 @@
+# What the Prometheus Operator's Prometheus scrapes (C106): the metrics of every
+# API, worker and engine pod, by this monitor and worker-monitor.yaml and
+# engine-monitor.yaml. A cluster that runs Prometheus without the operator writes
+# its own configuration from them. Each series gets the namespace as `namespace`,
+# the pod as `pod` and the program's name as `job`; no interval is set, so
+# Prometheus's own applies.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: api
+  labels:
+    app.kubernetes.io/name: api
+spec:
+  jobLabel: app.kubernetes.io/name
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: api
+      app.kubernetes.io/component: metrics
+  endpoints:
+    # 8082, on each pod behind the Service (docs/api.md, "Metrics").
+    - port: metrics

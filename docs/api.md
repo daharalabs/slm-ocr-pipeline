@@ -90,7 +90,7 @@ It answers `GET /metrics`, in the [OpenMetrics](https://prometheus.io/docs/specs
 
 ### What is measured
 
-All are named `slm_ocr_api_…`, and only the API's own are exported. No label takes its value from a job, a document or anything else a client sends: each has a fixed set of values. Counts start at zero with each process, and every series is there from the start but those of `slm_ocr_api_request_seconds`, which come with their first request.
+On the Kubernetes target, [Prometheus scrapes them](kubernetes.md#scraping) and [the dashboards](kubernetes.md#dashboards) show them. All are named `slm_ocr_api_…`, and only the API's own are exported. No label takes its value from a job, a document or anything else a client sends: each has a fixed set of values. Counts start at zero with each process, and every series is there from the start but those of `slm_ocr_api_request_seconds`, which come with their first request.
 
 | Metric | Type | Labels | What it says |
 |---|---|---|---|

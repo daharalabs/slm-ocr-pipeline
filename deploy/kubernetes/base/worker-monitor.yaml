@@ -1,0 +1,15 @@
+# A PodMonitor, since no Service routes to the workers.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: worker
+  labels:
+    app.kubernetes.io/name: worker
+spec:
+  jobLabel: app.kubernetes.io/name
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: worker
+  podMetricsEndpoints:
+    # 8081, beside its health (docs/worker.md, "Metrics").
+    - port: http
