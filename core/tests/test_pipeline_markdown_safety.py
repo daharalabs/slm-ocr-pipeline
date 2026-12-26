@@ -212,6 +212,12 @@ def test_the_check_sees_what_it_is_there_to_catch(markdown: str) -> None:
         ("$a<b $", "$a\\<b $"),
         # Over two lines: text.
         ("$ a<b\n$", "$ a\\<b\n$"),
+        ("$ a<b\nc $", "$ a\\<b\nc $"),
+        ("$ a \\\nb<c $", "$ a \\\nb\\<c $"),
+        ("$ \\\na<b $", "$ \\\na\\<b $"),
+        # An escape is one character of the span, its first one too.
+        ("$ \\$ <b $", "$ \\$ < b $"),
+        ("$ a \\$ <b $", "$ a \\$ < b $"),
         ("$ \n a<b $", "$ \n a\\<b $"),
         # Escaped dollars are printed ones.
         ("\\$ a<b \\$", "\\$ a\\<b \\$"),
@@ -219,6 +225,8 @@ def test_the_check_sees_what_it_is_there_to_catch(markdown: str) -> None:
         ("Costs $5 and $10, <b>", "Costs $5 and $10, \\<b>"),
         ("Costs $ 5 and $ 10, <b>", "Costs $ 5 and $ 10, \\<b>"),
         ("$ 5 [1] $ 10", "$ 5 [1\\] $ 10"),
+        ("$  5 <x and $  10", "$  5 \\<x and $  10"),
+        ("$\t5 <x and $\t10", "$\t5 \\<x and $\t10"),
         ("From $ 5<x $2", "From $ 5\\<x $2"),
         # One amount alone does not stop a span.
         ("$ 2x<3 $ holds", "$ 2x< 3 $ holds"),

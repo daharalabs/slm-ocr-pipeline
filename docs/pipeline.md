@@ -218,6 +218,8 @@ A formula element is a `$$` block. In other text a math span is kept as math: `\
 
 Dollars pair in the order they are read, so a stray `$` before a spaced span can take its opening dollar, and the span is then escaped as text. Renderers differ on the spaced kind: pandoc and [markdown-it-texmath](https://github.com/goessner/markdown-it-texmath) do not read it as math, [mdit-py-plugins' dollarmath](https://mdit-py-plugins.readthedocs.io/en/latest/) does by default, and the math tests of olmOCR-bench take whatever is between two dollars. Reading a span as math changes only how its `<` and link brackets are made safe, never whether they are.
 
+The same spans are math when an element's text is normalised: no rule that removes a recogniser's markup alters one. A `**…**` pair in prose between two dollars that read as a span is therefore kept.
+
 ## ONNX Runtime's telemetry
 
 ONNX Runtime's official builds send telemetry to Microsoft by default, and only `ORT_DISABLE_TELEMETRY=1`, set before ONNX Runtime starts, stops it. The layout adapter sets it before it imports ONNX Runtime, which covers the command. A process that imported ONNX Runtime first can only be warned. So every image of a **target** sets `ORT_DISABLE_TELEMETRY=1` in its environment, as the API's and the worker's do; the Modal target's (milestone 6) is not built yet. A program that uses the library beside other users of ONNX Runtime should set it too. See [ADR 0007](adr/0007-layout-detection-on-onnx-runtime.md).

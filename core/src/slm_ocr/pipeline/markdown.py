@@ -43,7 +43,11 @@ from collections.abc import Iterable, Iterator
 from itertools import accumulate
 
 from slm_ocr.pipeline._table_html import reduce_table_html
-from slm_ocr.pipeline.normalisation import without_math_delimiters
+from slm_ocr.pipeline.normalisation import (
+    SPACED_SPAN,
+    TIGHT_SPAN,
+    without_math_delimiters,
+)
 from slm_ocr.result import Element, ElementStatus, ElementType, TextFormat
 
 # Page furniture (C22) by element type. A footnote is too, unless it is the note
@@ -51,22 +55,6 @@ from slm_ocr.result import Element, ElementStatus, ElementType, TextFormat
 _FURNITURE_TYPES = frozenset(
     {ElementType.PAGE_HEADER, ElementType.PAGE_FOOTER, ElementType.PAGE_NUMBER}
 )
-
-# A `$…$` span with no space just inside its dollars, by the rule of pandoc:
-# nor is its closing `$` before a digit, so that amounts of money open none.
-_TIGHT_SPAN = r"""
-    \$ (?![\s$]) (?: \\. | [^\\$\n] | \n(?![ \t]*\n) )+? (?<![\s\\]) \$ (?!\d)
-"""
-
-# A `$ … $` span, with a space just inside each dollar, as some recognisers write
-# inline math. It is on one line, and neither dollar is half of a `$$`. Its
-# closing `$` is not before a digit and does not open a tight span, and it does
-# not run from one amount, as in `$ 5`, to another.
-_SPACED_SPAN = rf"""
-    (?<!\$) \$ [ \t]+ (?: (?P<amount>(?=\d)) | (?!\d) )
-    (?: \\. | [^\\$\s] ) (?: \\. | [^\\$\n] )*?
-    [ \t] (?!{_TIGHT_SPAN}) \$ (?![\d$]) (?(amount) (?![ \t]+\d) )
-"""
 
 # What matters in text, in the order it has to be read in: a backslash escape
 # hides what follows it, so `\\[` is an escaped backslash and then a bracket.
@@ -81,8 +69,8 @@ _PIECE = re.compile(
     | (?P<escape> \\. )
     | (?P<dollar_math>
         \$\$ (?: \\. | [^\\$] | \$(?!\$) )+? \$\$
-      | {_TIGHT_SPAN}
-      | {_SPACED_SPAN}
+      | {TIGHT_SPAN}
+      | {SPACED_SPAN}
     )
     | (?P<special> [<\]] )
     """,

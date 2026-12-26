@@ -29,15 +29,34 @@ _OPENERS = frozenset(_OPENED_BY.values())
 # that grows with the square of its length: a search for a closing mark stops at
 # the next opening one.
 
+# The two `$…$` math spans, as verbose patterns that need `re.DOTALL`: what no
+# marker rule alters here is what the Markdown writer keeps as math (C27, C28).
+
+# A span with no space just inside its dollars, by the rule of pandoc: nor is its
+# closing `$` before a digit, so that amounts of money open none.
+TIGHT_SPAN = r"""
+    \$ (?![\s$]) (?: \\. | [^\\$\n] | \n(?![ \t]*\n) )+? (?<![\s\\]) \$ (?!\d)
+"""
+
+# A span with a space just inside each dollar, as some recognisers write inline
+# math. It is on one line, and neither dollar is half of a `$$`. Its closing `$`
+# is not before a digit and does not open a tight span, and it does not run from
+# one amount, as in `$ 5`, to another.
+SPACED_SPAN = rf"""
+    (?<!\$) \$ [ \t]+ (?: (?P<amount>(?=\d)) | (?!\d) )
+    (?: \\[^\n] | [^\\$\s] ) (?: \\[^\n] | [^\\$\n] )*?
+    [ \t] (?!{TIGHT_SPAN}) \$ (?![\d$]) (?(amount) (?![ \t]+\d) )
+"""
+
 # A math span in text, which no marker rule alters, or an escaped character,
-# which is no marker. A `$` opens a span only before a non-space and closes one
-# only after a non-space and before no digit, so that amounts of money do not.
+# which is no marker.
 _MATH_OR_ESCAPE = re.compile(
-    r"""
+    rf"""
     \$\$ (?:\\.|[^\\])+? \$\$
     | \\\[ (?:(?!\\\[).)+? \\\]
     | \\\( (?:(?!\\\().)+? \\\)
-    | \$ (?![\s$]) (?:\\.|(?!\n[ \t]*\n)[^$\\])+? (?<!\s) \$ (?!\d)
+    | {TIGHT_SPAN}
+    | {SPACED_SPAN}
     | \\.
     """,
     re.S | re.X,
