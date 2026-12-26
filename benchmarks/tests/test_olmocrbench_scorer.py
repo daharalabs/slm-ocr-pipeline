@@ -2,8 +2,9 @@
 that hold what each test expects pass them all, and the driver's figures are the
 ones the scorer's own command prints.
 
-No test of the fixture is a math test, so no browser is needed here, and none is
-downloaded.
+No test of the fixture is a math test, so only the test here that adds one needs
+the browser (``just bench-chromium``). Without it that test is skipped, or fails
+with ``SLM_OCR_REQUIRE_SCORERS=1``, as in CI.
 """
 
 import json
@@ -17,7 +18,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.protocols import Validator
 from make_documents import two_sizes
 
-from conftest import SCHEMA_PATH
+from conftest import REQUIRE_SCORERS_VARIABLE, SCHEMA_PATH
 from make_olmocrbench_fixture import COLUMNS, HEADER, RUNNING_HEAD, STEPS
 from olmocrbench_support import CATEGORIES, FIXTURE, PDFS, PERFECT, bench_with
 from runner_support import MODEL, SIMULATOR_ENGINE, committed_tree
@@ -235,6 +236,31 @@ def test_a_run_against_the_simulator_writes_a_valid_result_file_and_resumes(
 
     assert code == 0, said
     assert any("0 of 0 pages recorded, 3 kept" in line for line in said)
+
+
+def test_a_math_test_is_checked_and_scored(
+    tmp_path: Path, olmocrbench_environment: Path
+) -> None:
+    # Through the real scorer, which prints as its process exits once it has
+    # started its browser.
+    predictions = PERFECT | {COLUMNS: f"{PERFECT[COLUMNS]}\n$x$\n"}
+    bench = bench_with(tmp_path / "bench", predictions)
+    math = {"pdf": COLUMNS, "page": 1, "id": "math", "type": "math", "math": "x"}
+    (bench / "math.jsonl").write_text(json.dumps(math) + "\n", encoding="utf-8")
+    scorer = EnvironmentScorer(REPOSITORY, os.environ)
+
+    try:
+        scorer.check(bench, tmp_path / "check")
+    except ScoringError:
+        log = (tmp_path / "check" / "scorer.log").read_text("utf-8")
+        if "Executable doesn't exist" not in log:
+            raise
+        if os.environ.get(REQUIRE_SCORERS_VARIABLE) == "1":
+            raise
+        pytest.skip("the math tests' browser is not installed: just bench-chromium")
+    answer = scorer.score(bench, "slm-ocr", tmp_path / "score")
+
+    assert _counts(answer)["math"] == (1, 1)
 
 
 def test_math_tests_without_their_browser_are_refused_before_anything_is_scored(
