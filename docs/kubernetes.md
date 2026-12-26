@@ -81,7 +81,7 @@ kubectl port-forward --namespace monitoring service/grafana 3000:3000
 
 ### The cluster
 
-[Three nodes](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kind/cluster.yaml) from kind's node image for Kubernetes v1.37.0: a control plane, a node labelled `slm-ocr.dev/pool=cpu` and one labelled `slm-ocr.dev/pool=gpu`. After creating them, `just kind-up` advertises 2 `nvidia.com/gpu` on the GPU node by patching its status, and taints it `nvidia.com/gpu=present:NoSchedule`, so that the scheduler places pods on it as on a real GPU pool: the engine will request a GPU and tolerate the taint, and nothing else does.
+[Three nodes](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/kind/cluster.yaml) from kind's node image for Kubernetes v1.37.0: a control plane, a node labelled `slm-ocr.dev/pool=cpu` and one labelled `slm-ocr.dev/pool=gpu`. After creating them, `just kind-up` advertises 2 `nvidia.com/gpu` on the GPU node by patching its status, and taints it `nvidia.com/gpu=present:NoSchedule`, so that the scheduler places pods on it as on a real GPU pool: the engine requests a GPU and tolerates the taint, and nothing else does.
 
 The kubelets run with `singleProcessOOMKill: true`. Without it, a container that reaches its memory limit has every process killed; with it, the kernel kills one process, the one with the highest score ([Out of memory](#out-of-memory)), so a parse that needs too much memory is killed alone and its worker goes on. It is a requirement of any cluster that runs this stack, set in the kubelet's configuration, which a managed cluster may not let its operator change.
 

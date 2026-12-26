@@ -14,16 +14,16 @@ Tasks run in the order of the table, with these exceptions. 9.1, 9.2 and 9.3 eac
 | Task | Issue | Runs beside | Status |
 |---|---|---|---|
 | 9.0 Write the milestone 9 task breakdown | #140 | — | Done (#150) |
-| 9.1 Container images for the API and the worker | #141 | 9.2, 9.3 | Open |
-| 9.2 The API's metrics | #142 | 9.1, 9.3, 9.4 | Open |
-| 9.3 The kind cluster and the job store on it | #143 | 9.1, 9.2 | Open |
-| 9.4 The API, the worker and the engine on the cluster | #144 | 9.2 | Open |
-| 9.5 Autoscaling with KEDA | #145 | 9.6 | Open |
-| 9.6 Scraping and dashboards | #146 | 9.5 | Open |
-| 9.7 Default-deny network policies | #147 | — | Open |
-| 9.8 The exit evidence: from zero and back on kind | #148 | — | Open |
-| 9.10 Resend to another engine when one is draining | #207 | — | Open |
-| 9.9 Close the milestone | #149 | — | Open |
+| 9.1 Container images for the API and the worker | #141 | 9.2, 9.3 | Done (#151) |
+| 9.2 The API's metrics | #142 | 9.1, 9.3, 9.4 | Done (#152) |
+| 9.3 The kind cluster and the job store on it | #143 | 9.1, 9.2 | Done (#154) |
+| 9.4 The API, the worker and the engine on the cluster | #144 | 9.2 | Done (#161) |
+| 9.5 Autoscaling with KEDA | #145 | 9.6 | Done (#193) |
+| 9.6 Scraping and dashboards | #146 | 9.5 | Done (#201) |
+| 9.7 Default-deny network policies | #147 | — | Done (#202) |
+| 9.8 The exit evidence: from zero and back on kind | #148 | — | Done (#210) |
+| 9.10 Resend to another engine when one is draining | #207 | — | Done (#211) |
+| 9.9 Close the milestone | #149 | — | Done (closes #149) |
 
 GitHub issues are the live record of status; this table is a convenience and may lag.
 

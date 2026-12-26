@@ -766,9 +766,18 @@ def milestone_tag(numbers: Iterable[int]) -> str:
 
 def hero(sources: Sources, p: Palette) -> Figure:
     # The targets are the Modal target (milestone 6) and the Kubernetes target
-    # (milestones 7 to 9): planned until those are done.
-    built = combined_status(sources, (6, 7, 8, 9)) == "done"
-    targets_words = "two targets" if built else "two planned targets"
+    # (milestones 7 to 9): each planned until its milestones are done.
+    kubernetes_built = combined_status(sources, (7, 8, 9)) == "done"
+    modal_built = sources.milestone(6).status == "done"
+    targets_words = "two targets" if kubernetes_built else "two planned targets"
+    targets_alt = targets_words
+    if kubernetes_built and modal_built:
+        targets_chip = "Kubernetes or Modal"
+    elif kubernetes_built:
+        targets_chip = "Modal target planned"
+        targets_alt += ", Kubernetes proven on kind and Modal planned"
+    else:
+        targets_chip = "two targets planned"
     f = Figure(
         p,
         WIDTH,
@@ -778,7 +787,7 @@ def hero(sources: Sources, p: Palette) -> Figure:
         "Markdown and JSON elements come out. Documents in, Markdown and typed "
         "elements out, with small open-weight models.",
         alt="slm-ocr-pipeline. Documents in, Markdown and typed elements out, with "
-        f"small open-weight models; one contract, {targets_words}. An animated page "
+        f"small open-weight models; one contract, {targets_alt}. An animated page "
         "is scanned, its regions are outlined, and Markdown and JSON come out.",
     )
     kicker(f, "Open-weight document parsing · self-hosted")
@@ -810,7 +819,7 @@ def hero(sources: Sources, p: Palette) -> Figure:
     for chip in (
         "PDF · PNG · JPEG",
         "two-stage or single-stage",
-        "Kubernetes or Modal" if built else "two targets planned",
+        targets_chip,
     ):
         w = width_of(chip, 15) + 30
         f.add(
@@ -1728,19 +1737,22 @@ def targets(sources: Sources, p: Palette) -> Figure:
         f'<path d="M225 460V488M975 460V488" stroke="{p.done}" stroke-width="1.5" '
         'stroke-dasharray="3 4"/>',
     )
+    if combined_status(sources, (6, 9)) == "done":
+        scaling = (
+            "KEDA scales the Kubernetes worker and engine from zero (M9). "
+            "The Modal target uses Modal's own autoscaler."
+        )
+    else:
+        keda = "scales" if sources.milestone(9).status == "done" else "is to scale"
+        scaling = (
+            f"KEDA {keda} the Kubernetes worker and engine from zero (M9); "
+            "the Modal target is to use Modal's own autoscaler (M6)."
+        )
     f.add(
         text(
             40,
             566,
-            (
-                "KEDA scales the Kubernetes worker and engine from zero (M9). "
-                "The Modal target uses Modal's own autoscaler."
-            )
-            if combined_status(sources, (6, 9)) == "done"
-            else (
-                "KEDA is to scale the Kubernetes worker and engine from zero (M9); "
-                "the Modal target is to use Modal's own autoscaler (M6)."
-            ),
+            scaling,
             "sans muted",
             extra='font-size="13.5"',
         )

@@ -55,7 +55,8 @@ release = "v0.5.0"
 
 [[milestone]]
 number = 9
-status = "current"
+status = "done"
+release = "v0.6.0"
 
 [[milestone]]
 number = 10
@@ -415,33 +416,29 @@ status = "in use"
 group = "Serving and targets"
 name = "Kubernetes"
 icon = "kubernetes"
-role = "a target"
-status = "planned"
-milestones = [9]
+role = "a target, on kind"
+status = "in use"
 
 [[stack]]
 group = "Serving and targets"
 name = "KEDA"
 monogram = "K"
 role = "scales on the queue"
-status = "planned"
-milestones = [9]
+status = "in use"
 
 [[stack]]
 group = "Serving and targets"
 name = "Prometheus"
 icon = "prometheus"
 role = "metrics"
-status = "planned"
-milestones = [9]
+status = "in use"
 
 [[stack]]
 group = "Serving and targets"
 name = "Grafana"
 icon = "grafana"
 role = "dashboards"
-status = "planned"
-milestones = [9]
+status = "in use"
 
 [[stack]]
 group = "Serving and targets"

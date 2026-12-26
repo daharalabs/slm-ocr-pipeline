@@ -132,3 +132,11 @@ def test_the_tests_jobs_two_shards_divide_the_tests_on_kind_between_them() -> No
     # Each shard reports though the other fails.
     assert job["strategy"]["fail-fast"] is False
     assert job["env"]["PYTEST_ADDOPTS"].endswith(' -k "${{ matrix.select }}"')
+
+
+def test_the_python_job_cannot_skip_the_render_tests() -> None:
+    # They skip where kubectl is not installed, unless it is required.
+    [step] = [
+        s for s in _jobs()["python"]["steps"] if s.get("run") == "just check-python"
+    ]
+    assert step["env"]["SLM_OCR_REQUIRE_KUBECTL"] == "1"

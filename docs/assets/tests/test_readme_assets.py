@@ -414,6 +414,69 @@ def test_a_figures_line_of_current_milestones_fits(
         assert str(number) in words
 
 
+def with_done(
+    sources: readme_assets.Sources, done: tuple[int, ...]
+) -> readme_assets.Sources:
+    """The sources with just these milestones done, and the others current."""
+    return dataclasses.replace(
+        sources,
+        milestones=tuple(
+            dataclasses.replace(m, status="done" if m.number in done else "current")
+            for m in sources.milestones
+        ),
+    )
+
+
+def words_of(sources: readme_assets.Sources, name: str) -> str:
+    """Every line of text a figure draws, one a line."""
+    figure = readme_assets.THEMED[name](sources, readme_assets.PALETTES[0])
+    drawn = ET.fromstring(figure.render()).iter(f"{SVG}text")  # noqa: S314
+    return "\n".join("".join(element.itertext()) for element in drawn)
+
+
+@pytest.mark.parametrize(
+    ("done", "chip", "footnote"),
+    [
+        (
+            (1, 2, 3, 7, 8),
+            "two targets planned",
+            "KEDA is to scale the Kubernetes worker and engine from zero (M9); "
+            "the Modal target is to use Modal's own autoscaler (M6).",
+        ),
+        (
+            (1, 2, 3, 7, 8, 9),
+            "Modal target planned",
+            "KEDA scales the Kubernetes worker and engine from zero (M9); "
+            "the Modal target is to use Modal's own autoscaler (M6).",
+        ),
+        (
+            (1, 2, 3, 6, 7, 8, 9),
+            "Kubernetes or Modal",
+            "KEDA scales the Kubernetes worker and engine from zero (M9). "
+            "The Modal target uses Modal's own autoscaler.",
+        ),
+    ],
+)
+def test_the_figures_say_which_target_is_built(
+    sources: readme_assets.Sources,
+    done: tuple[int, ...],
+    chip: str,
+    footnote: str,
+) -> None:
+    given = with_done(sources, done)
+
+    assert chip in words_of(given, "hero").splitlines()
+    # The chip ends before the drawing of a page, at 712.
+    hero = readme_assets.THEMED["hero"](given, readme_assets.PALETTES[0]).render()
+    [middle] = [
+        float(element.get("x", "0"))
+        for element in ET.fromstring(hero).iter(f"{SVG}text")  # noqa: S314
+        if element.text == chip
+    ]
+    assert middle + readme_assets.width_of(chip, 15) / 2 + 15 <= 712
+    assert footnote in words_of(given, "targets").splitlines()
+
+
 def test_milestones_on_both_tracks_can_be_current_and_three_on_one(
     repository: Path,
 ) -> None:

@@ -99,6 +99,8 @@ jobs:
           SLM_OCR_REQUIRE_VALKEY: "1"
           # And if the layout model's weights are not there.
           SLM_OCR_REQUIRE_LAYOUT_MODEL: "1"
+          # And if kubectl, which renders the deploy/ overlays, is not there.
+          SLM_OCR_REQUIRE_KUBECTL: "1"
           # List every test, so the log shows that the simulator tests and the
           # layout model tests ran. The worker's tests are the `worker` job's,
           # and the MCP tool's the `mcp` job's: deselected, as `--ignore` does

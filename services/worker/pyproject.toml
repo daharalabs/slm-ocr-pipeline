@@ -3,7 +3,7 @@
 
 [project]
 name = "slm-ocr-worker"
-version = "0.5.0"
+version = "0.6.0"
 description = "The worker of the Kubernetes target: it parses the jobs of the job store."
 license = "Apache-2.0"
 requires-python = "==3.12.*"
