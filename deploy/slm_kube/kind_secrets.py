@@ -1,12 +1,14 @@
 """The Secrets of kind, in files that git ignores and the kind overlay's
 ``secretGenerator`` reads: the job store's (C98), a random password for each user
 and the ACL file made from ``base/users.acl.template``, which holds only their
-SHA-256s; and the gateway's certificate (C135 of
+SHA-256s; the gateway's certificate (C135 of
 ``plans/milestone-12-gateway.md``), with the certificate of the authority that
-signs it, which clients trust.
+signs it, which clients trust; and an API key for each of the gateway's test
+clients (C133).
 
-Passwords already written are kept, so running it again only rebuilds the files
-made from them, and the certificate until 30 days before it expires.
+Passwords and keys already written are kept, so running it again only rebuilds
+the files made from the passwords, and the certificate until 30 days before it
+expires.
 """
 
 import hashlib
@@ -21,12 +23,15 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from slm_kube import DEPLOY, OVERLAYS
+from slm_kube import DEPLOY, OVERLAYS, api_keys
 
 DIRECTORY = OVERLAYS / "kind" / "secrets"
 TEMPLATE = DEPLOY / "kubernetes" / "base" / "users.acl.template"
 # The users of the template that have a password, one per program (C98).
 USERS = ("api", "worker", "keda", "probe", "inspect")
+# The gateway's clients on kind: the contract suite, the MCP tool, and one whose
+# rate limit the tests pass (C133, C134).
+CLIENTS = ("contract", "mcp", "limit-test")
 _ADDRESS = "valkey:6379/0"
 AUTHORITY = "gateway-ca.crt"
 _CERTIFICATE = "gateway-tls.crt"
@@ -76,6 +81,14 @@ def _write(path: Path, text: str) -> None:
 
 def password(user: str, directory: Path = DIRECTORY) -> str:
     return _password_file(directory, user).read_text(encoding="utf-8")
+
+
+def _key_file(directory: Path, client: str) -> Path:
+    return directory / f"{client}.api-key"
+
+
+def api_key(client: str, directory: Path = DIRECTORY) -> str:
+    return _key_file(directory, client).read_text(encoding="utf-8")
 
 
 def _name(common_name: str) -> x509.Name:
@@ -175,6 +188,9 @@ def write(directory: Path = DIRECTORY, now: datetime | None = None) -> None:
     for user in USERS:
         if not _password_file(directory, user).is_file():
             _write(_password_file(directory, user), secrets.token_hex(32))
+    for client in CLIENTS:
+        if not _key_file(directory, client).is_file():
+            _write(_key_file(directory, client), api_keys.new_key())
     passwords = {user: password(user, directory) for user in USERS}
     for name, text in _made_from(passwords).items():
         _write(directory / name, text)
@@ -186,8 +202,8 @@ def write(directory: Path = DIRECTORY, now: datetime | None = None) -> None:
 
 def problem(directory: Path = DIRECTORY, now: datetime | None = None) -> str | None:
     """Why the files cannot be deployed, or ``None``: one is missing, is not
-    what the passwords and the template give now, or the gateway's certificate
-    has under 30 days left."""
+    what the passwords and the template give now, a client of the gateway has no
+    API key, or the gateway's certificate has under 30 days left."""
     missing = [u for u in USERS if not _password_file(directory, u).is_file()]
     if not missing:
         passwords = {user: password(user, directory) for user in USERS}
@@ -198,6 +214,8 @@ def problem(directory: Path = DIRECTORY, now: datetime | None = None) -> str | N
             or (directory / name).read_text(encoding="utf-8") != text
         ]
         if not stale:
+            if any(not _key_file(directory, c).is_file() for c in CLIENTS):
+                return f"the gateway's API keys are not in {directory}"
             return _certificate_problem(directory, now or datetime.now(UTC))
         return f"{', '.join(stale)} in {directory} are missing or out of date"
     return f"the job store's passwords are not in {directory}"

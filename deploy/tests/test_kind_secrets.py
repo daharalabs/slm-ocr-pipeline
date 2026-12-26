@@ -2,6 +2,7 @@
 
 import hashlib
 import ipaddress
+import re
 import shutil
 import subprocess
 import sys
@@ -74,6 +75,7 @@ def test_kind_deploy_without_the_files_names_kind_secrets(tmp_path: Path) -> Non
             "*.username",
             "*.crt",
             "*.key",
+            "*.api-key",
             "__pycache__",
         ),
     )
@@ -183,3 +185,44 @@ def test_git_ignores_the_certificates_and_their_key() -> None:
             check=False,
         )
         assert ran.returncode == 0, name
+
+
+# The gateway's API keys (C133).
+
+_CLIENTS = ("contract", "mcp", "limit-test")
+
+
+def test_each_test_client_of_the_gateway_has_a_key_of_its_own(tmp_path: Path) -> None:
+    kind_secrets.write(tmp_path)
+    keys = [kind_secrets.api_key(client, tmp_path) for client in _CLIENTS]
+    for key in keys:
+        assert re.fullmatch(r"slmocr_[A-Za-z0-9_-]{43}", key), "not a key"
+    assert len(set(keys)) == 3
+    kind_secrets.write(tmp_path)
+    assert [kind_secrets.api_key(c, tmp_path) for c in _CLIENTS] == keys
+
+
+@pytest.mark.parametrize("client", _CLIENTS)
+def test_kind_deploy_needs_each_clients_key(tmp_path: Path, client: str) -> None:
+    kind_secrets.write(tmp_path)
+    (tmp_path / f"{client}.api-key").unlink()
+    assert "API key" in (kind_secrets.problem(tmp_path) or "")
+    kind_secrets.write(tmp_path)
+    assert kind_secrets.problem(tmp_path) is None
+
+
+def test_git_ignores_the_keys() -> None:
+    git = shutil.which("git")
+    assert git
+    for client in _CLIENTS:
+        ran = subprocess.run(  # noqa: S603 - no shell
+            [
+                git,
+                "check-ignore",
+                "--quiet",
+                f"kubernetes/overlays/kind/secrets/{client}.api-key",
+            ],
+            cwd=DEPLOY,
+            check=False,
+        )
+        assert ran.returncode == 0, client

@@ -28,12 +28,19 @@ DOCUMENTS = ROOT / "contracts" / "examples" / "documents"
 SUITE = ROOT / "contract-suite" / "src" / "slm_ocr_contract" / "suite"
 
 
-def run_contract_suite(url: str, environment: Mapping[str, str] | None = None) -> None:
+def run_contract_suite(
+    url: str,
+    environment: Mapping[str, str] | None = None,
+    key: str | None = None,
+) -> None:
     """The contract suite against the target at ``url``, a kind cluster's, with
-    ``environment`` added to this one; it fails unless every test passes. The
-    options that this run's ``PYTEST_ADDOPTS`` adds, such as a CI job's
-    selection of tests, are not passed on to it."""
+    ``environment`` added to this one; it fails unless every test passes. With
+    ``key``, every request carries it as ``Authorization: Bearer``, as the
+    gateway asks, and it is left out of what is printed. The options that this
+    run's ``PYTEST_ADDOPTS`` adds, such as a CI job's selection of tests, are
+    not passed on to it."""
     inherited = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
+    bearer = [f"--header=Authorization: Bearer {key}"] if key else []
     ran = subprocess.run(  # noqa: S603 - this interpreter, on the suite
         [
             sys.executable,
@@ -50,6 +57,7 @@ def run_contract_suite(url: str, environment: Mapping[str, str] | None = None) -
             "--page-limit=500",
             "--require-unfinished",
             "--poll-interval=0.5",
+            *bearer,
         ],
         cwd=ROOT,
         env=inherited | dict(environment or {}),
@@ -58,8 +66,12 @@ def run_contract_suite(url: str, environment: Mapping[str, str] | None = None) -
         timeout=900,
         check=False,
     )
-    print(ran.stdout[-20_000:])
-    assert ran.returncode == 0, ran.stderr
+    said, errors = ran.stdout, ran.stderr
+    if key:
+        said = said.replace(key, "[redacted]")
+        errors = errors.replace(key, "[redacted]")
+    print(said[-20_000:])
+    assert ran.returncode == 0, errors
 
 
 @contextmanager

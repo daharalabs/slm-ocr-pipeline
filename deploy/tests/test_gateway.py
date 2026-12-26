@@ -1,10 +1,11 @@
 """The gateway in front of the API as ``kubectl kustomize`` renders it (C131,
-C132 and C135 of ``plans/milestone-12-gateway.md``), and Envoy Gateway's install
+C132, C133 and C135 of ``plans/milestone-12-gateway.md``), and Envoy Gateway's install
 on kind. No cluster: CI's Python job runs these."""
 
 import copy
 import re
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -12,12 +13,11 @@ import pytest
 import yaml
 
 from kind_jobs import run_contract_suite
-from slm_kube import PLATFORM, gateway, manifests, pins, tools
+from slm_kube import PLATFORM, api_keys, gateway, manifests, pins, tools
 from slm_kube.manifests import Manifests
 
 ROOT = Path(__file__).resolve().parents[2]
 OVERLAYS = ("kind", "production")
-ROUTE_KINDS = ("HTTPRoute", "GRPCRoute", "TCPRoute", "TLSRoute", "UDPRoute")
 
 
 @pytest.fixture(params=OVERLAYS)
@@ -85,7 +85,7 @@ def test_the_listener_asks_for_tls_1_2_at_least(overlay: Manifests) -> None:
 
 
 def test_only_v1_jobs_is_routed_to_the_api(overlay: Manifests) -> None:
-    routes = [o for o in overlay.objects if o["kind"] in ROUTE_KINDS]
+    routes = [o for o in overlay.objects if o["kind"] in gateway.ROUTE_KINDS]
     [route] = routes
     assert route["kind"] == "HTTPRoute"
     assert route["spec"]["parentRefs"] == [{"name": "slm-ocr"}]
@@ -192,6 +192,270 @@ def test_every_image_of_the_gateway_is_pinned(overlay: Manifests) -> None:
     ] == []
 
 
+# API keys (C133).
+
+_API_KEY_AUTH = {
+    "credentialRefs": [{"group": "", "kind": "Secret", "name": "gateway-api-keys"}],
+    "extractFrom": [{"headers": ["Authorization"]}],
+    "forwardClientIDHeader": "x-slm-ocr-client",
+    "sanitize": True,
+}
+_TO_THE_GATEWAY = {
+    "group": "gateway.networking.k8s.io",
+    "kind": "Gateway",
+    "name": "slm-ocr",
+}
+_TO_THE_ROUTE = {
+    "group": "gateway.networking.k8s.io",
+    "kind": "HTTPRoute",
+    "name": "api",
+}
+
+
+def test_every_route_on_the_gateway_needs_a_key(overlay: Manifests) -> None:
+    [policy] = _of_kind(overlay, "SecurityPolicy")
+    assert policy["spec"]["targetRefs"] == [_TO_THE_GATEWAY]
+    # Envoy strips "Bearer " from the Authorization header, takes the key out of
+    # the request and sends the client's ID on in its place (C133).
+    assert policy["spec"]["apiKeyAuth"] == _API_KEY_AUTH
+    assert set(policy["spec"]) == {"targetRefs", "apiKeyAuth"}
+    assert gateway.key_problems(overlay) == []
+
+
+def _policy(objects: Manifests) -> dict[str, Any]:
+    return objects.one("SecurityPolicy", "slm-ocr")
+
+
+def _without_the_policy(objects: Manifests) -> None:
+    objects.objects.remove(_policy(objects))
+
+
+def _policy_targets(**target: object) -> Callable[[Manifests], None]:
+    def change(objects: Manifests) -> None:
+        spec = _policy(objects)["spec"]
+        del spec["targetRefs"]
+        spec.update(target)
+
+    return change
+
+
+def _policy_without_api_key_auth(objects: Manifests) -> None:
+    del _policy(objects)["spec"]["apiKeyAuth"]
+
+
+def _route_parents(*parents: dict[str, str]) -> Callable[[Manifests], None]:
+    def change(objects: Manifests) -> None:
+        objects.one("HTTPRoute", "api")["spec"]["parentRefs"] = list(parents)
+
+    return change
+
+
+def _second_policy(spec: dict[str, object]) -> Callable[[Manifests], None]:
+    def change(objects: Manifests) -> None:
+        objects.objects.append(
+            {
+                "apiVersion": "gateway.envoyproxy.io/v1alpha1",
+                "kind": "SecurityPolicy",
+                "metadata": {"name": "second", "namespace": "slm-ocr"},
+                "spec": copy.deepcopy(spec),
+            }
+        )
+
+    return change
+
+
+_CORS = {"cors": {"allowOrigins": ["*"]}}
+_SELECTOR = {"matchLabels": {"app": "api"}}
+# What a second policy may be attached to, each of which would have it replace
+# the Gateway's there.
+_ELSEWHERE: dict[str, dict[str, object]] = {
+    "a-route": {"targetRefs": [_TO_THE_ROUTE]},
+    "a-rule": {"targetRefs": [_TO_THE_ROUTE | {"sectionName": "jobs"}]},
+    "a-listener": {"targetRefs": [_TO_THE_GATEWAY | {"sectionName": "https"}]},
+    "a-route-by-selector": {
+        "targetSelectors": [
+            {"group": _TO_THE_ROUTE["group"], "kind": "HTTPRoute"} | _SELECTOR
+        ]
+    },
+    "a-rule-by-selector": {
+        "targetSelectors": [
+            {
+                "group": _TO_THE_ROUTE["group"],
+                "kind": "HTTPRoute",
+                "sectionName": "jobs",
+            }
+            | _SELECTOR
+        ]
+    },
+    "a-listener-by-selector": {
+        "targetSelectors": [
+            {
+                "group": _TO_THE_GATEWAY["group"],
+                "kind": "Gateway",
+                "sectionName": "https",
+            }
+            | _SELECTOR
+        ]
+    },
+    "a-route-by-targetref": {"targetRef": _TO_THE_ROUTE},
+    "the-gateway-itself": {"targetRefs": [_TO_THE_GATEWAY]},
+}
+_OTHER_KEYS = {
+    "another-secret": {"credentialRefs": [{"name": "other-keys"}]},
+    "another-header": {"extractFrom": [{"headers": ["x-api-key"]}]},
+    "a-query-parameter": {"extractFrom": [{"params": ["api_key"]}]},
+    "no-sanitize": {"sanitize": False},
+    "another-client-header": {"forwardClientIDHeader": "x-client"},
+}
+# Each case of the check's failing, with a word its message must have.
+_DIRECT: dict[str, tuple[Callable[[Manifests], None], str]] = {
+    "no-policy": (_without_the_policy, "attached to the Gateway"),
+    "the-policy-on-a-route": (
+        _policy_targets(targetRefs=[_TO_THE_ROUTE]),
+        "attached to the Gateway",
+    ),
+    "the-policy-on-another-gateway": (
+        _policy_targets(targetRefs=[_TO_THE_GATEWAY | {"name": "other"}]),
+        "attached to the Gateway",
+    ),
+    "the-policy-on-one-listener": (
+        _policy_targets(targetRefs=[_TO_THE_GATEWAY | {"sectionName": "https"}]),
+        "attached to the Gateway",
+    ),
+    "the-policy-by-selector": (
+        _policy_targets(
+            targetSelectors=[
+                {"group": _TO_THE_GATEWAY["group"], "kind": "Gateway"} | _SELECTOR
+            ]
+        ),
+        "attached to the Gateway",
+    ),
+    "the-policy-without-keys": (
+        _policy_without_api_key_auth,
+        "attached to the Gateway",
+    ),
+    "a-route-on-another-gateway": (_route_parents({"name": "other"}), "HTTPRoute/api"),
+    "a-route-on-two-gateways": (
+        _route_parents({"name": "slm-ocr"}, {"name": "other"}),
+        "HTTPRoute/api",
+    ),
+    "a-route-on-a-gateway-of-that-name-elsewhere": (
+        _route_parents({"name": "slm-ocr", "namespace": "other"}),
+        "HTTPRoute/api",
+    ),
+    "a-route-on-a-listener-set": (
+        _route_parents({"name": "slm-ocr", "kind": "ListenerSet"}),
+        "HTTPRoute/api",
+    ),
+}
+_FAILING = (
+    _DIRECT
+    | {
+        f"a-second-policy-on-{where}": (
+            _second_policy(target | _CORS),
+            "SecurityPolicy/second",
+        )
+        for where, target in _ELSEWHERE.items()
+    }
+    | {
+        f"a-second-policy-with-{what}": (
+            _second_policy(
+                {"targetRefs": [_TO_THE_ROUTE], "apiKeyAuth": _API_KEY_AUTH | change}
+            ),
+            "SecurityPolicy/second",
+        )
+        for what, change in _OTHER_KEYS.items()
+    }
+)
+
+
+@pytest.mark.parametrize("case", list(_FAILING))
+def test_the_key_check_fails_what_would_serve_a_route_without_a_key(
+    rendered: dict[str, Manifests], case: str
+) -> None:
+    change, said = _FAILING[case]
+    broken = copy.deepcopy(rendered["kind"])
+    change(broken)
+    problems = gateway.key_problems(broken)
+    assert any(said in problem for problem in problems), problems
+
+
+@pytest.mark.parametrize("where", list(_ELSEWHERE))
+def test_a_second_policy_with_the_same_keys_passes_the_check(
+    rendered: dict[str, Manifests], where: str
+) -> None:
+    changed = copy.deepcopy(rendered["kind"])
+    spec = _ELSEWHERE[where] | _CORS | {"apiKeyAuth": _API_KEY_AUTH}
+    _second_policy(spec)(changed)
+    assert gateway.key_problems(changed) == []
+
+
+def test_the_policy_is_applied_before_any_route(overlay: Manifests) -> None:
+    # So that a new cluster's gateway never has a route without it.
+    kinds = [o["kind"] for o in overlay.objects]
+    assert kinds.index("SecurityPolicy") < kinds.index("HTTPRoute")
+
+
+def test_kind_makes_a_key_for_each_test_client(
+    rendered: dict[str, Manifests],
+) -> None:
+    secret = rendered["kind"].one("Secret", "gateway-api-keys")
+    # Named by the SecurityPolicy, so without the hash of a generator.
+    assert secret["metadata"]["name"] == "gateway-api-keys"
+    assert secret["type"] == "Opaque"
+    assert set(secret["data"]) == {"contract", "mcp", "limit-test"}
+
+
+def test_production_names_the_keys_and_makes_none(
+    rendered: dict[str, Manifests],
+) -> None:
+    assert rendered["production"].find("Secret", "gateway-api-keys") == []
+
+
+# The access log (C133).
+
+# Envoy Gateway v1.10.1's own JSON fields (internal/xds/translator/accesslog.go),
+# but for the path, which its default writes with the query, where a key sent by
+# mistake would be.
+_ACCESS_LOG = {
+    "start_time": "%START_TIME%",
+    "method": "%REQ(:METHOD)%",
+    "x-envoy-origin-path": "%PATH(NQ)%",
+    "protocol": "%PROTOCOL%",
+    "response_code": "%RESPONSE_CODE%",
+    "response_flags": "%RESPONSE_FLAGS%",
+    "response_code_details": "%RESPONSE_CODE_DETAILS%",
+    "connection_termination_details": "%CONNECTION_TERMINATION_DETAILS%",
+    "upstream_transport_failure_reason": "%UPSTREAM_TRANSPORT_FAILURE_REASON%",
+    "bytes_received": "%BYTES_RECEIVED%",
+    "bytes_sent": "%BYTES_SENT%",
+    "duration": "%DURATION%",
+    "x-envoy-upstream-service-time": "%RESP(X-ENVOY-UPSTREAM-SERVICE-TIME)%",
+    "x-forwarded-for": "%REQ(X-FORWARDED-FOR)%",
+    "user-agent": "%REQ(USER-AGENT)%",
+    "x-request-id": "%REQ(X-REQUEST-ID)%",
+    ":authority": "%REQ(:AUTHORITY)%",
+    "upstream_host": "%UPSTREAM_HOST%",
+    "upstream_cluster": "%UPSTREAM_CLUSTER%",
+    "upstream_local_address": "%UPSTREAM_LOCAL_ADDRESS%",
+    "downstream_local_address": "%DOWNSTREAM_LOCAL_ADDRESS%",
+    "downstream_remote_address": "%DOWNSTREAM_REMOTE_ADDRESS%",
+    "requested_server_name": "%REQUESTED_SERVER_NAME%",
+    "route_name": "%ROUTE_NAME%",
+}
+
+
+def test_the_access_log_is_the_default_without_the_query(
+    overlay: Manifests,
+) -> None:
+    telemetry = overlay.one("EnvoyProxy", "slm-ocr")["spec"]["telemetry"]
+    [setting] = telemetry["accessLog"]["settings"]
+    assert setting == {
+        "format": {"type": "JSON", "json": _ACCESS_LOG},
+        "sinks": [{"type": "File", "file": {"path": "/dev/stdout"}}],
+    }
+
+
 # Envoy Gateway's install on kind.
 
 
@@ -296,3 +560,23 @@ def test_a_jobs_selection_of_tests_does_not_reach_the_contract_suite(
     run_contract_suite("http://target.invalid", {"SSL_CERT_FILE": "ca.crt"})
     assert "PYTEST_ADDOPTS" not in given
     assert given["SSL_CERT_FILE"] == "ca.crt"
+
+
+def test_the_contract_suite_sends_the_key_and_it_is_not_printed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    key = api_keys.new_key()
+    given: list[str] = []
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        given.extend(command)
+        return subprocess.CompletedProcess(command, 1, f"saw {key}", f"said {key}")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(AssertionError) as failed:
+        run_contract_suite("http://target.invalid", key=key)
+    assert f"--header=Authorization: Bearer {key}" in given
+    printed = capsys.readouterr().out
+    assert "saw [redacted]" in printed
+    assert key not in printed
+    assert key not in str(failed.value)

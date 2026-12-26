@@ -1,6 +1,7 @@
-"""The gateway of the manifests, read as C132 and C135 of
-``plans/milestone-12-gateway.md`` hold it: its listeners, the images it names and
-its route's timeout against the time the API may take."""
+"""The gateway of the manifests, read as C132, C133 and C135 of
+``plans/milestone-12-gateway.md`` hold it: its listeners, the images it names, its
+route's timeout against the time the API may take, and whether every route on it
+needs an API key."""
 
 import functools
 import re
@@ -12,6 +13,8 @@ from slm_kube import ROOT
 from slm_kube.manifests import Manifests, Object
 
 NAME = "slm-ocr"
+ROUTE_KINDS = ("HTTPRoute", "GRPCRoute", "TCPRoute", "TLSRoute", "UDPRoute")
+_GROUP = "gateway.networking.k8s.io"
 # Where Envoy Gateway runs, and the proxies it makes: its default, the
 # controller's namespace.
 NAMESPACE = "envoy-gateway-system"
@@ -142,3 +145,53 @@ def route_timeout_problem(overlay: Manifests) -> str | None:
     if given <= needed:
         return f"the route's timeout, {given} s, is not above the API's {needed} s"
     return None
+
+
+def _on_the_gateway(policy: Object) -> bool:
+    """Whether the policy is attached to the whole of the gateway: to no one
+    listener, and by name."""
+    return any(
+        (ref.get("group"), ref.get("kind"), ref.get("name"), ref.get("sectionName"))
+        == (_GROUP, "Gateway", NAME, None)
+        for ref in policy["spec"].get("targetRefs", [])
+    )
+
+
+def _is_the_gateway(parent: dict[str, Any], namespace: str) -> bool:
+    return (
+        parent.get("group", _GROUP),
+        parent.get("kind", "Gateway"),
+        parent.get("namespace", namespace),
+        parent["name"],
+    ) == (_GROUP, "Gateway", namespace, NAME)
+
+
+def key_problems(objects: Manifests) -> list[str]:
+    """Why a route could be served with no API key, or nothing (C133, S4): the
+    gateway has no ``SecurityPolicy`` with ``apiKeyAuth``, a route attaches to
+    something else, or another ``SecurityPolicy`` lacks the same ``apiKeyAuth``.
+    Envoy Gateway does not merge policies: one on a route, a rule or a listener
+    takes the place of the gateway's there, so every other one is held to it,
+    whatever it targets and however."""
+    policies = [o for o in objects.objects if o["kind"] == "SecurityPolicy"]
+    keys = [
+        policy["spec"]["apiKeyAuth"]
+        for policy in policies
+        if _on_the_gateway(policy) and "apiKeyAuth" in policy["spec"]
+    ]
+    if not keys:
+        return [f"no SecurityPolicy with apiKeyAuth is attached to the Gateway {NAME}"]
+    problems = [
+        f"SecurityPolicy/{policy['metadata']['name']} has not the Gateway's apiKeyAuth"
+        for policy in policies
+        if policy["spec"].get("apiKeyAuth") != keys[0]
+    ]
+    problems += [
+        f"{route['kind']}/{route['metadata']['name']} attaches to {parent}, "
+        f"not to the Gateway {NAME} alone"
+        for route in objects.objects
+        if route["kind"] in ROUTE_KINDS
+        for parent in route["spec"].get("parentRefs", [])
+        if not _is_the_gateway(parent, route["metadata"].get("namespace", ""))
+    ]
+    return problems
