@@ -262,7 +262,51 @@ def test_a_body_of_many_small_parts_does_not_hold_up_a_status_read() -> None:
                 waits.append(time.perf_counter() - asked)
             return (await submission).status_code, waits
 
+    import gc
+    import sys
+    import threading
+
+    from coverage.collector import Collector
+
+    pauses: list[float] = []
+    began = [0.0]
+
+    def timed(phase: str, info: dict[str, int]) -> None:
+        if phase == "start":
+            began[0] = time.perf_counter()
+        elif info["generation"] == 2:
+            pauses.append(time.perf_counter() - began[0])
+
+    print(
+        "DIAG trace",
+        sys.gettrace(),
+        "collectors",
+        len(Collector._collectors),
+        "objects",
+        len(gc.get_objects()),
+        "frozen",
+        gc.get_freeze_count(),
+        "threshold",
+        gc.get_threshold(),
+        "threads",
+        threading.enumerate(),
+    )
+    gc.callbacks.append(timed)
+    started = time.perf_counter()
     status, waits = asyncio.run(run())
+    gc.callbacks.remove(timed)
+    print(
+        "DIAG total",
+        time.perf_counter() - started,
+        "trace",
+        sys.gettrace(),
+        "gen2",
+        len(pauses),
+        sum(pauses),
+        max(pauses, default=0),
+        "reads",
+        len(waits),
+    )
 
     assert status == 202
     # Parsed in one go, the body holds the event loop for well over a second.
