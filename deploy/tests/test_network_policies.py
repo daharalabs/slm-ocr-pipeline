@@ -3,16 +3,65 @@
 ``test_kind_network_policies.py`` checks that kind enforces them."""
 
 import itertools
+from pathlib import Path
 
 import pytest
+import yaml
 
 from policy_support import Peer, connects
-from slm_kube import measure
+from slm_kube import manifests, measure
 from slm_kube.manifests import Manifests
 
 OVERLAYS = ("kind", "production")
 NAMESPACE = "slm-ocr"
-PORTS = (53, 443, 6379, 8000, 8080, 8081, 8082, 9090)
+OVERLAYS_DIRECTORY = Path(__file__).resolve().parents[1] / "kubernetes" / "overlays"
+_WORKLOADS = (
+    "Deployment",
+    "StatefulSet",
+    "DaemonSet",
+    "ReplicaSet",
+    "Pod",
+    "Job",
+    "CronJob",
+)
+# An object of each kind that Kustomize places by name, of each workload, and two
+# more.
+_KINDS = {
+    "Namespace": "v1",
+    "ResourceQuota": "v1",
+    "StorageClass": "storage.k8s.io/v1",
+    "CustomResourceDefinition": "apiextensions.k8s.io/v1",
+    "ServiceAccount": "v1",
+    "PodSecurityPolicy": "policy/v1beta1",
+    "Role": "rbac.authorization.k8s.io/v1",
+    "ClusterRole": "rbac.authorization.k8s.io/v1",
+    "RoleBinding": "rbac.authorization.k8s.io/v1",
+    "ClusterRoleBinding": "rbac.authorization.k8s.io/v1",
+    "ConfigMap": "v1",
+    "Secret": "v1",
+    "Endpoints": "v1",
+    "Service": "v1",
+    "LimitRange": "v1",
+    "PriorityClass": "scheduling.k8s.io/v1",
+    "PersistentVolume": "v1",
+    "PersistentVolumeClaim": "v1",
+    "Deployment": "apps/v1",
+    "StatefulSet": "apps/v1",
+    "DaemonSet": "apps/v1",
+    "ReplicaSet": "apps/v1",
+    "Pod": "v1",
+    "Job": "batch/v1",
+    "CronJob": "batch/v1",
+    "PodDisruptionBudget": "policy/v1",
+    "MutatingWebhookConfiguration": "admissionregistration.k8s.io/v1",
+    "ValidatingWebhookConfiguration": "admissionregistration.k8s.io/v1",
+    "NetworkPolicy": "networking.k8s.io/v1",
+    "ScaledObject": "keda.sh/v1alpha1",
+}
+# The ports the programs and their neighbours use, and two that none of them
+# does, so that an opening on an unlisted port is seen. Every port that a policy
+# names is tried too.
+PORTS = (1, 53, 80, 443, 6379, 8000, 8080, 8081, 8082, 9090)
 
 # What may reach what: (source, destination, port, protocol). Every other
 # connection from or to a pod of the stack is refused.
@@ -28,6 +77,7 @@ _CLIENTS = (
     "keda",
     "keda-operator",
     "dns",
+    "kube-proxy",
 )
 ALLOWED = (
     # Anyone reaches the API.
@@ -85,6 +135,19 @@ def _peers(overlay: Manifests) -> dict[str, Peer]:
         "keda": Peer("keda", {"app": "keda-metrics-apiserver"}),
         "keda-operator": Peer("keda", {"app": "keda-operator"}),
         "dns": Peer("kube-system", {"k8s-app": "kube-dns"}),
+        # Another pod beside the DNS, which no program may reach.
+        "kube-proxy": Peer("kube-system", {"k8s-app": "kube-proxy"}),
+    }
+
+
+def _ports(overlay: Manifests) -> set[int]:
+    return set(PORTS) | {
+        listed["port"]
+        for policy in overlay.objects
+        if policy["kind"] == "NetworkPolicy"
+        for side in ("ingress", "egress")
+        for rule in policy["spec"].get(side, [])
+        for listed in rule.get("ports", [])
     }
 
 
@@ -98,7 +161,7 @@ def test_only_the_listed_connections_of_the_stacks_pods_are_allowed(
             peers.items(), 2
         )
         if NAMESPACE in (one.namespace, other.namespace)
-        for port in PORTS
+        for port in _ports(overlay)
         for protocol in ("TCP", "UDP")
         if connects(overlay.objects, one, other, port, protocol)
     }
@@ -125,10 +188,39 @@ def test_the_policies_come_before_every_workload(overlay: Manifests) -> None:
     starts before the policies are there."""
     kinds = [o["kind"] for o in overlay.objects]
     last_policy = max(at for at, kind in enumerate(kinds) if kind == "NetworkPolicy")
-    first_workload = min(
-        at for at, kind in enumerate(kinds) if kind in ("Deployment", "StatefulSet")
-    )
+    first_workload = min(at for at, kind in enumerate(kinds) if kind in _WORKLOADS)
     assert last_policy < first_workload
+
+
+@pytest.mark.parametrize("name", OVERLAYS)
+def test_the_other_objects_keep_kustomizes_order(
+    rendered: dict[str, Manifests], tmp_path: Path, name: str
+) -> None:
+    """An overlay's ``sortOptions`` replaces Kustomize's lists of kinds, so it
+    writes them out: an object the overlay does not render today, such as an
+    operator's LimitRange, is still applied where Kustomize would apply it."""
+    ordered = yaml.safe_load(
+        (OVERLAYS_DIRECTORY / name / "kustomization.yaml").read_text()
+    )
+    (tmp_path / "objects.yaml").write_text(
+        yaml.safe_dump_all(
+            {"apiVersion": version, "kind": kind, "metadata": {"name": "one"}}
+            for kind, version in _KINDS.items()
+        )
+    )
+
+    def kinds(**options: object) -> list[str]:
+        (tmp_path / "kustomization.yaml").write_text(
+            yaml.safe_dump({"resources": ["objects.yaml"], **options})
+        )
+        return [o["kind"] for o in manifests.render(tmp_path).objects]
+
+    theirs = kinds()
+    ours = kinds(sortOptions=ordered["sortOptions"])
+    assert [k for k in ours if k != "NetworkPolicy"] == [
+        k for k in theirs if k != "NetworkPolicy"
+    ]
+    assert all(ours.index("NetworkPolicy") < ours.index(k) for k in _WORKLOADS)
 
 
 def test_the_measurements_pod_is_let_through_to_the_job_store(

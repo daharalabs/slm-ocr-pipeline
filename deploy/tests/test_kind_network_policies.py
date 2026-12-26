@@ -13,6 +13,7 @@ KEDA's operator reading the job store.
 import json
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
+from subprocess import CompletedProcess
 
 import pytest
 
@@ -55,11 +56,11 @@ REACHES = {
     "api": {"valkey"},
     "worker": {"api", "valkey", "engine"},
     "valkey": {"api"},
-    "outside": {"api", "server"},
-    "monitoring": {"api", "server"},
-    "prometheus": {"api", "api-metrics", "worker", "engine", "server"},
-    "keda": {"api", "server"},
-    "keda-operator": {"api", "server", "valkey"},
+    "outside": {"api", "server", "server-80"},
+    "monitoring": {"api", "server", "server-80"},
+    "prometheus": {"api", "api-metrics", "worker", "engine", "server", "server-80"},
+    "keda": {"api", "server", "server-80"},
+    "keda-operator": {"api", "server", "server-80", "valkey"},
 }
 _OWN = {"api": {"api", "api-metrics"}, "worker": {"worker"}, "valkey": {"valkey"}}
 
@@ -72,6 +73,27 @@ def _stand_in(name: str) -> str:
 def one_of_each(scaled_by_hand: None) -> None:
     for app in ("api", "engine", "worker"):
         scale(f"deployment/{app}", 1)
+
+
+def _outside_server() -> dict[str, object]:
+    """A pod that listens on a port the policies name, 6379, and on one they do
+    not, 80, which its user may bind with this sysctl."""
+    lowest = {"name": "net.ipv4.ip_unprivileged_port_start", "value": "0"}
+    server = pod(
+        "network-server", namespace=OUTSIDE, securityContext={"sysctls": [lowest]}
+    )
+    [sleeper] = server["spec"]["containers"]  # type: ignore[index]
+    serve = ["valkey-server", "--protected-mode", "no", "--save", "", "--port"]
+    server["spec"]["containers"] = [  # type: ignore[index]
+        sleeper
+        | {
+            "name": f"port-{port}",
+            "command": [*serve, str(port)],
+            "readinessProbe": {"tcpSocket": {"port": port}},
+        }
+        for port in (6379, 80)
+    ]
+    return server
 
 
 @pytest.fixture(scope="module")
@@ -93,11 +115,7 @@ def addresses(one_of_each: None) -> Iterator[dict[str, str]]:
 
     kubectl("create", "namespace", OUTSIDE)
     try:
-        server = pod("network-server", namespace=OUTSIDE)
-        [container] = server["spec"]["containers"]  # type: ignore[index]
-        container["command"] = ["valkey-server", "--protected-mode", "no", "--save", ""]
-        container["readinessProbe"] = {"tcpSocket": {"port": 6379}}
-        apply(server)
+        apply(_outside_server())
         for name, (namespace, labels) in _STAND_INS.items():
             made = pod(_stand_in(name), namespace=namespace, labels=labels)
             if labels:
@@ -121,6 +139,7 @@ def addresses(one_of_each: None) -> Iterator[dict[str, str]]:
         )
         outside = get("pod", "network-server", f"--namespace={OUTSIDE}")
         found["server"] = f"{outside['status']['podIP']}:6379"
+        found["server-80"] = f"{outside['status']['podIP']}:80"
         yield found
     finally:
         for name, (namespace, _) in _STAND_INS.items():
@@ -202,9 +221,14 @@ def _bash(name: str, namespace: str) -> Source:
     return Source(name, namespace, ("bash", "-c", _BASH, "bash"))
 
 
-def _python(app: str) -> Source:
+def _deployed(app: str) -> str:
+    """The name of the Deployment's pod, not of a stand-in with its label."""
     [running] = [p for p in pods(app) if "pod-template-hash" in p["metadata"]["labels"]]
-    return Source(running["metadata"]["name"], NAMESPACE, ("python", "-c", _PYTHON))
+    return running["metadata"]["name"]
+
+
+def _python(app: str) -> Source:
+    return Source(_deployed(app), NAMESPACE, ("python", "-c", _PYTHON))
 
 
 SOURCES: Mapping[str, Callable[[], Source]] = {
@@ -246,9 +270,34 @@ def test_a_pod_of_the_stack_asks_the_clusters_dns(
     assert ran.returncode == 0, ran.stderr
 
 
-def test_the_policies_were_there_before_any_workload() -> None:
-    """So no pod has run without them. A cluster that ran the stack before the
-    policies came fails this: make it again, with ``just kind-down``."""
+def test_the_api_servers_proxy_is_restricted_too(addresses: dict[str, str]) -> None:
+    """It connects from the control-plane node, which no rule of the engine's
+    admits, so what it sends to a pod on another node is dropped. What it sends
+    to the API's 8080, which anyone reaches, is answered."""
+
+    def through_the_proxy(app: str, port: int, path: str) -> CompletedProcess[str]:
+        return kubectl(
+            "get",
+            "--raw",
+            f"/api/v1/namespaces/{NAMESPACE}/pods/{_deployed(app)}:{port}/proxy{path}",
+            "--request-timeout=5s",
+            check=False,
+        )
+
+    answered = through_the_proxy("api", 8080, "/healthz")
+    assert answered.returncode == 0, answered.stderr
+    dropped = through_the_proxy("engine", 8000, "/metrics")
+    print(dropped.stderr)
+    assert dropped.returncode != 0
+    assert "deadline" in dropped.stderr.lower() or "timeout" in dropped.stderr.lower()
+
+
+def test_no_workload_is_older_than_a_policy() -> None:
+    """Fails on a cluster that ran the stack before the policies were added: make
+    it again, with ``just kind-down``. It cannot show the order on a fresh
+    cluster, where all are made within about the one second that a creation time
+    tells apart; ``test_the_policies_come_before_every_workload`` checks the
+    order they are rendered in."""
 
     def created(kind: str) -> list[str]:
         return [o["metadata"]["creationTimestamp"] for o in get(kind, IN)["items"]]
