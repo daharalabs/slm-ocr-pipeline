@@ -1849,6 +1849,7 @@ version = "0.0.0"
 source = { editable = "targets/modal" }
 dependencies = [
     { name = "filelock" },
+    { name = "httpx" },
     { name = "modal" },
     { name = "pydantic" },
     { name = "python-multipart" },
@@ -1861,6 +1862,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "filelock", specifier = ">=4.2.0" },
+    { name = "httpx", specifier = ">=0.29.0" },
     { name = "modal", specifier = ">=1.7.1,<1.8" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "python-multipart", specifier = ">=0.0.37" },

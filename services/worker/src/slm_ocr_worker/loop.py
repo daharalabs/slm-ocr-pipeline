@@ -64,7 +64,7 @@ _PING_WITHIN = 1.0
 # grace period of 30 s. A start under way when the order comes has as long.
 _LAST_WORDS = 3.0
 
-_DOCUMENT_EXPIRED = "the document expired before it was processed"
+DOCUMENT_EXPIRED = "the document expired before it was processed"
 
 
 class Engine(Protocol):
@@ -530,7 +530,7 @@ class Worker:
             return
         document = await self._on_entry(held, lambda: self._store.documents.get(job_id))
         if document is None:
-            await self._finish(held, "failed", _DOCUMENT_EXPIRED)
+            await self._finish(held, "failed", DOCUMENT_EXPIRED)
             return
         try:
             attempt = await self._parse(held, job_id, document)
