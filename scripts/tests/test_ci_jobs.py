@@ -153,22 +153,37 @@ def _imported(path: Path) -> set[str]:
             names.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
             names.add(node.module)
+            # Each may be a module of the package, or a name in the module.
+            names.update(f"{node.module}.{alias.name}" for alias in node.names)
     return names
+
+
+def _in_the_repository(name: str) -> str | None:
+    """The file of the module ``name``, relative to the repository, if it is one
+    of the repository's own."""
+    # The package is looked up first: a module of a compiled library can be in
+    # ``sys.modules`` with no spec, which ``find_spec`` refuses.
+    for part in (name.partition(".")[0], name):
+        try:
+            spec = importlib.util.find_spec(part)
+        except ModuleNotFoundError:  # a name in a module, which is no package
+            return None
+        if spec is None or spec.origin is None:
+            return None
+        origin = Path(spec.origin)
+        if not origin.is_relative_to(ROOT) or ".venv" in origin.parts:
+            return None
+    return origin.relative_to(ROOT).as_posix()
 
 
 def test_what_the_tests_on_kind_import_is_a_dependency() -> None:
     deploy = ROOT / "deploy"
     sources = [*deploy.glob("tests/*.py"), *deploy.glob("slm_kube/*.py")]
     names = set[str]().union(*(_imported(path) for path in sources))
-    found: set[str] = set()
-    for name in names - sys.stdlib_module_names:
-        spec = importlib.util.find_spec(name)
-        if spec is None or spec.origin is None:
-            continue
-        origin = Path(spec.origin)
-        if origin.is_relative_to(ROOT) and ".venv" not in origin.parts:
-            found.add(origin.relative_to(ROOT).as_posix())
+    imports = names - sys.stdlib_module_names
+    found = {path for name in imports if (path := _in_the_repository(name))}
     assert "core/tests/large_documents.py" in found
+    assert "deploy/slm_kube/gateway.py" in found
     assert ci_jobs.affecting(sorted(found)) == sorted(found)
 
 
@@ -417,3 +432,25 @@ def test_a_failed_or_cancelled_job_fails_the_gate_without_the_script() -> None:
     assert first["run"].splitlines()[-1] == "exit 1"
     assert "scripts/" not in first["run"]
     assert "continue-on-error" not in first
+
+
+def _uses_the_cluster(job: dict[str, Any]) -> bool:
+    runs = [step.get("run", "") for step in job.get("steps", [])]
+    return any("just kind-" in run or "slm_kube" in run for run in runs)
+
+
+def test_every_job_on_kind_waits_for_the_decision() -> None:
+    """A job that puts the stack on a cluster takes many minutes, so one that is
+    added without the decision, or that ``ci-ok`` would not let it skip, fails
+    here. ``kubernetes-measure`` alone decides for itself, by the narrower list
+    of what it measures."""
+    jobs = _jobs()
+    on_kind = {name for name, job in jobs.items() if _uses_the_cluster(job)}
+    assert {"kubernetes", "kubernetes-gateway", "kubernetes-measure"} <= on_kind
+    gate = jobs["ci-ok"]
+    skippable = gate["steps"][-1]["env"]["SKIPPABLE"].split()
+    for name in on_kind - {"kubernetes-measure"}:
+        assert jobs[name].get("needs") == "changes", name
+        assert jobs[name].get("if") == SKIP_CONDITION, name
+        assert name in skippable, name
+        assert name in gate["needs"], name
