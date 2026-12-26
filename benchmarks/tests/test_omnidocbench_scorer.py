@@ -88,7 +88,14 @@ def test_the_image_gets_the_pinned_scorer_which_counts_formulas_not_rendered(
         ).stdout
 
     code = tmp_path / "code"
-    staged = driver(omnidocbench_environment / "driver.py", "stage", str(code))
+    staged = tmp_path / "commit.txt"
+    driver(
+        omnidocbench_environment / "driver.py",
+        "stage",
+        str(code),
+        "--output",
+        str(staged),
+    )
     driver(
         code / "driver.py",
         "score",
@@ -107,7 +114,7 @@ def test_the_image_gets_the_pinned_scorer_which_counts_formulas_not_rendered(
         "2",
     )
 
-    assert staged.strip() == COMMIT
+    assert staged.read_text("utf-8").strip() == COMMIT
     answer = Answer.model_validate_json((tmp_path / "answer.json").read_bytes())
     assert answer.formula_renders is not None
     assert answer.formula_renders.ground_truth.failed == 3
