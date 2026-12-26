@@ -5,6 +5,7 @@ worker killed with the last job, lose nothing. Run with ``just kind-test``,
 after ``just kind-up``, ``just kind-secrets`` and ``just kind-deploy``.
 
 Every test ends by checking that the job store refused no program's user (C98).
+The first two also watch for restarts while they run, since they remove pods.
 """
 
 import contextlib
@@ -56,6 +57,7 @@ from kind_support import (
     sampling,
     unfinished,
     wait_until,
+    without_restarts,
 )
 from slm_kube import registries, scaling
 
@@ -98,6 +100,14 @@ def _sample(began: float) -> Sample:
     )
 
 
+def _assert_watched(restarts: dict[str, int]) -> None:
+    """The restart counts read while the block ran included the workers' and the
+    engine's."""
+    containers = {name.partition("/")[2] for name in restarts}
+    assert {"worker", "engine"} <= containers, restarts
+    print(f"no restart while it ran, of: {', '.join(sorted(restarts))}")
+
+
 def _assert_nothing_is_left(dead_before: int) -> None:
     assert unfinished() == (0, 0)
     assert dead_letters() == dead_before == 0
@@ -110,7 +120,11 @@ def test_from_no_worker_and_no_engine_to_many_and_back() -> None:
     }
     dead_before = dead_letters()
 
-    with following_every_worker() as logs, api_client() as client:
+    with (
+        without_restarts() as restarts,
+        following_every_worker() as logs,
+        api_client() as client,
+    ):
         began = time.monotonic()
         idle_before = _sample(began)
         with sampling(lambda: _sample(began), every=2) as during:
@@ -123,6 +137,7 @@ def test_from_no_worker_and_no_engine_to_many_and_back() -> None:
         samples = [idle_before, *during]
         for job in ended:
             assert_succeeded(client, job)
+    _assert_watched(restarts)
 
     assert samples[0].replicas == IDLE, samples[0]
     assert samples[-1].replicas == IDLE, samples[-1]
@@ -149,6 +164,7 @@ def test_from_no_worker_and_no_engine_to_many_and_back() -> None:
 
     assert 2 <= seen.most_workers <= maximum["worker"]
     assert seen.most_workers_ready >= 2
+    assert len(ran_jobs) >= 2, f"{len(ran_jobs)} workers finished a job"
     assert 1 <= seen.most_engines <= maximum["engine"]
     assert seen.jobs_ended <= min(seen.workers_none, seen.engine_none)
     every_log = "\n".join(logs)
@@ -185,7 +201,10 @@ def test_a_worker_removed_by_a_scale_down_hands_its_job_to_the_one_left() -> Non
     dead_before = dead_letters()
     # One engine throughout, so that the two jobs' times are the test's to set:
     # the scale-down seen here is the workers'.
-    with scaling.paused(replicas=1, names=("engine",)):
+    with (
+        without_restarts() as restarts,
+        scaling.paused(replicas=1, names=("engine",)),
+    ):
         wait_until("a ready engine", lambda: _ready_replicas("engine") or None, 120)
         [engine_pod] = pods("engine")
         with (
@@ -248,6 +267,7 @@ def test_a_worker_removed_by_a_scale_down_hands_its_job_to_the_one_left() -> Non
             short = finished_job(client, short_job)
             assert_succeeded(client, short)
             assert_succeeded(client, finished)
+    _assert_watched(restarts)
 
     [stopping] = [
         line

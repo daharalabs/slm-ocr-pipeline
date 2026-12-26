@@ -43,7 +43,8 @@ def no_container_restarted(
     """On kind, no container in the namespace has restarted: the job can still
     succeed after a restart, so nothing else would show it. Checked after every
     test, the last one being the end of the run, so that a restart is seen before
-    a later test replaces its pod; the test that first sees it fails."""
+    a later test replaces its pod; the test that first sees it fails. A pod
+    removed before the test ends is not seen here (``without_restarts``)."""
     yield
     if not request.node.get_closest_marker("kubernetes"):
         return

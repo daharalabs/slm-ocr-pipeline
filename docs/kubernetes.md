@@ -240,11 +240,11 @@ kubectl annotate --namespace slm-ocr scaledobject/worker autoscaling.keda.sh/pau
 
 The exit evidence of the [milestone plan](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/plans/02-milestones.md): on kind, with [the simulator](simulator.md) as the engine and fake GPUs, an idle cluster takes jobs, scales up, finishes every one and scales back to none. [`test_kind_exit.py`](https://github.com/daharalabs/slm-ocr-pipeline/blob/main/deploy/tests/test_kind_exit.py) shows it, with KEDA scaling and nothing set by hand unless said:
 
-1. **From none to many and back.** With no worker and no engine, six documents of four pages are submitted, to an engine that the kind overlay slows to answer after 1.5 s. The workers go from 0 to 2 and back to 0, and the engine from 0 to at least 1 and at most 2, the GPUs the overlay declares, and back to 0. Every job ends `succeeded` with a result that [the contract](contract.md) accepts, each finished once. Afterwards the job stream is empty, nothing is pending and the dead-letter stream is empty. The test samples both Deployments' replicas every 2 s.
+1. **From none to many and back.** With no worker and no engine, six documents of four pages are submitted, to an engine that the kind overlay slows to answer after 1.5 s. The workers go from 0 to 2 and back to 0, and the engine from 0 to at least 1 and at most 2, the GPUs the overlay declares, and back to 0. Every job ends `succeeded` with a result that [the contract](contract.md) accepts, each finished once, and at least two workers finish jobs. Afterwards the job stream is empty, nothing is pending and the dead-letter stream is empty. The test samples both Deployments' replicas every 2 s.
 2. **A busy worker removed by a scale-down.** Two workers each hold a job, and the longer job's pod is given `controller.kubernetes.io/pod-deletion-cost: "-1000"`. When the other job ends, KEDA's HPA asks for one worker and the busy one is removed. It hands its job back after `WORKER_SHUTDOWN_TIMEOUT` (5 s on kind), its metrics counting one hand-back, and the worker left finishes it, with no delivery counted twice. To set the two jobs' times, the test holds the engine at one replica, sets its time to answer to 4 s through its admin endpoint, and pauses the workers' scaling only while it gives each worker its job.
 3. **A worker killed holding the last job.** KEDA keeps a worker, which takes the job back after `WORKER_CLAIM_IDLE` and finishes it; the workers go to none only after that.
 
-Each also checks that the job store refused no program's user (`ACL LOG`), and that no container restarted but the one the test kills.
+Each also checks that the job store refused no program's user (`ACL LOG`), and no container may restart but the one the third case kills. The first two cases remove pods by design, and a removed pod takes its restart count with it, so they read every container's count each second while they run. After each of the three, the counts of the pods that are left are read once more.
 
 Run it on the cluster of [Running it](#running-it), after `just kind-deploy`:
 
@@ -252,19 +252,20 @@ Run it on the cluster of [Running it](#running-it), after `just kind-deploy`:
 SLM_OCR_REQUIRE_KIND=1 uv run --locked pytest deploy/tests/test_kind_exit.py --no-cov -rP
 ```
 
-**Measured** on one run, at commit `faa8c69`: the `kubernetes (scaling)` job of [run 51915778190](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51915778190/job/160511241470), on GitHub's `ubuntu-24.04` runner (4 CPUs, 15.6 GiB, Docker 28.0.4), with kind v0.33.0 (Kubernetes v1.37.0), KEDA 2.21.2, Valkey 9.2.2 and the simulator v1.1.0 answering after 1.5 s. The job ran `just kind-up`, built the two images, then ran `just kind-secrets`, `just kind-deploy` and `just kind-test`, with `PYTEST_ADDOPTS='--verbose -rP -k "test_kind_exit or test_kind_scaling or test_kind_monitoring"'`. From none to many and back:
+**Measured** on two runs of the same tests, on GitHub's `ubuntu-24.04` runner (4 CPUs, 15.6 GiB, Docker 28.0.4), with kind v0.33.0 (Kubernetes v1.37.0), KEDA 2.21.2, Valkey 9.2.2 and the simulator v1.1.0 answering after 1.5 s: the `kubernetes (scaling)` job of [run 51915778190](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51915778190/job/160511241470), at commit `faa8c69`, and of [run 51940111141](https://github.com/daharalabs/slm-ocr-pipeline/actions/runs/51940111141/job/160588508741), at `af89fca`. Each job ran `just kind-up`, built the two images, then ran `just kind-secrets`, `just kind-deploy` and `just kind-test`, with `PYTEST_ADDOPTS='--verbose -rP -k "test_kind_exit or test_kind_scaling or test_kind_monitoring"'`. Both ran before the first two cases read the restart counts as they run, so they checked only the pods left when each test ended. From none to many and back:
 
-| Seconds after the first submission | |
-|---|---:|
-| A ready engine | 2.5 |
-| A ready worker | 6.9 |
-| 2 workers, the most, asked for | 6.9 |
-| 2 engines, the most, asked for | 22.6 |
-| Every job ended | 86.7 |
-| No worker again | 115.9 |
-| No engine again | 115.9 |
+| Seconds after the first submission | Run 51915778190 | Run 51940111141 |
+|---|---:|---:|
+| A ready engine | 2.5 | 8.8 |
+| A ready worker | 6.9 | 13.2 |
+| 2 workers, the most, asked for | 6.9 | 6.6 |
+| 2 engines, the most, asked for | 22.6 | 37.1 |
+| Every job ended | 86.7 | 94.0 |
+| No worker again | 115.9 | 120.7 |
+| No engine again | 115.9 | 120.7 |
+| Jobs handed back by a scale-down (a count) | 1 | 0 |
 
-Each but "every job ended" is the first sample that showed it, the replicas being sampled every 2 s. The six jobs ran on 2 workers, both ready at once, and a scale-down handed 1 job back. In the second case, the busy worker was told to stop 12.2 s after the other job ended, with its own job still running. In the third, the job ended 80 s after its worker was killed.
+Each time but "every job ended" is that of the first sample that showed it, the replicas being sampled every 2 s. In both runs the six jobs ran on 2 workers, both ready at once. The time to a ready engine varies between runs, and so does the number of jobs handed back, which depends on whether the worker that a scale-down removes holds one. In both runs, the busy worker of the second case was told to stop 12.2 s after the other job ended, with its own job still running and its engine answering after 4 s, and the job of the third case ended 80 s after its worker was killed.
 
 ## Scraping
 
@@ -440,7 +441,7 @@ Most tests on kind run with [KEDA paused](#scaling), one API, one worker and one
 - requests waiting at the engine take the engines from 1 to 2, and back to 1 once nothing waits, with the jobs still unfinished (the workers paused at none, so that they hand their jobs back);
 - with the trigger pointed at a Service with no endpoints, a job still starts one engine and no more, and the engine goes back to none within the cool-down and 5 polling intervals of the job's end.
 
-Each ends by checking that the job store refused no program's user (`ACL LOG`), `keda` among them in the scaling tests, and that no container in the namespace has restarted, but for the worker that [the exit evidence](#from-zero-and-back) kills; the job's log shows each test's restart counts.
+Each ends by checking that the job store refused no program's user (`ACL LOG`), `keda` among them in the scaling tests, and that no container of the pods left in the namespace has restarted, but for the worker that [the exit evidence](#from-zero-and-back) kills; the job's log shows each test's restart counts. A pod removed by then is not seen by that check, so the first two cases of the exit evidence also read the counts while they run.
 
 With KEDA paused again, an engine removed while both engines have requests waiting is drained and stops within its 30 s, and every job ends `succeeded` ([the drain](#scaling-on-the-engines-queue)).
 

@@ -252,6 +252,34 @@ def restart_counts() -> dict[str, int]:
     }
 
 
+@contextmanager
+def without_restarts(
+    read: Callable[[], Mapping[str, int]] = restart_counts, every: float = 1
+) -> Generator[dict[str, int]]:
+    """Fail if a container restarted by the end of the block. The counts are read
+    every ``every`` seconds while it runs, because a removed pod takes its count
+    with it. Yields the most restarts seen of each container, as they are read."""
+    seen: dict[str, int] = {}
+    unread: list[Exception] = []
+
+    def look() -> None:
+        try:
+            counts = read()
+        except Exception as error:
+            # Kept, or it would end the sampling thread without a word.
+            unread.append(error)
+            return
+        for name, n in counts.items():
+            seen[name] = max(n, seen.get(name, 0))
+
+    with sampling(look, every):
+        yield seen
+    look()
+    restarted = {name: n for name, n in seen.items() if n}
+    assert not restarted, f"containers restarted: {restarted}"
+    assert not unread, f"the restart counts could not be read: {unread[0]!r}"
+
+
 def is_ready(found: Any) -> bool:
     return any(
         c["type"] == "Ready" and c["status"] == "True"

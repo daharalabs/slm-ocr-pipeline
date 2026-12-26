@@ -1,11 +1,15 @@
-"""What the exit evidence's figures are read from (task 9.8 of
-``plans/milestone-09-kubernetes.md``), without a cluster."""
+"""What the exit evidence's figures are read from, and how it watches for
+restarts (task 9.8 of ``plans/milestone-09-kubernetes.md``), without a
+cluster."""
 
 import json
+import threading
+from collections.abc import Callable
 
 import pytest
 
 from exit_timeline import Sample, Timeline, handed_back_by_scale_down, timeline
+from kind_support import without_restarts
 
 
 def _sample(at: float, workers: tuple[int, int], engines: tuple[int, int]) -> Sample:
@@ -72,3 +76,55 @@ def test_a_hand_back_counts_when_its_worker_had_been_told_to_stop() -> None:
         _log(STOPPING, (HANDED_BACK, "e"), (HANDED_BACK, "f")),
     ]
     assert handed_back_by_scale_down(logs) == ["b", "e", "f"]
+
+
+def _reading(
+    *reads: dict[str, int] | Exception,
+) -> tuple[Callable[[], dict[str, int]], threading.Event]:
+    """A read of the restart counts that answers each of ``reads`` in turn, then
+    no container at all, as once every pod is removed; and an event set when all
+    of them have been asked for."""
+    left = list(reads)
+    done = threading.Event()
+
+    def read() -> dict[str, int]:
+        if not left:
+            done.set()
+            return {}
+        answer = left.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return read, done
+
+
+def test_a_restart_in_a_pod_removed_before_the_end_fails() -> None:
+    read, done = _reading(
+        {"engine-a/engine": 0}, {"engine-a/engine": 1}, {"engine-a/engine": 0}
+    )
+
+    with (
+        pytest.raises(AssertionError, match=r"restarted: \{'engine-a/engine': 1\}"),
+        without_restarts(read, every=0.001),
+    ):
+        assert done.wait(10)
+
+
+def test_every_container_seen_is_reported_when_none_restarted() -> None:
+    read, done = _reading({"engine-a/engine": 0}, {"worker-b/worker": 0})
+
+    with without_restarts(read, every=0.001) as seen:
+        assert done.wait(10)
+
+    assert seen == {"engine-a/engine": 0, "worker-b/worker": 0}
+
+
+def test_restart_counts_that_could_not_be_read_fail() -> None:
+    read, done = _reading({}, RuntimeError("no answer"), {})
+
+    with (
+        pytest.raises(AssertionError, match="no answer"),
+        without_restarts(read, every=0.001),
+    ):
+        assert done.wait(10)
