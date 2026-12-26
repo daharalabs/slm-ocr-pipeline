@@ -5,6 +5,8 @@ metadata:
   name: api-metrics
   labels:
     app.kubernetes.io/name: api
+    # What the ServiceMonitor selects it by: the Service `api` shares the name.
+    app.kubernetes.io/component: metrics
 spec:
   selector:
     app.kubernetes.io/name: api

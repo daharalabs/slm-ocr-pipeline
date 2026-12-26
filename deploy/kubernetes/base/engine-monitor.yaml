@@ -1,0 +1,15 @@
+# The engine's metrics, the requests waiting among them (C106).
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: engine
+  labels:
+    app.kubernetes.io/name: engine
+spec:
+  jobLabel: app.kubernetes.io/name
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: engine
+  podMetricsEndpoints:
+    # 8000, the port that answers requests too.
+    - port: http

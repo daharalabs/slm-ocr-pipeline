@@ -1,0 +1,18 @@
+# KEDA's operator, whose metrics say what each trigger of each ScaledObject read
+# (C106), in the Service that its release makes. KEDA names the scaled object's
+# namespace `namespace`, as a target's own namespace is named; with honorLabels
+# the series keep KEDA's, so `keda_scaler_*{namespace="slm-ocr"}` is the stack's.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: keda-operator
+spec:
+  namespaceSelector:
+    matchNames: [keda]
+  jobLabel: app.kubernetes.io/name
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: keda-operator
+  endpoints:
+    - port: metrics
+      honorLabels: true

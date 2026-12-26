@@ -12,6 +12,7 @@ from pathlib import Path
 from slm_kube import (
     CLUSTER,
     CONTEXT,
+    DASHBOARDS,
     DEPLOY,
     NAMESPACE,
     OVERLAYS,
@@ -239,6 +240,22 @@ def _apply(objects: list[manifests.Object]) -> None:
     )
 
 
+def _dashboards() -> manifests.Object:
+    """The ConfigMap of the dashboards that Grafana reads, as `kubectl create
+    configmap --from-file` makes it from their directory: Kustomize takes no file
+    outside its own (C107)."""
+    made = kubectl(
+        "create",
+        "configmap",
+        "grafana-dashboards",
+        "--namespace=monitoring",
+        f"--from-file={DASHBOARDS}",
+        "--dry-run=client",
+        "--output=json",
+    )
+    return json.loads(made.stdout)
+
+
 def _platform() -> None:
     """Apply the platform, the definitions first, and wait until it is ready."""
     objects = platform_objects().objects
@@ -251,7 +268,8 @@ def _platform() -> None:
             "--for=condition=Established",
             "--timeout=120s",
         )
-    _apply([o for o in objects if o["kind"] != "CustomResourceDefinition"])
+    rest = [o for o in objects if o["kind"] != "CustomResourceDefinition"]
+    _apply([*rest, _dashboards()])
     for namespace in ("keda", "monitoring"):
         kubectl(
             "wait",
@@ -302,7 +320,7 @@ def up() -> None:
     _mirror_registries()
     _fake_gpus()
     _platform()
-    _step("KEDA, the Prometheus Operator and Prometheus are ready", step)
+    _step("KEDA, the Prometheus Operator, Prometheus and Grafana are ready", step)
     _step(f"the cluster {CLUSTER} is up", began)
     print(f"export KUBECONFIG={KUBECONFIG}")
 

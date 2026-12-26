@@ -9,6 +9,7 @@ DEPLOY = Path(__file__).resolve().parents[1]
 ROOT = DEPLOY.parent
 OVERLAYS = DEPLOY / "kubernetes" / "overlays"
 PLATFORM = DEPLOY / "kubernetes" / "platform" / "kind"
+DASHBOARDS = DEPLOY / "dashboards"
 
 CLUSTER = "slm-ocr"
 CONTEXT = f"kind-{CLUSTER}"
