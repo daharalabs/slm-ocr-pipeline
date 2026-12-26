@@ -11,7 +11,6 @@ the figure. The two readings are totals of the account's month, and a result fil
 is public, so they stay in the run directory.
 """
 
-import shlex
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -25,6 +24,7 @@ from slm_ocr_bench.results import (
     ResultFile,
     Secrets,
     Writer,
+    recorded_command,
     write_atomically,
 )
 from slm_ocr_modal.budget import (
@@ -170,7 +170,9 @@ def _metered_before(directory: Path, month: str) -> Decimal:
     return kept.metered_usd
 
 
-def _command(file: Path, runs_directory: Path | None, *, given: bool) -> str:
+def _command(
+    file: Path, runs_directory: Path | None, repository: Path, *, given: bool
+) -> str:
     """The ``cost`` command that gives a session's figure, as a result file
     records it: without the amount of ``--metered-before``, which is a total of
     the account's month."""
@@ -179,11 +181,12 @@ def _command(file: Path, runs_directory: Path | None, *, given: bool) -> str:
         words += ["--metered-before", "DOLLARS"]
     if runs_directory:
         words += ["--runs", str(runs_directory)]
-    return shlex.join(words)
+    return recorded_command(words, repository)
 
 
 def _record(
     file: Path,
+    repository: Path,
     runs_directory: Path | None,
     metered_before: Decimal | None,
     summary: Callable[[datetime], CostSummary],
@@ -224,7 +227,7 @@ def _record(
     )
     # The command that gave these, in place of one that gave earlier figures.
     commands = [c for c in result.run.commands if not c.startswith(_COMMAND)]
-    command = _command(file, runs_directory, given=given)
+    command = _command(file, runs_directory, repository, given=given)
     result = result.model_copy(
         update={
             "engine_cost": priced,
@@ -244,6 +247,7 @@ def _record(
 def record_session(
     file: Path,
     *,
+    repository: Path,
     runs_directory: Path | None,
     metered_before: Decimal | None,
     say: Callable[[str], None],
@@ -252,6 +256,6 @@ def record_session(
     """Set in the throughput result file ``file`` what the billing summary says
     the session cost, and return the exit code: 0 once it is written."""
     return runs.reported(
-        lambda: _record(file, runs_directory, metered_before, summary, say),
+        lambda: _record(file, repository, runs_directory, metered_before, summary, say),
         say,
     )
