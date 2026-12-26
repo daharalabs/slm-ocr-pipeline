@@ -195,6 +195,9 @@ class Configuration:
     skip_labels: frozenset[str]
     """The layout labels whose regions are not recognised, such as pictures."""
 
+    pdf_dpi: JsonValue
+    """The resolution PDFs are rendered at."""
+
 
 def _section(data: Mapping[str, JsonValue], *keys: str) -> dict[str, JsonValue]:
     section: JsonValue = dict(data)
@@ -261,6 +264,7 @@ def _checked(answer: _Configured, made: Changes) -> Configuration:
         },
         result_formatter=_section(effective, "pipeline", "result_formatter"),
         skip_labels=frozenset(cast("list[str]", skip or [])),
+        pdf_dpi=_section(effective, "pipeline", "page_loader").get("pdf_dpi"),
     )
 
 
@@ -346,7 +350,8 @@ class Sdk:
         return _checked(answer, made)
 
     def parse(self, pages: Path, output: Path) -> Completed:
-        """The SDK's own batch command over the images of ``pages`` (C119)."""
+        """The SDK's own batch command over the images or PDFs of ``pages``
+        (C119)."""
         return self._uv(
             [
                 "glmocr",

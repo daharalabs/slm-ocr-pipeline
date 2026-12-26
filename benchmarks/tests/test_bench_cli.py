@@ -1,12 +1,21 @@
 """Tests of the ``slm-ocr-bench`` command."""
 
+import shlex
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from slm_ocr_bench import baseline_glmocr, cli, cost, omnidocbench, throughput
+from slm_ocr_bench import (
+    baseline_glmocr,
+    cli,
+    cost,
+    olmocrbench,
+    omnidocbench,
+    runs,
+    throughput,
+)
 
 
 def test_help_lists_every_subcommand(capsys: pytest.CaptureFixture[str]) -> None:
@@ -162,3 +171,84 @@ def test_score_makes_the_diagnostic_only_if_asked(
 
     assert cli.main(["score", "--run-id", "one", *more]) == 0
     assert called == [asked]
+
+
+@pytest.mark.parametrize(
+    ("module", "name", "benchmark", "argv"),
+    [
+        (omnidocbench, "run", None, ["omnidocbench"]),
+        (olmocrbench, "run", None, ["olmocrbench"]),
+        (baseline_glmocr, "run", None, ["baseline-glmocr"]),
+        (throughput, "run", None, ["throughput", "--max-num-seqs", "128"]),
+        (omnidocbench, "score", None, ["score"]),
+        (olmocrbench, "score", olmocrbench.NAME, ["score"]),
+        (baseline_glmocr, "diagnose", None, ["score", "--unmerged-formula-numbers"]),
+    ],
+)
+def test_no_runner_records_this_machines_absolute_paths(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    module: object,
+    name: str,
+    benchmark: str | None,
+    argv: list[str],
+) -> None:
+    given: list[str] = []
+
+    def run(arguments: Any, **more: Any) -> int:
+        given.append(arguments.command)
+        return 0
+
+    def benchmark_of(*asked: object) -> str | None:
+        return benchmark
+
+    monkeypatch.setattr(module, name, run)
+    monkeypatch.setattr(runs, "benchmark_of", benchmark_of)
+    repository = Path(__file__).resolve().parents[2]
+    # A dataset in the repository, and what is kept outside it: under this
+    # user's home, under another's, and as ``--option=<path>``.
+    inside = repository / "benchmarks" / "tests" / "fixtures"
+    more = [
+        "--dataset",
+        str(inside),
+        f"--runs={Path.home() / 'private' / 'runs'}",
+        "--results",
+        "/Users/jane/Jane's results",
+    ]
+    if argv[0] == "score":
+        more += ["--run-id", "one"]
+    else:
+        more += ["--engine", str(tmp_path / "engine.json")]
+
+    assert cli.main([*argv, *more]) == 0
+
+    recorded = [
+        "slm-ocr-bench",
+        *argv,
+        "--dataset",
+        "benchmarks/tests/fixtures",
+        "--runs=<elsewhere>/runs",
+        "--results",
+        "<elsewhere>/Jane's results",
+    ]
+    recorded += (
+        ["--run-id", "one"]
+        if argv[0] == "score"
+        else ["--engine", "<elsewhere>/engine.json"]
+    )
+    assert given == [shlex.join(recorded)]
+
+
+def test_the_cost_record_is_told_the_repository_it_writes_paths_from(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    given: list[Path] = []
+
+    def record_session(file: Path, **more: Any) -> int:
+        given.append(more["repository"])
+        return 0
+
+    monkeypatch.setattr(cost, "record_session", record_session)
+
+    assert cli.main(["cost", "result.json"]) == 0
+    assert given == [Path(__file__).resolve().parents[2]]

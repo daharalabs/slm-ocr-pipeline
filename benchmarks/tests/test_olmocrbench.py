@@ -581,7 +581,7 @@ def test_a_dataset_that_is_not_whole_is_refused(
     assert harness.engine.asked == []
 
 
-def _pinned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def pinned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The fixture, as if it were the pinned dataset, fetched."""
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
@@ -604,7 +604,7 @@ def _pinned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_a_modal_run_of_the_pinned_dataset_goes_under_the_repositorys_results(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _pinned(harness.tmp_path, monkeypatch)
+    pinned(harness.tmp_path, monkeypatch)
 
     made = harness.make(engine=MODAL_ENGINE, dataset=None)
 
@@ -622,7 +622,7 @@ def test_a_modal_run_of_the_pinned_dataset_goes_under_the_repositorys_results(
 def test_a_file_that_is_not_the_pinned_datasets_is_refused(
     harness: Harness, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
-    directory = _pinned(harness.tmp_path, monkeypatch)
+    directory = pinned(harness.tmp_path, monkeypatch)
     with (directory / path).open("ab") as altered:
         altered.write(b"\n")
 
@@ -640,7 +640,7 @@ def test_a_file_that_is_not_the_pinned_datasets_is_refused(
 def test_a_file_missing_from_the_pinned_dataset_is_refused(
     harness: Harness, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
-    directory = _pinned(harness.tmp_path, monkeypatch)
+    directory = pinned(harness.tmp_path, monkeypatch)
     (directory / path).unlink()
 
     made = harness.make(dataset=None)
